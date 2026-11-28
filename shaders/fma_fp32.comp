@@ -1,0 +1,40 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform PushConstants {
+    uint element_count;
+    uint iterations;
+    float scale;
+    float bias;
+} pc;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    float data[];
+} in_buf;
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    float data[];
+} out_buf;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.element_count) {
+        return;
+    }
+
+    float a = in_buf.data[idx];
+    // Four independent FMA lanes keep values bounded via contractive scale (|scale| < 1).
+    vec4 v = vec4(a, a + 0.125, a + 0.25, a + 0.375);
+    const vec4 s_pos = vec4(pc.scale);
+    const vec4 s_neg = vec4(-pc.scale);
+    const vec4 b1 = vec4(pc.bias, pc.bias + 0.0009765625, pc.bias + 0.001953125, pc.bias + 0.0029296875);
+    const vec4 b2 = vec4(pc.bias * 1.5, pc.bias * 1.5 + 0.0009765625, pc.bias * 1.5 + 0.001953125, pc.bias * 1.5 + 0.0029296875);
+
+    for (uint i = 0u; i < pc.iterations; ++i) {
+        v = fma(v, s_pos, b1);
+        v = fma(v, s_neg, b2);
+    }
+
+    out_buf.data[idx] = (v.x + v.y) + (v.z + v.w);
+}

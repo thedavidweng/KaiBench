@@ -1,0 +1,278 @@
+#pragma once
+
+#include "platform/system_probes.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace kaibench::bench {
+
+enum class RunProfile {
+    Quick,
+    Standard,
+};
+
+enum class RunnerState {
+    Idle,
+    Preflight,
+    Warmup,
+    Measure,
+    Validate,
+    Persist,
+    Completed,
+    Cancelled,
+    Error,
+};
+
+enum class RunStatus {
+    Completed,
+    Partial,
+    Cancelled,
+    Failed,
+};
+
+enum class SubtestStatus {
+    Completed,
+    SkippedInsufficientMemory,
+    Unsupported,
+    Failed,
+    Cancelled,
+};
+
+struct StructuredError {
+    std::string domain{};
+    std::string code{};
+    std::string reason{};
+    std::string context{};
+};
+
+struct SampleRecord {
+    std::uint64_t duration_ns{0};
+    std::optional<double> value{};
+    std::optional<std::uint32_t> observed_core_before{};
+    std::optional<std::uint32_t> observed_core_after{};
+    std::optional<std::uint64_t> raw_duration_ns{};
+    std::optional<std::uint64_t> control_loop_ns{};
+    std::optional<std::uint64_t> cpu_submit_ns{};
+    std::vector<std::uint64_t> frame_durations_ns{};
+};
+
+struct GraphicsWorkloadMeta {
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::uint32_t sample_count_msaa{1};
+    std::string color_format{"R8G8B8A8_UNORM"};
+    std::string depth_format{"D32_SFLOAT"};
+    std::uint64_t triangles_per_frame{0};
+    std::uint64_t draw_calls_per_frame{0};
+    std::uint64_t completed_frames{0};
+    std::optional<double> mean_fps{};
+    std::optional<double> median_frame_ms{};
+    std::optional<std::uint64_t> median_frame_ns{};
+    std::optional<std::uint64_t> p95_frame_ns{};
+    std::optional<std::uint64_t> p99_frame_ns{};
+    std::optional<std::uint64_t> cpu_submit_median_ns{};
+    std::optional<std::uint64_t> gpu_exec_median_ns{};
+    std::string presentation_mode{"offscreen_only"};
+    std::string vertex_shader_sha256{};
+    std::string fragment_shader_sha256{};
+};
+
+struct MemoryWorkloadMeta {
+    std::uint64_t working_set_bytes{0};
+    std::uint32_t alignment_bytes{64};
+    std::string access_pattern{};
+    std::string regime_hint{};
+    std::uint64_t payload_bytes_per_sample{0};
+    std::uint64_t bus_traffic_bytes_per_sample{0};
+    std::uint64_t steps_per_sample{0};
+    std::optional<std::uint64_t> control_loop_ns{};
+    std::optional<std::uint64_t> raw_median_batch_ns{};
+    std::optional<std::uint64_t> net_median_batch_ns{};
+    std::optional<std::uint64_t> min_timer_resolution_ns{};
+};
+
+struct CacheTransitionInference {
+    std::string label{};
+    std::uint64_t from_working_set_bytes{0};
+    std::uint64_t to_working_set_bytes{0};
+    double from_latency_ns{0.0};
+    double to_latency_ns{0.0};
+    double jump_ratio{0.0};
+    std::string summary{};
+};
+
+struct AggregatedMetrics {
+    std::string unit{};
+    std::optional<double> median_value{};
+    std::optional<double> mean_value{};
+    std::optional<double> stddev_value{};
+    std::optional<double> cv_percent{};
+    std::optional<double> min_value{};
+    std::optional<double> max_value{};
+    std::optional<std::uint64_t> median_duration_ns{};
+    std::optional<std::uint64_t> total_duration_ns{};
+    std::optional<std::uint64_t> work_count{};
+    std::string work_unit{};
+    std::uint32_t warmup_count{0};
+    std::uint32_t sample_count{0};
+};
+
+struct AffinityReport {
+    bool pin_requested{false};
+    bool pin_succeeded{false};
+    std::vector<std::int32_t> target_cores{};
+    std::vector<std::uint32_t> observed_cores{};
+    bool migrated{false};
+    std::optional<StructuredError> error{};
+};
+
+struct ValidationReport {
+    bool checked{false};
+    bool passed{false};
+    std::string expected_digest{};
+    std::string actual_digest{};
+    std::string detail{};
+};
+
+struct WorkloadResult {
+    std::string test_id{};
+    std::string display_name{};
+    std::string suite{"cpu"};
+    std::string workload_version{"1.0"};
+    std::string dataset_digest{};
+    std::optional<std::string> resolution{};
+    std::string precision{};
+    std::string backend{};
+    std::string timing_method{};
+    RunProfile profile{RunProfile::Quick};
+    std::string workload_mode{"single_core"};
+    std::uint32_t thread_count{1};
+    std::optional<std::int32_t> target_core{};
+    bool comparable{false};
+    SubtestStatus status{SubtestStatus::Failed};
+    std::uint64_t required_bytes{0};
+    std::optional<std::uint64_t> available_bytes{};
+    std::optional<double> scaling_ratio{};
+    AggregatedMetrics metrics{};
+    std::vector<SampleRecord> raw_samples{};
+    ValidationReport validation{};
+    AffinityReport affinity{};
+    std::optional<StructuredError> error{};
+    std::optional<MemoryWorkloadMeta> memory_meta{};
+    std::optional<GraphicsWorkloadMeta> graphics_meta{};
+};
+
+struct BuildInfo {
+    std::string app_name{"KaiBench"};
+    std::string app_version{"0.1.0"};
+    std::string target{};
+    std::string compiler{};
+    std::string cxx_standard{"C++20"};
+    std::string isa_flags{};
+    std::string optimization_flags{};
+    std::string workload_catalog_version{"cpu-v1.0"};
+    std::string zstd_version{};
+    std::string shader_compiler{};
+    std::string shader_flags{};
+    std::string shader_catalog_digest{};
+
+    bool operator==(const BuildInfo&) const = default;
+};
+
+struct EnvironmentInfo {
+    platform::OperationMode operation_mode{platform::OperationMode::Unknown};
+    platform::PerformanceMode performance_mode{platform::PerformanceMode::Unknown};
+    std::optional<std::string> hos_version{};
+    std::optional<std::string> firmware_version{};
+    std::optional<std::string> allowed_core_mask{};
+    std::vector<std::int32_t> permitted_cores{};
+    bool environment_changed{false};
+    std::vector<std::string> environment_change_notes{};
+};
+
+struct BenchmarkReport {
+    std::string schema_version{"1.0"};
+    std::string run_id{};
+    std::string suite{"cpu"};
+    RunProfile profile{RunProfile::Quick};
+    RunStatus status{RunStatus::Failed};
+    std::string created_at_utc{};
+    std::uint64_t created_at_epoch_s{0};
+    std::uint64_t started_at_ns{0};
+    std::uint64_t finished_at_ns{0};
+    BuildInfo build_info{};
+    EnvironmentInfo environment{};
+    platform::SystemProbeSnapshot probes{};
+    std::vector<WorkloadResult> results{};
+    std::vector<StructuredError> errors{};
+    std::vector<CacheTransitionInference> inferences{};
+};
+
+[[nodiscard]] constexpr const char* run_profile_id(RunProfile p) noexcept {
+    switch (p) {
+        case RunProfile::Quick:
+            return "quick";
+        case RunProfile::Standard:
+            return "standard";
+    }
+    return "quick";
+}
+
+[[nodiscard]] constexpr const char* runner_state_label(RunnerState s) noexcept {
+    switch (s) {
+        case RunnerState::Idle:
+            return "Idle";
+        case RunnerState::Preflight:
+            return "Preflight";
+        case RunnerState::Warmup:
+            return "Warmup";
+        case RunnerState::Measure:
+            return "Measure";
+        case RunnerState::Validate:
+            return "Validate";
+        case RunnerState::Persist:
+            return "Persist";
+        case RunnerState::Completed:
+            return "Completed";
+        case RunnerState::Cancelled:
+            return "Cancelled";
+        case RunnerState::Error:
+            return "Error";
+    }
+    return "Idle";
+}
+
+[[nodiscard]] constexpr const char* run_status_id(RunStatus s) noexcept {
+    switch (s) {
+        case RunStatus::Completed:
+            return "completed";
+        case RunStatus::Partial:
+            return "partial";
+        case RunStatus::Cancelled:
+            return "cancelled";
+        case RunStatus::Failed:
+            return "failed";
+    }
+    return "failed";
+}
+
+[[nodiscard]] constexpr const char* subtest_status_id(SubtestStatus s) noexcept {
+    switch (s) {
+        case SubtestStatus::Completed:
+            return "COMPLETED";
+        case SubtestStatus::SkippedInsufficientMemory:
+            return "SKIPPED_INSUFFICIENT_MEMORY";
+        case SubtestStatus::Unsupported:
+            return "UNSUPPORTED";
+        case SubtestStatus::Failed:
+            return "FAILED";
+        case SubtestStatus::Cancelled:
+            return "CANCELLED";
+    }
+    return "FAILED";
+}
+
+}  // namespace kaibench::bench

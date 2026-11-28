@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "audit_date": "2026-11-27",
+  "toolchain": {
+    "container_image": "ounce-devkit:latest",
+    "container_digest": "sha256:73b3c839dad66030d90bf43c41fa6405cc956726dad109df17c4aa220a70acff",
+    "compiler": "aarch64-none-elf-g++ (GCC 15.2.0)",
+    "cpu_flags": "-mcpu=cortex-a78c+crypto -mtp=soft -ftls-model=local-exec",
+    "cmake_toolchain_file": "/opt/devkitpro/libounce/cmake/Switch2.cmake"
+  },
+  "dependencies": [
+    {
+      "name": "ounce-devkit",
+      "upstream": "https://github.com/ouncebrew/ounce-devkit",
+      "pinned_commit": "707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b",
+      "license": "MIT",
+      "phase": "P0",
+      "status": "active_toolchain",
+      "reuse_decision": "Use official Switch 2 cross-compilation toolchain, Switch2.cmake, and devkitPro tools (elf2nro, nacptool, glslangValidator)."
+    },
+    {
+      "name": "libounce",
+      "upstream": "https://github.com/ouncebrew/libounce",
+      "pinned_commit": "00c83479fa023404d71736eaa9afe95fbfc303e8",
+      "license": "ISC (bundles mimalloc under MIT)",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Primary NS2 platform library (-lnx): SVC probes, HID/touch, NWindow, linear Framebuffer, vi2, timers, filesystem."
+    },
+    {
+      "name": "ouncevk",
+      "upstream": "https://github.com/ouncebrew/ouncevk",
+      "pinned_commit": "97d70925dcd8ccab07f308e9dfd0ee5812e4a01c",
+      "package_version": "26.2.2",
+      "license": "MIT AND Zlib",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Use libvulkan.a (-lvulkan) for Vulkan 1.0-1.4 probes and offscreen GPU workloads. Do not use libouncevk-gl.a/EGL/Zink for UI."
+    },
+    {
+      "name": "zstd",
+      "upstream": "https://github.com/facebook/zstd",
+      "pinned_commit": "e50cdb0d407f5db512ed377fbee6c9ba473fea8e",
+      "package_version": "1.5.7-1",
+      "license": "BSD-3-Clause",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Linked statically via devkitPro switch-libzstd portlib (elected BSD-3-Clause license) for P0 CPU compression/decompression workloads with lossless round-trip verification."
+    },
+    {
+      "name": "glslang-tools",
+      "upstream": "https://github.com/KhronosGroup/glslang",
+      "package_version": "11:12.0.0",
+      "compiler_flags": "-V --target-env vulkan1.2",
+      "license": "BSD-3-Clause AND Apache-2.0 AND MIT",
+      "phase": "P0",
+      "status": "active_build_tool",
+      "reuse_decision": "Offline GLSL-to-SPIR-V compiler inside ounce-devkit:latest; precompiled SPIR-V binaries embedded in shaders/generated/compiled_shaders.hpp.",
+      "shader_digests": {
+        "fma_fp32.spv": "65f3136a04085925c51d5411162a9e15f04b877acdf6566dcdd37789d639d92e",
+        "fma_fp16.spv": "d69103cdc66b9b5439a8dcdae98f6149d26aad16d81254863328c69205f89d2b",
+        "buffer_bw.spv": "d46ef26c8c8d13f4a699d0057a5007bd615e1d5f5ae23992762137dcb90a71ed",
+        "gfx_geom_vert.spv": "bb7da05c348c8d31fdc6f6d2202512deabecb03adc355dff22dccdda0292d42e",
+        "gfx_geom_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
+        "gfx_quad_vert.spv": "5b9c9e040ed971b7d73a3306241cdd5ad44308c94f653cb15ad75b9d773d7eda",
+        "gfx_fill_frag.spv": "d93d4625226c5b4f5adef1c777f5fe0839946ffcb762d15d13c24d7cf9d62043",
+        "gfx_texture_frag.spv": "85f54560197e230ec8e0b3f267b9c80cf4e5b561d55832b22d51e9f9022df440",
+        "gfx_pbr_vert.spv": "0b220166e574f92bfbeabc9424f77c8bc34d3da1663a6289b35533dd0b43ff78",
+        "gfx_pbr_frag.spv": "7fb33d9a3f447f7a41687016ca137c7777efa1e894e3840f9cd0411e9a381e63",
+        "gfx_draw_vert.spv": "ff9113a7f5981f3fd03c8a2a9955e442548928da6edd3e02bfc2898f61f8b22e",
+        "gfx_draw_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
+        "catalog_sha256": "6461c56597712fe3900cab9af4cd4ac00e73f427e5debd7c4855329374d61d47"
+      }
+    },
+    {
+      "name": "nxdiag",
+      "upstream": "https://github.com/GGLinnk/nxdiag",
+      "pinned_commit": "0d49333d010314084d6f68f72c878a839a26ead8",
+      "license": "MIT",
+      "phase": "P0",
+      "status": "reference_selective",
+      "reuse_decision": "Reference for probe verdict model, JSON schema design, and CPU/memory kernel ideas; do not reuse deko3d or NS1-specific assumptions."
+    },
+    {
+      "name": "kaihen",
+      "upstream": "https://github.com/ouncebrew/kaihen",
+      "pinned_commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
+      "license": "GPL-2.0",
+      "phase": "P0",
+      "status": "reference_only_unlinked",
+      "reuse_decision": "Do not statically link libkaihen.a unless KaiBench adopts GPL-2.0; classify launch context via libounce SVC/env probes first."
+    },
+    {
+      "name": "okaihen",
+      "upstream": "https://github.com/HerXayah/okaihen",
+      "pinned_commit": "30ba908d976c79223f7dae2ea2ecdd04fd588718",
+      "license": "GPL-2.0",
+      "phase": "P0",
+      "status": "reference_only",
+      "reuse_decision": "Reference for NS1 compatibility launch policy; never bundle CFW code."
+    },
+    {
+      "name": "libnx",
+      "upstream": "https://github.com/switchbrew/libnx",
+      "pinned_commit": "b156b4774fb2df7b93402169509266da7547fc4c",
+      "license": "ISC",
+      "phase": "P0",
+      "status": "reference_only",
+      "reuse_decision": "Superseded by libounce for NS2 builds; API ancestry reference only."
+    },
+    {
+      "name": "nx-hbmenu",
+      "upstream": "https://github.com/switchbrew/nx-hbmenu",
+      "pinned_commit": "089fdf85ff82ad7077527092f8615f2e57ffc985",
+      "license": "ISC",
+      "phase": "P0",
+      "status": "reference_only",
+      "reuse_decision": "Defines sdmc:/switch/KaiBench/KaiBench.nro installation layout."
+    },
+    {
+      "name": "nx-hbloader",
+      "upstream": "https://github.com/switchbrew/nx-hbloader",
+      "pinned_commit": "82b95122c5ae8dc059bf23893ba7623c72c86773",
+      "license": "ISC",
+      "phase": "P0/P1",
+      "status": "reference_only",
+      "reuse_decision": "Runtime loader contract reference; CLI argv support remains P1."
+    },
+    {
+      "name": "vkpeak",
+      "upstream": "https://github.com/nihui/vkpeak",
+      "pinned_commit": "f37dab4c421781bf047face221dbaf6ae112a5e7",
+      "license": "MIT",
+      "phase": "P0",
+      "status": "reference_selective",
+      "reuse_decision": "Methodology and permissive reference for KB-009 Vulkan compute throughput and feature gating."
+    },
+    {
+      "name": "tinymembench",
+      "upstream": "https://github.com/ssvb/tinymembench",
+      "pinned_commit": "a2cf6d7e382e3aea1eb39173174d9fa28cad15f3",
+      "license": "MIT",
+      "phase": "P0",
+      "status": "reference_selective",
+      "reuse_decision": "Methodology and permissive reference for KB-006 memory bandwidth and batched pointer-chase latency."
+    },
+    {
+      "name": "vkmark",
+      "upstream": "https://github.com/vkmark/vkmark",
+      "pinned_commit": "83a128d65b1adddfacb4fa2e555a7e90817a7266",
+      "license": "LGPL-2.1",
+      "phase": "P0",
+      "status": "reference_only",
+      "reuse_decision": "Methodology reference only; reimplement elementary offscreen Vulkan workloads independently to avoid static LGPL-2.1 obligations."
+    },
+    {
+      "name": "TegraBurn-NX",
+      "upstream": "https://github.com/NaGaa95/TegraBurn-NX",
+      "pinned_commit": "2c71b185975eeb58e1a14165e6f96ac10253fec5",
+      "license": "NONE_SPECIFIED",
+      "phase": "P0/P1",
+      "status": "reference_only_no_copy",
+      "reuse_decision": "No license file present; do not copy code. Methodology reference only; excludes sys-clk and forwarders."
+    },
+    {
+      "name": "coremark-pro",
+      "upstream": "https://github.com/eembc/coremark-pro",
+      "pinned_commit": "4832cc67b0926c7a80a4b7ce0ce00f4640ea6bec",
+      "license": "Apache-2.0 AND EEMBC-Acceptable-Use",
+      "phase": "P0",
+      "status": "reference_only_no_copy",
+      "reuse_decision": "Methodology reference only; do not reuse code or display CoreMark-PRO trademark."
+    },
+    {
+      "name": "libjpeg-turbo",
+      "upstream": "https://github.com/libjpeg-turbo/libjpeg-turbo",
+      "pinned_commit": "5b2e0e9269f1fff760d867be97b7ba5f79188227",
+      "license": "IJG AND BSD-3-Clause",
+      "phase": "P1",
+      "status": "deferred_p1",
+      "reuse_decision": "Deferred to P1 (US-13 image decoding workload)."
+    },
+    {
+      "name": "Plutonium",
+      "upstream": "https://github.com/XorTroll/Plutonium",
+      "pinned_commit": "c98c7e1837c76824b27284709c48429d1407e9c0",
+      "license": "MIT",
+      "phase": "P0",
+      "status": "rejected",
+      "reuse_decision": "Not used; requires SDL2/EGL/Zink. KaiBench uses native libounce linear Framebuffer."
+    }
+  ]
+}

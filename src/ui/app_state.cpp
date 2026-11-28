@@ -1,0 +1,728 @@
+#include "ui/app_state.hpp"
+
+#include <algorithm>
+#include <array>
+
+namespace kaibench::ui {
+
+namespace {
+
+constexpr std::array<const char*, kSidebarItemCount> kPageLabels = {
+    "Overview",
+    "CPU",
+    "GPU",
+    "Memory",
+    "Storage",
+    "Stress Test",
+    "History",
+    "System Info",
+};
+
+constexpr std::int32_t kStickDeadzone = 16384;
+constexpr std::int32_t kSidebarX0 = 15;
+constexpr std::int32_t kSidebarX1 = 144;
+constexpr std::int32_t kSidebarY0 = 60;
+constexpr std::int32_t kSidebarRowH = 27;
+constexpr std::int32_t kSidebarRowStep = 28;
+
+constexpr std::int32_t kContentX0 = 175;
+constexpr std::int32_t kContentX1 = 618;
+constexpr std::int32_t kContextStripY0 = 112;
+constexpr std::int32_t kContextStripY1 = 146;
+constexpr std::int32_t kCtaY0 = 246;
+constexpr std::int32_t kCtaY1 = 285;
+constexpr std::int32_t kOverviewProfileY0 = 290;
+constexpr std::int32_t kOverviewProfileY1 = 314;
+
+constexpr std::int32_t kBtnLeftX0 = 175;
+constexpr std::int32_t kBtnLeftX1 = 391;
+constexpr std::int32_t kBtnRightX0 = 401;
+constexpr std::int32_t kBtnRightX1 = 618;
+constexpr std::int32_t kBtnY0 = 112;
+constexpr std::int32_t kBtnY1 = 146;
+
+constexpr std::int32_t kHistoryListY0 = 178;
+constexpr std::int32_t kHistoryRowStep = 24;
+constexpr std::int32_t kHistoryRowH = 21;
+constexpr std::size_t kMaxVisibleHistoryRows = 6U;
+
+constexpr std::int32_t kCompareBackX0 = 528;
+constexpr std::int32_t kCompareBackY0 = 62;
+constexpr std::int32_t kCompareBackX1 = 618;
+constexpr std::int32_t kCompareBackY1 = 84;
+
+bool in_rect(std::int32_t x,
+             std::int32_t y,
+             std::int32_t x0,
+             std::int32_t y0,
+             std::int32_t x1,
+             std::int32_t y1) noexcept {
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
+bool contains_id(const std::vector<std::string>& ids, const std::string& target) {
+    return !target.empty() && std::find(ids.begin(), ids.end(), target) != ids.end();
+}
+
+void keep_history_cursor_in_view(AppState& state) {
+    if (state.history_cursor < state.content_scroll) {
+        state.content_scroll = state.history_cursor;
+    } else if (state.history_cursor >= state.content_scroll + kMaxVisibleHistoryRows) {
+        state.content_scroll = state.history_cursor + 1U - kMaxVisibleHistoryRows;
+    }
+}
+
+void activate_page(AppState& state, PageId page) {
+    state.active_page = page;
+    state.focused_nav_index = static_cast<std::size_t>(page);
+    state.content_scroll = 0U;
+    state.confirm_clear_history = false;
+    state.cta_notice.clear();
+    if (page == PageId::History) {
+        state.history_view_mode = HistoryViewMode::List;
+        if (!state.history_run_ids.empty()) {
+            state.history_focus = HistoryFocusItem::RunsList;
+            keep_history_cursor_in_view(state);
+        }
+    }
+}
+
+void toggle_overview_profile(AppState& state) {
+    state.overview_profile = (state.overview_profile == bench::RunProfile::Standard)
+                                 ? bench::RunProfile::Quick
+                                 : bench::RunProfile::Standard;
+    state.cta_notice = (state.overview_profile == bench::RunProfile::Quick)
+                           ? "Full Benchmark profile: Quick (1w / 3s)"
+                           : "Full Benchmark profile: Standard (2w / 5s)";
+}
+
+void start_full_benchmark(AppState& state) {
+    state.pending_run_suite = "full";
+    state.pending_run_request = state.overview_profile;
+    state.cta_notice = (state.overview_profile == bench::RunProfile::Quick)
+                           ? "Starting Quick CPU + Memory + GPU suites"
+                           : "Starting Standard CPU + Memory + GPU suites";
+}
+
+void toggle_history_slot(AppState& state, const std::string& id) {
+    if (id.empty()) {
+        return;
+    }
+    if (state.selected_run_a_id == id) {
+        state.selected_run_a_id.clear();
+    } else if (state.selected_run_b_id == id) {
+        state.selected_run_b_id.clear();
+    } else if (state.selected_run_a_id.empty()) {
+        state.selected_run_a_id = id;
+    } else if (state.selected_run_b_id.empty()) {
+        state.selected_run_b_id = id;
+    } else {
+        state.selected_run_b_id = id;
+    }
+}
+
+bool can_open_comparison(const AppState& state) {
+    return !state.selected_run_a_id.empty() && !state.selected_run_b_id.empty() &&
+           state.selected_run_a_id != state.selected_run_b_id &&
+           contains_id(state.history_run_ids, state.selected_run_a_id) &&
+           contains_id(state.history_run_ids, state.selected_run_b_id);
+}
+
+void try_open_comparison(AppState& state) {
+    if (can_open_comparison(state)) {
+        state.history_view_mode = HistoryViewMode::Compare;
+        state.content_scroll = 0U;
+        state.cta_notice.clear();
+    } else {
+        state.cta_notice = "Select two distinct saved runs (A and B) to compare";
+    }
+}
+
+void execute_clear_confirm(AppState& state) {
+    state.confirm_clear_history = false;
+    state.pending_clear_history = true;
+    state.selected_run_a_id.clear();
+    state.selected_run_b_id.clear();
+    state.history_cursor = 0U;
+    state.content_scroll = 0U;
+    state.cta_notice = "Clearing app-owned KaiBench JSON reports...";
+}
+
+
+void handle_suite_buttons(AppState& state,
+                          SuiteFocusItem& focus_item,
+                          const char* suite_id,
+                          const char* suite_label,
+                          std::uint32_t buttons_pressed) {
+    if ((buttons_pressed & NavButton::B) != 0U) {
+        state.focus_zone = FocusZone::Sidebar;
+        state.focused_nav_index = static_cast<std::size_t>(state.active_page);
+        return;
+    }
+    if ((buttons_pressed & NavButton::Left) != 0U) {
+        if (focus_item == SuiteFocusItem::RunStandard) {
+            focus_item = SuiteFocusItem::RunQuick;
+        } else {
+            state.focus_zone = FocusZone::Sidebar;
+            state.focused_nav_index = static_cast<std::size_t>(state.active_page);
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Right) != 0U) {
+        if (focus_item == SuiteFocusItem::RunQuick) {
+            focus_item = SuiteFocusItem::RunStandard;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Down) != 0U) {
+        if (focus_item == SuiteFocusItem::RunQuick || focus_item == SuiteFocusItem::RunStandard) {
+            if (state.max_content_scroll > 0U) {
+                focus_item = SuiteFocusItem::ResultsList;
+            }
+        } else if (state.content_scroll < state.max_content_scroll) {
+            ++state.content_scroll;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Up) != 0U) {
+        if (focus_item == SuiteFocusItem::ResultsList) {
+            if (state.content_scroll > 0U) {
+                --state.content_scroll;
+            } else {
+                focus_item = SuiteFocusItem::RunQuick;
+            }
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::A) != 0U) {
+        if (focus_item == SuiteFocusItem::RunQuick) {
+            state.pending_run_suite = suite_id;
+            state.pending_run_request = bench::RunProfile::Quick;
+            state.cta_notice = std::string("Starting ") + suite_label + " Quick benchmark...";
+        } else if (focus_item == SuiteFocusItem::RunStandard) {
+            state.pending_run_suite = suite_id;
+            state.pending_run_request = bench::RunProfile::Standard;
+            state.cta_notice = std::string("Starting ") + suite_label + " Standard benchmark...";
+        }
+    }
+}
+
+bool handle_suite_touch(AppState& state,
+                        SuiteFocusItem& focus_item,
+                        const char* suite_id,
+                        const char* suite_label,
+                        const TouchInput& touch) {
+    if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kBtnY0, kBtnLeftX1, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        focus_item = SuiteFocusItem::RunQuick;
+        state.pending_run_suite = suite_id;
+        state.pending_run_request = bench::RunProfile::Quick;
+        state.cta_notice = std::string("Starting ") + suite_label + " Quick benchmark...";
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kBtnY0, kBtnRightX1, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        focus_item = SuiteFocusItem::RunStandard;
+        state.pending_run_suite = suite_id;
+        state.pending_run_request = bench::RunProfile::Standard;
+        state.cta_notice = std::string("Starting ") + suite_label + " Standard benchmark...";
+        return true;
+    }
+    return false;
+}
+
+void handle_history_buttons(AppState& state, std::uint32_t buttons_pressed) {
+    if (state.history_view_mode == HistoryViewMode::Compare) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            state.history_view_mode = HistoryViewMode::List;
+            state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
+            return;
+        }
+        if ((buttons_pressed & NavButton::Left) != 0U) {
+            state.history_view_mode = HistoryViewMode::List;
+            state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
+            return;
+        }
+        if ((buttons_pressed & NavButton::Up) != 0U && state.content_scroll > 0U) {
+            --state.content_scroll;
+        }
+        if ((buttons_pressed & NavButton::Down) != 0U &&
+            state.content_scroll < state.max_content_scroll) {
+            ++state.content_scroll;
+        }
+        return;
+    }
+
+    // HistoryViewMode::List
+    if (state.confirm_clear_history) {
+        if ((buttons_pressed & NavButton::A) != 0U) {
+            execute_clear_confirm(state);
+        } else if ((buttons_pressed & NavButton::B) != 0U) {
+            state.confirm_clear_history = false;
+            state.cta_notice = "Clear history cancelled";
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::B) != 0U) {
+        state.focus_zone = FocusZone::Sidebar;
+        state.focused_nav_index = static_cast<std::size_t>(PageId::History);
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Left) != 0U) {
+        if (state.history_focus == HistoryFocusItem::ClearBtn) {
+            state.history_focus = HistoryFocusItem::CompareBtn;
+        } else {
+            state.focus_zone = FocusZone::Sidebar;
+            state.focused_nav_index = static_cast<std::size_t>(PageId::History);
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Right) != 0U) {
+        if (state.history_focus == HistoryFocusItem::CompareBtn) {
+            state.history_focus = HistoryFocusItem::ClearBtn;
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Up) != 0U) {
+        if (state.history_focus == HistoryFocusItem::RunsList) {
+            if (state.history_cursor > 0U) {
+                --state.history_cursor;
+                keep_history_cursor_in_view(state);
+            } else {
+                state.history_focus = HistoryFocusItem::CompareBtn;
+            }
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Down) != 0U) {
+        if (state.history_focus == HistoryFocusItem::CompareBtn ||
+            state.history_focus == HistoryFocusItem::ClearBtn) {
+            if (!state.history_run_ids.empty()) {
+                state.history_focus = HistoryFocusItem::RunsList;
+                state.history_cursor = 0U;
+                state.content_scroll = 0U;
+            }
+        } else if (state.history_focus == HistoryFocusItem::RunsList) {
+            if (state.history_cursor + 1U < state.history_run_ids.size()) {
+                ++state.history_cursor;
+                keep_history_cursor_in_view(state);
+            }
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::A) != 0U) {
+        if (state.history_focus == HistoryFocusItem::CompareBtn) {
+            try_open_comparison(state);
+        } else if (state.history_focus == HistoryFocusItem::ClearBtn) {
+            if (state.history_run_ids.empty()) {
+                state.cta_notice = "No saved KaiBench reports to clear";
+            } else {
+                state.confirm_clear_history = true;
+                state.cta_notice.clear();
+            }
+        } else if (state.history_focus == HistoryFocusItem::RunsList &&
+                   state.history_cursor < state.history_run_ids.size()) {
+            toggle_history_slot(state, state.history_run_ids[state.history_cursor]);
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::X) != 0U) {
+        if (state.history_focus == HistoryFocusItem::RunsList &&
+            state.history_cursor < state.history_run_ids.size()) {
+            const std::string& id = state.history_run_ids[state.history_cursor];
+            state.selected_run_a_id = id;
+            if (state.selected_run_b_id == id) {
+                state.selected_run_b_id.clear();
+            }
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Y) != 0U) {
+        if (state.history_focus == HistoryFocusItem::RunsList &&
+            state.history_cursor < state.history_run_ids.size()) {
+            const std::string& id = state.history_run_ids[state.history_cursor];
+            state.selected_run_b_id = id;
+            if (state.selected_run_a_id == id) {
+                state.selected_run_a_id.clear();
+            }
+        }
+        return;
+    }
+}
+
+bool handle_history_touch(AppState& state, const TouchInput& touch) {
+    if (state.history_view_mode == HistoryViewMode::Compare) {
+        if (in_rect(touch.x_logical,
+                    touch.y_logical,
+                    kCompareBackX0,
+                    kCompareBackY0,
+                    kCompareBackX1,
+                    kCompareBackY1)) {
+            state.history_view_mode = HistoryViewMode::List;
+            state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
+            return true;
+        }
+        return false;
+    }
+
+    if (state.confirm_clear_history) {
+        if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kBtnY0, kBtnLeftX1, kBtnY1)) {
+            execute_clear_confirm(state);
+            return true;
+        }
+        if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kBtnY0, kBtnRightX1, kBtnY1)) {
+            state.confirm_clear_history = false;
+            state.cta_notice = "Clear history cancelled";
+            return true;
+        }
+        return true;
+    }
+
+    if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kBtnY0, kBtnLeftX1, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.history_focus = HistoryFocusItem::CompareBtn;
+        try_open_comparison(state);
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kBtnY0, kBtnRightX1, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.history_focus = HistoryFocusItem::ClearBtn;
+        if (state.history_run_ids.empty()) {
+            state.cta_notice = "No saved KaiBench reports to clear";
+        } else {
+            state.confirm_clear_history = true;
+            state.cta_notice.clear();
+        }
+        return true;
+    }
+
+    if (touch.x_logical >= kContentX0 && touch.x_logical <= kContentX1 &&
+        touch.y_logical >= kHistoryListY0) {
+        for (std::size_t vis = 0U; vis < kMaxVisibleHistoryRows; ++vis) {
+            const std::int32_t y0 = kHistoryListY0 + static_cast<std::int32_t>(vis) * kHistoryRowStep;
+            const std::int32_t y1 = y0 + kHistoryRowH;
+            if (touch.y_logical >= y0 && touch.y_logical <= y1) {
+                const std::size_t idx = state.content_scroll + vis;
+                if (idx < state.history_run_ids.size()) {
+                    state.focus_zone = FocusZone::Content;
+                    state.history_focus = HistoryFocusItem::RunsList;
+                    state.history_cursor = idx;
+                    toggle_history_slot(state, state.history_run_ids[idx]);
+                }
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+const char* page_label(PageId page) noexcept {
+    const auto idx = static_cast<std::size_t>(page);
+    if (idx >= kPageLabels.size()) {
+        return "Overview";
+    }
+    return kPageLabels[idx];
+}
+
+std::uint32_t translate_left_stick(std::int32_t stick_x, std::int32_t stick_y) noexcept {
+    std::uint32_t mask = 0U;
+    if (stick_x <= -kStickDeadzone) {
+        mask |= NavButton::Left;
+    } else if (stick_x >= kStickDeadzone) {
+        mask |= NavButton::Right;
+    }
+    if (stick_y >= kStickDeadzone) {
+        mask |= NavButton::Up;
+    } else if (stick_y <= -kStickDeadzone) {
+        mask |= NavButton::Down;
+    }
+    return mask;
+}
+
+void AppState::set_history_run_ids(std::vector<std::string> ids) {
+    history_run_ids = std::move(ids);
+    if (history_run_ids.empty()) {
+        history_cursor = 0U;
+        selected_run_a_id.clear();
+        selected_run_b_id.clear();
+        history_view_mode = HistoryViewMode::List;
+        return;
+    }
+    if (history_cursor >= history_run_ids.size()) {
+        history_cursor = history_run_ids.size() - 1U;
+    }
+    if (!contains_id(history_run_ids, selected_run_a_id)) {
+        selected_run_a_id.clear();
+    }
+    if (!contains_id(history_run_ids, selected_run_b_id)) {
+        selected_run_b_id.clear();
+    }
+    if (!can_open_comparison(*this) && history_view_mode == HistoryViewMode::Compare) {
+        history_view_mode = HistoryViewMode::List;
+    }
+}
+
+void AppState::apply_buttons(std::uint32_t buttons_pressed) {
+    if (benchmark_running) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            pending_cancel_request = true;
+            cta_notice = "Cancelling benchmark...";
+        }
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Plus) != 0U) {
+        should_exit = true;
+        return;
+    }
+
+    if (focus_zone == FocusZone::Sidebar) {
+        if ((buttons_pressed & NavButton::Up) != 0U && focused_nav_index > 0U) {
+            --focused_nav_index;
+        }
+        if ((buttons_pressed & NavButton::Down) != 0U &&
+            focused_nav_index + 1U < kSidebarItemCount) {
+            ++focused_nav_index;
+        }
+        if ((buttons_pressed & NavButton::A) != 0U) {
+            activate_page(*this, static_cast<PageId>(focused_nav_index));
+        } else if ((buttons_pressed & NavButton::Right) != 0U) {
+            focus_zone = FocusZone::Content;
+            if (active_page == PageId::History && history_run_ids.empty()) {
+                history_focus = HistoryFocusItem::ClearBtn;
+            }
+        } else if ((buttons_pressed & NavButton::B) != 0U && active_page != PageId::Overview) {
+            activate_page(*this, PageId::Overview);
+        }
+        return;
+    }
+
+    // FocusZone::Content
+    if (active_page == PageId::Cpu) {
+        handle_suite_buttons(*this, cpu_focus, "cpu", "CPU", buttons_pressed);
+        return;
+    }
+    if (active_page == PageId::Gpu) {
+        handle_suite_buttons(*this, gpu_focus, "gpu", "GPU", buttons_pressed);
+        return;
+    }
+    if (active_page == PageId::Memory) {
+        handle_suite_buttons(*this, memory_focus, "memory", "Memory", buttons_pressed);
+        return;
+    }
+    if (active_page == PageId::History) {
+        handle_history_buttons(*this, buttons_pressed);
+        return;
+    }
+
+    if ((buttons_pressed & NavButton::Left) != 0U || (buttons_pressed & NavButton::B) != 0U) {
+        focus_zone = FocusZone::Sidebar;
+        focused_nav_index = static_cast<std::size_t>(active_page);
+        return;
+    }
+
+    if (active_page == PageId::Overview) {
+        if ((buttons_pressed & NavButton::Up) != 0U) {
+            overview_focus = OverviewFocusItem::ContextStrip;
+        }
+        if ((buttons_pressed & NavButton::Down) != 0U) {
+            overview_focus = OverviewFocusItem::BenchmarkCta;
+        }
+        if ((buttons_pressed & NavButton::X) != 0U) {
+            toggle_overview_profile(*this);
+        }
+        if ((buttons_pressed & NavButton::A) != 0U) {
+            if (overview_focus == OverviewFocusItem::ContextStrip) {
+                activate_page(*this, PageId::SystemInfo);
+            } else {
+                start_full_benchmark(*this);
+            }
+        }
+        return;
+    }
+
+    if (max_content_scroll > 0U) {
+        if ((buttons_pressed & NavButton::Up) != 0U && content_scroll > 0U) {
+            --content_scroll;
+        }
+        if ((buttons_pressed & NavButton::Down) != 0U && content_scroll < max_content_scroll) {
+            ++content_scroll;
+        }
+    }
+}
+
+void AppState::apply_touch(const TouchInput& touch) {
+    if (!touch.active) {
+        prev_touch_active = false;
+        return;
+    }
+
+    if (benchmark_running) {
+        if (!prev_touch_active) {
+            prev_touch_active = true;
+            if (in_rect(touch.x_logical, touch.y_logical, kContentX0, kCtaY0, kContentX1, kCtaY1)) {
+                pending_cancel_request = true;
+                cta_notice = "Cancelling benchmark...";
+            }
+        }
+        return;
+    }
+
+    if (prev_touch_active) {
+        if (max_content_scroll > 0U && touch.x_logical >= kContentX0) {
+            const std::int32_t dy = touch.y_logical - touch_drag_last_y;
+            if (dy <= -16 && content_scroll < max_content_scroll) {
+                ++content_scroll;
+                touch_drag_last_y = touch.y_logical;
+            } else if (dy >= 16 && content_scroll > 0U) {
+                --content_scroll;
+                touch_drag_last_y = touch.y_logical;
+            }
+        }
+        if (active_page == PageId::History && history_view_mode == HistoryViewMode::List &&
+            content_scroll < history_run_ids.size()) {
+            const auto last_visible = std::min(history_run_ids.size() - 1U,
+                                               content_scroll + kMaxVisibleHistoryRows - 1U);
+            history_cursor = std::clamp(history_cursor, content_scroll, last_visible);
+        }
+        return;
+    }
+
+    prev_touch_active = true;
+    touch_drag_last_y = touch.y_logical;
+
+    if (touch.x_logical >= kSidebarX0 && touch.x_logical <= kSidebarX1) {
+        for (std::size_t i = 0; i < kSidebarItemCount; ++i) {
+            const std::int32_t y0 = kSidebarY0 + static_cast<std::int32_t>(i) * kSidebarRowStep;
+            const std::int32_t y1 = y0 + kSidebarRowH;
+            if (touch.y_logical >= y0 && touch.y_logical <= y1) {
+                activate_page(*this, static_cast<PageId>(i));
+                focus_zone = FocusZone::Sidebar;
+                return;
+            }
+        }
+    }
+
+    if (active_page == PageId::Overview) {
+        if (in_rect(touch.x_logical,
+                    touch.y_logical,
+                    kContentX0,
+                    kContextStripY0,
+                    kContentX1,
+                    kContextStripY1)) {
+            activate_page(*this, PageId::SystemInfo);
+            focus_zone = FocusZone::Content;
+            return;
+        }
+        if (in_rect(touch.x_logical,
+                    touch.y_logical,
+                    kContentX0,
+                    kCtaY0,
+                    kContentX1,
+                    kCtaY1)) {
+            focus_zone = FocusZone::Content;
+            overview_focus = OverviewFocusItem::BenchmarkCta;
+            start_full_benchmark(*this);
+            return;
+        }
+        if (in_rect(touch.x_logical,
+                    touch.y_logical,
+                    kContentX0,
+                    kOverviewProfileY0,
+                    kContentX1,
+                    kOverviewProfileY1)) {
+            focus_zone = FocusZone::Content;
+            toggle_overview_profile(*this);
+            return;
+        }
+    }
+
+    if (active_page == PageId::Cpu) {
+        if (handle_suite_touch(*this, cpu_focus, "cpu", "CPU", touch)) {
+            return;
+        }
+    }
+    if (active_page == PageId::Gpu) {
+        if (handle_suite_touch(*this, gpu_focus, "gpu", "GPU", touch)) {
+            return;
+        }
+    }
+    if (active_page == PageId::Memory) {
+        if (handle_suite_touch(*this, memory_focus, "memory", "Memory", touch)) {
+            return;
+        }
+    }
+    if (active_page == PageId::History) {
+        if (handle_history_touch(*this, touch)) {
+            return;
+        }
+    }
+}
+
+std::string footer_hints(const AppState& state) {
+    if (state.benchmark_running) {
+        return "(B) Cancel Benchmark";
+    }
+    if (state.focus_zone == FocusZone::Sidebar) {
+        if (state.focused_nav_index != static_cast<std::size_t>(state.active_page)) {
+            return "(A) Open  (B) Back  (+) Exit";
+        }
+        if (state.active_page != PageId::Overview) {
+            return "(Right) Content  (B) Overview  (+) Exit";
+        }
+        return "(A) Select  (Right) Benchmark  (+) Exit";
+    }
+
+    if (state.active_page == PageId::Overview) {
+        if (state.overview_focus == OverviewFocusItem::ContextStrip) {
+            return "(A) System Info  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run  (X) Profile  (B) Sidebar";
+    }
+    if (state.active_page == PageId::Cpu) {
+        if (state.cpu_focus == CpuFocusItem::ResultsList) {
+            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run CPU  (Left/Right) Profile  (B) Sidebar";
+    }
+    if (state.active_page == PageId::Gpu) {
+        if (state.gpu_focus == GpuFocusItem::ResultsList) {
+            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run GPU  (Left/Right) Profile  (B) Sidebar";
+    }
+    if (state.active_page == PageId::Memory) {
+        if (state.memory_focus == MemoryFocusItem::ResultsList) {
+            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run Memory  (Left/Right) Profile  (B) Sidebar";
+    }
+    if (state.active_page == PageId::History) {
+        if (state.history_view_mode == HistoryViewMode::Compare) {
+            return "(Up/Down) Scroll  (B) Back to History  (+) Exit";
+        }
+        if (state.confirm_clear_history) {
+            return "(A) Confirm Clear  (B) Cancel";
+        }
+        return "(A) Select A/B  (X/Y) Set A/B  (B) Sidebar";
+    }
+    if (state.max_content_scroll > 0U) {
+        return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+    }
+    return "(B) Sidebar  (+) Exit";
+}
+
+}  // namespace kaibench::ui
