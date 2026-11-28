@@ -1,0 +1,29 @@
+#pragma once
+
+#include "platform/system_probes.hpp"
+#include "ui/app_state.hpp"
+#include "ui/canvas.hpp"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace kaibench::ui {
+
+struct InfoRow {
+    std::string label{};
+    std::string value{};
+    bool is_warning{false};
+    bool is_ok{false};
+};
+
+/// Builds the System Info probe rows (budget vs usage, heap vs allocator, core mask vs CPU, clocks, temps, evidence).
+[[nodiscard]] std::vector<InfoRow> build_system_info_rows(
+    const platform::SystemProbeSnapshot& snap);
+
+/// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
+void render_app_frame(Canvas& canvas,
+                      AppState& state,
+                      const platform::SystemProbeSnapshot& snap);
+
+}  // namespace kaibench::ui
