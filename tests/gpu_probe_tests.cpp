@@ -200,6 +200,44 @@ KB_TEST(without_memory_budget_ext_budget_and_usage_remain_nullopt_and_sub_errors
     KB_EXPECT_EQ(rep.sub_errors[0].vk_result, -4);
 }
 
+KB_TEST(selects_graphics_queue_family_and_validates_graphics_timestamps_independently) {
+    FakeVulkanProbeDriver driver = make_ns2_like_driver();
+    driver.queues.clear();
+
+    // Queue 0: graphics + transfer, NO timestamps
+    VulkanQueueFamilyInfo q_gfx{};
+    q_gfx.family_index = 0U;
+    q_gfx.queue_flags = 0x05U;  // graphics | transfer
+    q_gfx.queue_count = 1U;
+    q_gfx.timestamp_valid_bits = 0U;
+    q_gfx.supports_graphics = true;
+    q_gfx.supports_compute = false;
+    q_gfx.supports_transfer = true;
+    driver.queues.push_back(q_gfx);
+
+    // Queue 1: dedicated compute WITH timestamps
+    VulkanQueueFamilyInfo q_cmp{};
+    q_cmp.family_index = 1U;
+    q_cmp.queue_flags = 0x02U;  // compute
+    q_cmp.queue_count = 1U;
+    q_cmp.timestamp_valid_bits = 64U;
+    q_cmp.supports_graphics = false;
+    q_cmp.supports_compute = true;
+    q_cmp.supports_transfer = false;
+    driver.queues.push_back(q_cmp);
+
+    const VulkanCapabilityReport rep = probe_vulkan_capabilities(driver);
+    KB_EXPECT_TRUE(rep.available);
+    KB_EXPECT_EQ(rep.selected_compute_queue_family, std::optional<std::uint32_t>(1U));
+    KB_EXPECT_TRUE(rep.timestamps_supported);
+    KB_EXPECT_EQ(rep.recommended_timing_method, "vk_timestamp");
+
+    KB_EXPECT_EQ(rep.selected_graphics_queue_family, std::optional<std::uint32_t>(0U));
+    KB_EXPECT_EQ(rep.graphics_timestamp_valid_bits, 0U);
+    KB_EXPECT_FALSE(rep.graphics_timestamps_supported);
+    KB_EXPECT_EQ(rep.graphics_recommended_timing_method, "wall_clock_fence");
+}
+
 }  // namespace
 
 int main() {

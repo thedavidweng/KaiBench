@@ -552,13 +552,47 @@ VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
                 }
             }
         }
+
+        // Select graphics queue family (preferring valid timestamps and transfer/compute support).
+        std::optional<std::uint32_t> best_gfx;
+        int best_gfx_score = -1;
+        for (const auto& q : rep.queue_families) {
+            if (!q.supports_graphics || q.queue_count == 0U) {
+                continue;
+            }
+            int score = 0;
+            if (q.supports_transfer) {
+                score += 1;
+            }
+            if (q.timestamp_valid_bits > 0U) {
+                score += 2;
+            }
+            if (score > best_gfx_score) {
+                best_gfx_score = score;
+                best_gfx = q.family_index;
+            }
+        }
+        rep.selected_graphics_queue_family = best_gfx;
+        if (best_gfx.has_value()) {
+            for (const auto& q : rep.queue_families) {
+                if (q.family_index == *best_gfx) {
+                    rep.graphics_timestamp_valid_bits = q.timestamp_valid_bits;
+                    break;
+                }
+            }
+        }
     }
 
-    rep.timestamps_supported = rep.selected_compute_queue_family.has_value() &&
-                               rep.timestamp_valid_bits > 0U &&
-                               std::isfinite(rep.timestamp_period_ns) &&
-                               rep.timestamp_period_ns > 0.0f;
+    const bool valid_period =
+        std::isfinite(rep.timestamp_period_ns) && rep.timestamp_period_ns > 0.0f;
+    rep.timestamps_supported =
+        rep.selected_compute_queue_family.has_value() && rep.timestamp_valid_bits > 0U && valid_period;
     rep.recommended_timing_method = rep.timestamps_supported ? "vk_timestamp" : "wall_clock_fence";
+
+    rep.graphics_timestamps_supported = rep.selected_graphics_queue_family.has_value() &&
+                                        rep.graphics_timestamp_valid_bits > 0U && valid_period;
+    rep.graphics_recommended_timing_method =
+        rep.graphics_timestamps_supported ? "vk_timestamp" : "wall_clock_fence";
 
     const std::int32_t mem_rc = driver.query_memory_info(
         0U, rep.memory_budget_ext_supported, rep.memory_heaps, rep.memory_types);

@@ -318,6 +318,13 @@ void append_vulkan_capabilities(std::string& out, const gpu::VulkanCapabilityRep
     out += (caps.timestamps_supported ? "true" : "false");
     out += ",\"recommended_timing_method\":";
     append_escaped(out, caps.recommended_timing_method);
+    out += ",\"selected_graphics_queue_family\":";
+    append_opt_u32(out, caps.selected_graphics_queue_family);
+    out += ",\"graphics_timestamp_valid_bits\":" + std::to_string(caps.graphics_timestamp_valid_bits);
+    out += ",\"graphics_timestamps_supported\":";
+    out += (caps.graphics_timestamps_supported ? "true" : "false");
+    out += ",\"graphics_recommended_timing_method\":";
+    append_escaped(out, caps.graphics_recommended_timing_method);
 
     out += ",\"features\":{";
     out += "\"shader_float64\":"; out += (caps.features.shader_float64 ? "true" : "false");
@@ -1015,7 +1022,14 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_opt_u64(out, r.raw_samples[s].raw_duration_ns);
             out += ",\"control_loop_ns\":";
             append_opt_u64(out, r.raw_samples[s].control_loop_ns);
-            out += "}";
+            out += ",\"cpu_submit_ns\":";
+            append_opt_u64(out, r.raw_samples[s].cpu_submit_ns);
+            out += ",\"frame_durations_ns\":[";
+            for (std::size_t f = 0; f < r.raw_samples[s].frame_durations_ns.size(); ++f) {
+                if (f > 0) out.push_back(',');
+                out += std::to_string(r.raw_samples[s].frame_durations_ns[f]);
+            }
+            out += "]}";
         }
         out += "]";
 
@@ -1088,6 +1102,45 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_opt_u64(out, m.net_median_batch_ns);
             out += ",\"min_timer_resolution_ns\":";
             append_opt_u64(out, m.min_timer_resolution_ns);
+            out += "}";
+        } else {
+            out += "null";
+        }
+
+        // graphics_meta
+        out += ",\"graphics_meta\":";
+        if (r.graphics_meta.has_value()) {
+            const auto& g = *r.graphics_meta;
+            out += "{\"width\":" + std::to_string(g.width);
+            out += ",\"height\":" + std::to_string(g.height);
+            out += ",\"sample_count_msaa\":" + std::to_string(g.sample_count_msaa);
+            out += ",\"color_format\":";
+            append_escaped(out, g.color_format);
+            out += ",\"depth_format\":";
+            append_escaped(out, g.depth_format);
+            out += ",\"triangles_per_frame\":" + std::to_string(g.triangles_per_frame);
+            out += ",\"draw_calls_per_frame\":" + std::to_string(g.draw_calls_per_frame);
+            out += ",\"completed_frames\":" + std::to_string(g.completed_frames);
+            out += ",\"mean_fps\":";
+            append_opt_double(out, g.mean_fps);
+            out += ",\"median_frame_ms\":";
+            append_opt_double(out, g.median_frame_ms);
+            out += ",\"median_frame_ns\":";
+            append_opt_u64(out, g.median_frame_ns);
+            out += ",\"p95_frame_ns\":";
+            append_opt_u64(out, g.p95_frame_ns);
+            out += ",\"p99_frame_ns\":";
+            append_opt_u64(out, g.p99_frame_ns);
+            out += ",\"cpu_submit_median_ns\":";
+            append_opt_u64(out, g.cpu_submit_median_ns);
+            out += ",\"gpu_exec_median_ns\":";
+            append_opt_u64(out, g.gpu_exec_median_ns);
+            out += ",\"presentation_mode\":";
+            append_escaped(out, g.presentation_mode);
+            out += ",\"vertex_shader_sha256\":";
+            append_escaped(out, g.vertex_shader_sha256);
+            out += ",\"fragment_shader_sha256\":";
+            append_escaped(out, g.fragment_shader_sha256);
             out += "}";
         } else {
             out += "null";
@@ -1275,6 +1328,13 @@ bool deserialize_report_json_v1(std::string_view json_text,
                     }
                     caps.timestamps_supported = get_bool(*vc, "timestamps_supported", false);
                     caps.recommended_timing_method = get_str(*vc, "recommended_timing_method", "wall_clock_fence");
+                    caps.selected_graphics_queue_family = get_opt_u32(*vc, "selected_graphics_queue_family");
+                    caps.graphics_timestamp_valid_bits =
+                        static_cast<std::uint32_t>(get_u64(*vc, "graphics_timestamp_valid_bits", 0ULL));
+                    caps.graphics_timestamps_supported =
+                        get_bool(*vc, "graphics_timestamps_supported", false);
+                    caps.graphics_recommended_timing_method =
+                        get_str(*vc, "graphics_recommended_timing_method", "wall_clock_fence");
                     if (const auto* fv = find_key(*vc, "features")) {
                         if (const auto* fo = fv->as_obj()) {
                             caps.features.shader_float64 = get_bool(*fo, "shader_float64", false);
@@ -1423,7 +1483,17 @@ bool deserialize_report_json_v1(std::string_view json_text,
                                 sr.observed_core_after = get_opt_u32(*so, "observed_core_after");
                                 sr.raw_duration_ns = get_opt_u64(*so, "raw_duration_ns");
                                 sr.control_loop_ns = get_opt_u64(*so, "control_loop_ns");
-                                r.raw_samples.push_back(sr);
+                                sr.cpu_submit_ns = get_opt_u64(*so, "cpu_submit_ns");
+                                if (const auto* fdv = find_key(*so, "frame_durations_ns")) {
+                                    if (const auto* fda = fdv->as_arr()) {
+                                        for (const auto& fe : *fda) {
+                                            if (const auto fv = fe.as_u64()) {
+                                                sr.frame_durations_ns.push_back(*fv);
+                                            }
+                                        }
+                                    }
+                                }
+                                r.raw_samples.push_back(std::move(sr));
                             }
                         }
                     }
@@ -1493,6 +1563,32 @@ bool deserialize_report_json_v1(std::string_view json_text,
                         mm.net_median_batch_ns = get_opt_u64(*mmo, "net_median_batch_ns");
                         mm.min_timer_resolution_ns = get_opt_u64(*mmo, "min_timer_resolution_ns");
                         r.memory_meta = std::move(mm);
+                    }
+                }
+
+                if (const auto* gmv = find_key(*ro, "graphics_meta")) {
+                    if (const auto* gmo = gmv->as_obj()) {
+                        GraphicsWorkloadMeta gm{};
+                        gm.width = static_cast<std::uint32_t>(get_u64(*gmo, "width", 0ULL));
+                        gm.height = static_cast<std::uint32_t>(get_u64(*gmo, "height", 0ULL));
+                        gm.sample_count_msaa =
+                            static_cast<std::uint32_t>(get_u64(*gmo, "sample_count_msaa", 1ULL));
+                        gm.color_format = get_str(*gmo, "color_format", "R8G8B8A8_UNORM");
+                        gm.depth_format = get_str(*gmo, "depth_format", "D32_SFLOAT");
+                        gm.triangles_per_frame = get_u64(*gmo, "triangles_per_frame", 0ULL);
+                        gm.draw_calls_per_frame = get_u64(*gmo, "draw_calls_per_frame", 0ULL);
+                        gm.completed_frames = get_u64(*gmo, "completed_frames", 0ULL);
+                        gm.mean_fps = get_opt_double(*gmo, "mean_fps");
+                        gm.median_frame_ms = get_opt_double(*gmo, "median_frame_ms");
+                        gm.median_frame_ns = get_opt_u64(*gmo, "median_frame_ns");
+                        gm.p95_frame_ns = get_opt_u64(*gmo, "p95_frame_ns");
+                        gm.p99_frame_ns = get_opt_u64(*gmo, "p99_frame_ns");
+                        gm.cpu_submit_median_ns = get_opt_u64(*gmo, "cpu_submit_median_ns");
+                        gm.gpu_exec_median_ns = get_opt_u64(*gmo, "gpu_exec_median_ns");
+                        gm.presentation_mode = get_str(*gmo, "presentation_mode", "offscreen_only");
+                        gm.vertex_shader_sha256 = get_str(*gmo, "vertex_shader_sha256");
+                        gm.fragment_shader_sha256 = get_str(*gmo, "fragment_shader_sha256");
+                        r.graphics_meta = std::move(gm);
                     }
                 }
 

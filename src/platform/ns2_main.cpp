@@ -171,11 +171,11 @@ int main(int argc, char* argv[]) {
                                         kaibench::bench::RunProfile p,
                                         const std::vector<std::int32_t>& cores) {
                     if (suite_name == "gpu") {
-                        return kaibench::bench::build_p0_gpu_suite(p, gpu_backend);
+                        return kaibench::bench::build_p0_gpu_full_suite(p, gpu_backend, gpu_backend);
                     }
                     auto cpu = kaibench::bench::build_p0_cpu_suite(p, cores);
                     auto mem = kaibench::bench::build_p0_memory_suite(p, cores);
-                    auto gpu = kaibench::bench::build_p0_gpu_suite(p, gpu_backend);
+                    auto gpu = kaibench::bench::build_p0_gpu_full_suite(p, gpu_backend, gpu_backend);
                     cpu.insert(cpu.end(),
                                std::make_move_iterator(mem.begin()),
                                std::make_move_iterator(mem.end()));

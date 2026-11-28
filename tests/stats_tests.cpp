@@ -34,6 +34,41 @@ KB_TEST(compute_metric_value_handles_canonical_units_and_zero_duration) {
 
     // Zero duration never divides by zero or produces Inf/NaN
     KB_EXPECT_FALSE(compute_metric_value(1000ULL, 0ULL, "GFLOP/s").has_value());
+
+    // Graphics throughput units
+    const auto mtris = compute_metric_value(2000000ULL, 500000000ULL, "MTris/s");
+    KB_EXPECT_TRUE(mtris.has_value());
+    KB_EXPECT_TRUE(near(*mtris, 4.0));
+
+    const auto mpix = compute_metric_value(1280ULL * 720ULL * 10ULL, 100000000ULL, "MPix/s");
+    KB_EXPECT_TRUE(mpix.has_value());
+    KB_EXPECT_TRUE(near(*mpix, 92.16));
+
+    const auto mtex = compute_metric_value(10000000ULL, 250000000ULL, "MTex/s");
+    KB_EXPECT_TRUE(mtex.has_value());
+    KB_EXPECT_TRUE(near(*mtex, 40.0));
+
+    const auto kdraws = compute_metric_value(2000ULL, 1000000ULL, "KDraws/s");
+    KB_EXPECT_TRUE(kdraws.has_value());
+    KB_EXPECT_TRUE(near(*kdraws, 2000.0));
+
+    const auto fps = compute_metric_value(6ULL, 100000000ULL, "FPS");
+    KB_EXPECT_TRUE(fps.has_value());
+    KB_EXPECT_TRUE(near(*fps, 60.0));
+}
+
+KB_TEST(compute_percentile_u64_computes_median_p95_p99) {
+    std::vector<std::uint64_t> vals;
+    for (std::uint64_t i = 1ULL; i <= 100ULL; ++i) {
+        vals.push_back(i * 1000ULL);
+    }
+    const auto p50 = kaibench::bench::compute_percentile_u64(vals, 50.0);
+    const auto p95 = kaibench::bench::compute_percentile_u64(vals, 95.0);
+    const auto p99 = kaibench::bench::compute_percentile_u64(vals, 99.0);
+    KB_EXPECT_EQ(p50, std::optional<std::uint64_t>(50500ULL));
+    KB_EXPECT_EQ(p95, std::optional<std::uint64_t>(95000ULL));
+    KB_EXPECT_EQ(p99, std::optional<std::uint64_t>(99000ULL));
+    KB_EXPECT_FALSE(kaibench::bench::compute_percentile_u64({}, 95.0).has_value());
 }
 
 KB_TEST(aggregate_samples_odd_and_even_median_and_cv) {

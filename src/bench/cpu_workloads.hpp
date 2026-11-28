@@ -30,6 +30,8 @@ struct WorkloadSpec {
     std::string scaling_group{};
     std::string suite{"cpu"};
     std::optional<MemoryWorkloadMeta> memory_meta{};
+    std::optional<std::string> resolution{};
+    std::optional<GraphicsWorkloadMeta> graphics_meta{};
 };
 
 /// Opaque prepared dataset/buffers allocated during preflight outside timed windows.
@@ -47,6 +49,13 @@ struct SliceExecution {
     std::optional<StructuredError> error{};
     bool abort_suite{false};
     bool is_unsupported{false};
+    bool is_insufficient_memory{false};
+    std::uint64_t required_bytes{0ULL};
+    std::optional<std::uint64_t> available_bytes{};
+    std::optional<std::uint64_t> cpu_submit_ns{};
+    std::vector<std::uint64_t> frame_durations_ns{};
+    std::string color_format{};
+    std::string depth_format{};
 };
 
 struct CpuWorkloadOps {

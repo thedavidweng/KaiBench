@@ -60,7 +60,16 @@
         "fma_fp32.spv": "65f3136a04085925c51d5411162a9e15f04b877acdf6566dcdd37789d639d92e",
         "fma_fp16.spv": "d69103cdc66b9b5439a8dcdae98f6149d26aad16d81254863328c69205f89d2b",
         "buffer_bw.spv": "d46ef26c8c8d13f4a699d0057a5007bd615e1d5f5ae23992762137dcb90a71ed",
-        "catalog_sha256": "bd71160db8857ae44f9e01b629399341167fec81d97dc4c7e8156348df1003f1"
+        "gfx_geom_vert.spv": "bb7da05c348c8d31fdc6f6d2202512deabecb03adc355dff22dccdda0292d42e",
+        "gfx_geom_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
+        "gfx_quad_vert.spv": "5b9c9e040ed971b7d73a3306241cdd5ad44308c94f653cb15ad75b9d773d7eda",
+        "gfx_fill_frag.spv": "d93d4625226c5b4f5adef1c777f5fe0839946ffcb762d15d13c24d7cf9d62043",
+        "gfx_texture_frag.spv": "85f54560197e230ec8e0b3f267b9c80cf4e5b561d55832b22d51e9f9022df440",
+        "gfx_pbr_vert.spv": "0b220166e574f92bfbeabc9424f77c8bc34d3da1663a6289b35533dd0b43ff78",
+        "gfx_pbr_frag.spv": "7fb33d9a3f447f7a41687016ca137c7777efa1e894e3840f9cd0411e9a381e63",
+        "gfx_draw_vert.spv": "ff9113a7f5981f3fd03c8a2a9955e442548928da6edd3e02bfc2898f61f8b22e",
+        "gfx_draw_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
+        "catalog_sha256": "6461c56597712fe3900cab9af4cd4ac00e73f427e5debd7c4855329374d61d47"
       }
     },
     {

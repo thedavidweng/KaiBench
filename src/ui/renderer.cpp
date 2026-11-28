@@ -123,6 +123,7 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
 
     std::size_t completed_count = 0U;
     std::size_t matching_total = 0U;
+    std::string gfx_res;
     for (const auto& r : report->results) {
         if (r.suite != "gpu") {
             continue;
@@ -130,6 +131,9 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
         ++matching_total;
         if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
             ++completed_count;
+            if (gfx_res.empty() && r.resolution.has_value()) {
+                gfx_res = *r.resolution;
+            }
         }
     }
 
@@ -149,9 +153,17 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
 
     const bool full = (report->status == bench::RunStatus::Completed) &&
                       (completed_count == matching_total);
+    std::string sub = "Score pending \xC2\xB7 ";
+    if (gfx_res == "1920x1080") {
+        sub += "1080p";
+    } else if (gfx_res == "1280x720") {
+        sub += "720p";
+    } else {
+        sub += "GPU";
+    }
     return OverviewCardDisplay{
         full ? "Measured" : "Partial",
-        "Score pending \xC2\xB7 GPU",
+        sub,
         true,
     };
 }
@@ -628,7 +640,7 @@ void draw_gpu_page(Canvas& canvas,
         }
     }
     const std::string subtitle =
-        "Offscreen compute & bandwidth \xC2\xB7 Timing: " + timing_badge;
+        "Offscreen graphics & compute \xC2\xB7 Timing: " + timing_badge;
     draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
 
     const bool quick_focused =
@@ -1014,7 +1026,41 @@ std::vector<InfoRow> build_gpu_result_rows(const platform::SystemProbeSnapshot& 
             if (r.metrics.cv_percent.has_value()) {
                 val += " CV " + format_double_1(*r.metrics.cv_percent) + "%";
             }
+            if (r.resolution.has_value()) {
+                val += " (" + *r.resolution;
+                if (r.graphics_meta.has_value() && r.graphics_meta->completed_frames > 0ULL) {
+                    val += ", " + std::to_string(r.graphics_meta->completed_frames) + "f";
+                }
+                val += ")";
+            }
             rows.push_back(InfoRow{r.display_name, val, false, true});
+
+            if (r.graphics_meta.has_value()) {
+                const auto& gm = *r.graphics_meta;
+                std::string t_val;
+                if (gm.median_frame_ns.has_value()) {
+                    t_val += "med " + format_double_2(static_cast<double>(*gm.median_frame_ns) / 1e6) + "ms";
+                }
+                if (gm.p95_frame_ns.has_value()) {
+                    t_val += " p95 " + format_double_2(static_cast<double>(*gm.p95_frame_ns) / 1e6) + "ms";
+                }
+                if (gm.p99_frame_ns.has_value()) {
+                    t_val += " p99 " + format_double_2(static_cast<double>(*gm.p99_frame_ns) / 1e6) + "ms";
+                }
+                if (gm.cpu_submit_median_ns.has_value()) {
+                    t_val += " | CPU " +
+                             format_double_2(static_cast<double>(*gm.cpu_submit_median_ns) / 1e6) + "ms";
+                }
+                if (!t_val.empty()) {
+                    rows.push_back(InfoRow{r.display_name + " Timing", t_val, false, false});
+                }
+
+                std::string meta_val = "v" + r.workload_version + " | " +
+                                       r.resolution.value_or("none") + " | " + r.precision + " | " +
+                                       r.backend + " | " + r.timing_method + " | " +
+                                       r.dataset_digest;
+                rows.push_back(InfoRow{r.display_name + " Meta", meta_val, false, false});
+            }
         } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
             std::string val = "SKIPPED_INSUFFICIENT_MEMORY (req " +
                               platform::format_bytes_mib(r.required_bytes);

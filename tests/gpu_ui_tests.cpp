@@ -197,6 +197,100 @@ KB_TEST(gpu_page_and_progress_view_render_cleanly_at_1280x720) {
     KB_EXPECT_EQ(pixels[340 * kW + 400], palette::kCardBg.to_abgr8888());
 }
 
+KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_comparability_metadata) {
+    const auto snap = make_gpu_probe_snapshot(/*vk_ok=*/true, /*timestamps_ok=*/true);
+    BenchmarkReport rep{};
+    rep.run_id = "gfx-ui-1";
+    rep.suite = "gpu";
+    rep.profile = RunProfile::Standard;
+    rep.status = RunStatus::Completed;
+
+    WorkloadResult gfx{};
+    gfx.test_id = "gpu.graphics.pbr";
+    gfx.display_name = "GPU Graphics Technical PBR";
+    gfx.suite = "gpu";
+    gfx.workload_version = "1.0";
+    gfx.dataset_digest = "spv:0b220166e574+7fb33d9a3f44:1920x1080:s1";
+    gfx.resolution = "1920x1080";
+    gfx.precision = "rgba8_unorm_d32f";
+    gfx.backend = "vulkan_ouncevk";
+    gfx.timing_method = "vk_timestamp";
+    gfx.profile = RunProfile::Standard;
+    gfx.comparable = true;
+    gfx.status = SubtestStatus::Completed;
+    gfx.metrics.unit = "FPS";
+    gfx.metrics.median_value = 88.5;
+    gfx.metrics.cv_percent = 1.8;
+
+    GraphicsWorkloadMeta gm{};
+    gm.width = 1920U;
+    gm.height = 1080U;
+    gm.completed_frames = 30ULL;
+    gm.median_frame_ns = 11'300'000ULL;
+    gm.p95_frame_ns = 11'900'000ULL;
+    gm.p99_frame_ns = 12'100'000ULL;
+    gm.cpu_submit_median_ns = 420'000ULL;
+    gm.gpu_exec_median_ns = 11'300'000ULL;
+    gm.presentation_mode = "offscreen_only";
+    gfx.graphics_meta = gm;
+    rep.results.push_back(gfx);
+
+    const auto rows = build_gpu_result_rows(snap, &rep);
+    bool saw_gfx_metric = false;
+    bool saw_timing_breakdown = false;
+    bool saw_comparability_meta = false;
+    for (const auto& r : rows) {
+        if (r.label == "GPU Graphics Technical PBR" &&
+            r.value.find("88.50 FPS") != std::string::npos &&
+            r.value.find("CV 1.8%") != std::string::npos &&
+            r.value.find("vk_timestamp") != std::string::npos &&
+            r.value.find("1920x1080") != std::string::npos) {
+            saw_gfx_metric = true;
+        }
+        if (r.label.find("Timing") != std::string::npos &&
+            r.value.find("p95") != std::string::npos &&
+            r.value.find("p99") != std::string::npos &&
+            r.value.find("CPU") != std::string::npos) {
+            saw_timing_breakdown = true;
+        }
+        if (r.label.find("Meta") != std::string::npos &&
+            r.value.find("v1.0") != std::string::npos &&
+            r.value.find("1920x1080") != std::string::npos &&
+            r.value.find("rgba8_unorm_d32f") != std::string::npos &&
+            r.value.find("vulkan_ouncevk") != std::string::npos &&
+            r.value.find("vk_timestamp") != std::string::npos &&
+            r.value.find("spv:0b220166e574") != std::string::npos) {
+            saw_comparability_meta = true;
+        }
+    }
+    KB_EXPECT_TRUE(saw_gfx_metric);
+    KB_EXPECT_TRUE(saw_timing_breakdown);
+    KB_EXPECT_TRUE(saw_comparability_meta);
+
+    // Overview page renders GPU Vulkan card cleanly at 1280x720 with measured green text
+    constexpr int kW = 1280;
+    constexpr int kH = 720;
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
+    Canvas canvas(pixels.data(), kW, kH, kW);
+    AppState state;
+    state.active_page = PageId::Overview;
+    render_app_frame(canvas, state, snap, nullptr, &rep);
+
+    // GPU Vulkan card is card index 2 (logical x=477..618, y=158..234 -> px=954..1236, py=316..468)
+    bool saw_green_measured = false;
+    for (int py = 370; py < 430; ++py) {
+        for (int px = 970; px < 1180; ++px) {
+            if (pixels[static_cast<std::size_t>(py) * kW + px] ==
+                palette::kContextDotGreen.to_abgr8888()) {
+                saw_green_measured = true;
+                break;
+            }
+        }
+        if (saw_green_measured) break;
+    }
+    KB_EXPECT_TRUE(saw_green_measured);
+}
+
 }  // namespace
 
 int main() {
