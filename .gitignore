@@ -1,1 +1,8 @@
 .DS_Store
+build/
+build-*/
+*.elf
+*.nro
+*.nacp
+*.lst
+*.map

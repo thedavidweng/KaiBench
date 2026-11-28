@@ -1,0 +1,56 @@
+name: KaiBench CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Configure and run host tests
+        run: |
+          cmake -B build-host -G Ninja -DKAIBENCH_BUILD_TESTS=ON
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure
+
+      - name: Configure and run sanitizer tests (ASan + UBSan)
+        run: |
+          cmake -B build-host-san -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON
+          cmake --build build-host-san
+          ctest --test-dir build-host-san --output-on-failure
+
+      - name: Validate provenance JSON and reference assets
+        run: |
+          python3 -m json.tool provenance/dependencies.json > /dev/null
+          test -f design/overview.svg
+          test -f design/overview.png
+
+  nro-build:
+    runs-on: ubuntu-latest
+    if: vars.OUNCE_DEVKIT_IMAGE != ''
+    container:
+      image: ${{ vars.OUNCE_DEVKIT_IMAGE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build KaiBench.nro
+        run: |
+          . /opt/devkitpro/switch2vars.sh
+          cmake -S . -B build-ns2 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
+            -DKAIBENCH_BUILD_TESTS=OFF
+          cmake --build build-ns2
+          test -f build-ns2/KaiBench.nro
+
+      - name: Upload KaiBench.nro artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KaiBench-nro
+          path: build-ns2/KaiBench.nro
