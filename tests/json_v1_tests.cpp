@@ -136,6 +136,49 @@ BenchmarkReport make_sample_report() {
     rep.errors.push_back(StructuredError{"horizon_svc", "0x00004A01", "Unsupported sensor", "soc_temp_mc"});
     rep.errors.push_back(*skipped.error);
     rep.errors.push_back(*cancelled.error);
+
+    WorkloadResult mem_lat{};
+    mem_lat.test_id = "mem.latency.64k";
+    mem_lat.display_name = "Pointer Chase 64 KiB";
+    mem_lat.suite = "memory";
+    mem_lat.workload_version = "1.0";
+    mem_lat.dataset_digest = "sattolo-64k";
+    mem_lat.precision = "latency_ns";
+    mem_lat.backend = "pointer_chase";
+    mem_lat.timing_method = "arm_cntpct";
+    mem_lat.profile = RunProfile::Standard;
+    mem_lat.workload_mode = "single_core";
+    mem_lat.thread_count = 1U;
+    mem_lat.comparable = true;
+    mem_lat.status = SubtestStatus::Completed;
+    mem_lat.required_bytes = 64ULL * 1024ULL;
+    mem_lat.metrics.unit = "ns";
+    mem_lat.metrics.median_value = 1.25;
+    mem_lat.raw_samples = {{2500000ULL, 1.25, 0, 0, 2600000ULL, 100000ULL}};
+    mem_lat.memory_meta = MemoryWorkloadMeta{
+        64ULL * 1024ULL,
+        64U,
+        "dependent_random_chase",
+        "sweep_point",
+        0ULL,
+        0ULL,
+        2000000ULL,
+        100000ULL,
+        2600000ULL,
+        2500000ULL,
+        32ULL,
+    };
+    rep.results.push_back(mem_lat);
+
+    rep.inferences.push_back(CacheTransitionInference{
+        "cache_regime_transition_1",
+        64ULL * 1024ULL,
+        128ULL * 1024ULL,
+        1.25,
+        3.8,
+        3.04,
+        "Inferred transition 64 KiB (1.25 ns) -> 128 KiB (3.80 ns, 3.04x)",
+    });
     return rep;
 }
 
@@ -191,7 +234,7 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.probes.launch_context.kind, LaunchContextKind::Ns2Native);
     KB_EXPECT_FALSE(parsed.probes.soc_temp_mc.ok());
     KB_EXPECT_EQ(parsed.probes.soc_temp_mc.raw_result, 0x4A01U);
-    KB_EXPECT_EQ(parsed.results.size(), 3U);
+    KB_EXPECT_EQ(parsed.results.size(), 4U);
     KB_EXPECT_TRUE(parsed.results[0].comparable);
     KB_EXPECT_EQ(parsed.results[0].raw_samples.size(), 3U);
     KB_EXPECT_TRUE(std::abs(*parsed.results[0].metrics.median_value - 3.5) < 1e-6);
@@ -200,6 +243,13 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.results[1].required_bytes, 64ULL * 1024ULL * 1024ULL);
     KB_EXPECT_EQ(*parsed.results[1].available_bytes, 16ULL * 1024ULL * 1024ULL);
     KB_EXPECT_EQ(parsed.results[2].status, SubtestStatus::Cancelled);
+    KB_EXPECT_EQ(parsed.results[3].suite, "memory");
+    KB_EXPECT_TRUE(parsed.results[3].memory_meta.has_value());
+    KB_EXPECT_EQ(parsed.results[3].memory_meta->working_set_bytes, 64ULL * 1024ULL);
+    KB_EXPECT_EQ(*parsed.results[3].memory_meta->control_loop_ns, 100000ULL);
+    KB_EXPECT_EQ(*parsed.results[3].raw_samples[0].control_loop_ns, 100000ULL);
+    KB_EXPECT_EQ(parsed.inferences.size(), 1U);
+    KB_EXPECT_EQ(parsed.inferences[0].from_working_set_bytes, 64ULL * 1024ULL);
     KB_EXPECT_EQ(parsed.errors.size(), 3U);
 
     // Atomic file write + read back
@@ -214,7 +264,8 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     BenchmarkReport disk_parsed{};
     KB_EXPECT_TRUE(read_report_file(wr.final_path, disk_parsed, parse_err));
     KB_EXPECT_EQ(disk_parsed.run_id, orig.run_id);
-    KB_EXPECT_EQ(disk_parsed.results.size(), 3U);
+    KB_EXPECT_EQ(disk_parsed.results.size(), 4U);
+    KB_EXPECT_EQ(disk_parsed.inferences.size(), 1U);
 
     std::filesystem::remove_all(temp_dir);
 }

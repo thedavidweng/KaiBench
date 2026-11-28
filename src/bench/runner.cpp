@@ -1,4 +1,5 @@
 #include "bench/runner.hpp"
+#include "bench/memory_workloads.hpp"
 #include "bench/stats.hpp"
 #include "report/report_store.hpp"
 
@@ -72,6 +73,23 @@ BuildInfo collect_build_info() {
 #endif
     bi.zstd_version = compiled_zstd_version();
     return bi;
+}
+
+std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
+                                                   RunProfile profile,
+                                                   const std::vector<std::int32_t>& permitted_cores) {
+    if (suite_id == "memory") {
+        return build_p0_memory_suite(profile, permitted_cores);
+    }
+    if (suite_id == "full") {
+        auto cpu = build_p0_cpu_suite(profile, permitted_cores);
+        auto mem = build_p0_memory_suite(profile, permitted_cores);
+        cpu.insert(cpu.end(),
+                   std::make_move_iterator(mem.begin()),
+                   std::make_move_iterator(mem.end()));
+        return cpu;
+    }
+    return build_p0_cpu_suite(profile, permitted_cores);
 }
 
 EnvironmentInfo build_environment_info(const platform::SystemProbeSnapshot& snap,
@@ -173,7 +191,6 @@ PlatformHooks default_platform_hooks() {
     };
     hooks.current_processor_id = []() -> std::uint32_t { return 0U; };
 #endif
-    hooks.build_suite = build_p0_cpu_suite;
     return hooks;
 }
 
@@ -284,9 +301,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
     if (!hooks.now_ns) {
         hooks.now_ns = host_steady_now_ns;
     }
-    if (!hooks.build_suite) {
-        hooks.build_suite = build_p0_cpu_suite;
-    }
     if (hooks.timing_method.empty()) {
         hooks.timing_method = "steady_clock";
     }
@@ -298,7 +312,9 @@ void BenchmarkRunner::execute_run(RunConfig config,
     }
 
     const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
-    const std::vector<CpuWorkloadOps> suite = hooks.build_suite(config.profile, permitted_cores);
+    const std::vector<CpuWorkloadOps> suite =
+        hooks.build_suite ? hooks.build_suite(config.profile, permitted_cores)
+                          : build_suite_for_config(config.suite, config.profile, permitted_cores);
 
     BenchmarkReport rep{};
     rep.schema_version = "1.0";
@@ -307,6 +323,11 @@ void BenchmarkRunner::execute_run(RunConfig config,
     rep.profile = config.profile;
     rep.started_at_ns = hooks.now_ns();
     rep.build_info = collect_build_info();
+    if (config.suite == "memory") {
+        rep.build_info.workload_catalog_version = "mem-v1.0";
+    } else if (config.suite == "full") {
+        rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0";
+    }
     rep.probes = initial_probes;
     rep.environment = build_environment_info(initial_probes, permitted_cores);
     append_probe_errors(initial_probes, rep.errors);
@@ -353,7 +374,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             WorkloadResult cr{};
             cr.test_id = spec.test_id;
             cr.display_name = spec.display_name;
-            cr.suite = "cpu";
+            cr.suite = spec.suite.empty() ? config.suite : spec.suite;
             cr.workload_version = spec.workload_version;
             cr.dataset_digest = spec.dataset_digest;
             cr.precision = spec.precision;
@@ -366,6 +387,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             cr.status = SubtestStatus::Cancelled;
             cr.required_bytes = spec.required_bytes;
             cr.available_bytes = available_mem;
+            cr.memory_meta = spec.memory_meta;
             cr.metrics.unit = spec.unit;
             cr.metrics.work_unit = spec.work_unit;
             cr.error = StructuredError{"runner", "CANCELLED", "Cancelled by user", spec.test_id};
@@ -379,7 +401,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         WorkloadResult res{};
         res.test_id = spec.test_id;
         res.display_name = spec.display_name;
-        res.suite = "cpu";
+        res.suite = spec.suite.empty() ? config.suite : spec.suite;
         res.workload_version = spec.workload_version;
         res.dataset_digest = spec.dataset_digest;
         res.precision = spec.precision;
@@ -390,6 +412,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         res.thread_count = spec.thread_count;
         res.required_bytes = spec.required_bytes;
         res.available_bytes = available_mem;
+        res.memory_meta = spec.memory_meta;
         res.metrics.unit = spec.unit;
         res.metrics.work_unit = spec.work_unit;
         res.metrics.warmup_count = spec.warmup_count;
@@ -526,6 +549,35 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
+        // Calibrate empty/control loop overhead (e.g., for pointer-chase latency subtraction)
+        bool has_control_calibration = false;
+        std::uint64_t control_loop_ns = 0ULL;
+        if (w.run_control_slice) {
+            std::vector<std::uint64_t> ctrl_durs;
+            ctrl_durs.reserve(3U);
+            for (int ct = 0; ct < 3; ++ct) {
+                if (cancel_requested_.load(std::memory_order_acquire)) {
+                    cancelled = true;
+                    break;
+                }
+                const std::uint64_t tc0 = hooks.now_ns();
+                (void)w.run_control_slice(*prepared);
+                const std::uint64_t tc1 = hooks.now_ns();
+                ctrl_durs.push_back((tc1 > tc0) ? (tc1 - tc0) : 0ULL);
+            }
+            if (cancelled) {
+                res.status = SubtestStatus::Cancelled;
+                res.comparable = false;
+                res.error = StructuredError{"runner", "CANCELLED", "Cancelled during calibration", spec.test_id};
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                break;
+            }
+            std::sort(ctrl_durs.begin(), ctrl_durs.end());
+            control_loop_ns = ctrl_durs[ctrl_durs.size() / 2U];
+            has_control_calibration = true;
+        }
+
         // Timed measurement slices
         SliceExecution last_exec{};
         bool slice_failed = false;
@@ -575,9 +627,19 @@ void BenchmarkRunner::execute_run(RunConfig config,
                 break;
             }
 
-            const std::uint64_t dt_ns = (t1 > t0) ? (t1 - t0) : 1ULL;
-            const auto metric_val = compute_metric_value(exec.work_completed, dt_ns, spec.unit);
-            res.raw_samples.push_back(SampleRecord{dt_ns, metric_val, cpu_b, cpu_a});
+            const std::uint64_t raw_dt_ns = (t1 > t0) ? (t1 - t0) : 1ULL;
+            if (has_control_calibration) {
+                const std::uint64_t net_dt_ns =
+                    (raw_dt_ns > control_loop_ns) ? (raw_dt_ns - control_loop_ns) : 0ULL;
+                const auto metric_val =
+                    compute_latency_ns_per_step(raw_dt_ns, control_loop_ns, exec.work_completed);
+                res.raw_samples.push_back(
+                    SampleRecord{net_dt_ns, metric_val, cpu_b, cpu_a, raw_dt_ns, control_loop_ns});
+            } else {
+                const auto metric_val = compute_metric_value(exec.work_completed, raw_dt_ns, spec.unit);
+                res.raw_samples.push_back(
+                    SampleRecord{raw_dt_ns, metric_val, cpu_b, cpu_a, std::nullopt, std::nullopt});
+            }
             last_exec = std::move(exec);
             ++completed_steps;
         }
@@ -609,6 +671,33 @@ void BenchmarkRunner::execute_run(RunConfig config,
                                     : ValidationReport{true, true, "", "", "No validator"};
         res.metrics = aggregate_samples(
             res.raw_samples, spec.work_count, spec.work_unit, spec.unit, spec.warmup_count);
+
+        if (res.memory_meta.has_value()) {
+            if (hooks.tick_freq_hz) {
+                const std::uint64_t freq = hooks.tick_freq_hz();
+                if (freq > 0ULL) {
+                    res.memory_meta->min_timer_resolution_ns =
+                        std::max<std::uint64_t>(1ULL, 1000000000ULL / freq);
+                }
+            }
+            if (has_control_calibration) {
+                res.memory_meta->control_loop_ns = control_loop_ns;
+                res.memory_meta->net_median_batch_ns = res.metrics.median_duration_ns;
+                std::vector<std::uint64_t> raw_durs;
+                for (const auto& sr : res.raw_samples) {
+                    if (sr.raw_duration_ns.has_value()) {
+                        raw_durs.push_back(*sr.raw_duration_ns);
+                    }
+                }
+                if (!raw_durs.empty()) {
+                    std::sort(raw_durs.begin(), raw_durs.end());
+                    const std::size_t rn = raw_durs.size();
+                    res.memory_meta->raw_median_batch_ns =
+                        (rn % 2U == 1U) ? raw_durs[rn / 2U]
+                                        : (raw_durs[rn / 2U - 1U] + raw_durs[rn / 2U]) / 2ULL;
+                }
+            }
+        }
 
         if (!res.validation.passed) {
             res.status = SubtestStatus::Failed;
@@ -648,6 +737,24 @@ void BenchmarkRunner::execute_run(RunConfig config,
             if (it != baseline_1t.end() && it->second > 0.0) {
                 rep.results[i].scaling_ratio = *rep.results[i].metrics.median_value / it->second;
             }
+        }
+    }
+
+    // Infer memory cache/DRAM transitions separately from raw observations
+    {
+        std::vector<LatencySweepPoint> sweep_points;
+        for (const auto& r : rep.results) {
+            if (r.suite == "memory" && r.memory_meta.has_value() &&
+                r.memory_meta->access_pattern == "dependent_random_chase") {
+                sweep_points.push_back(LatencySweepPoint{
+                    r.memory_meta->working_set_bytes,
+                    r.metrics.median_value.value_or(0.0),
+                    r.status,
+                });
+            }
+        }
+        if (!sweep_points.empty()) {
+            rep.inferences = infer_cache_transitions(sweep_points);
         }
     }
 

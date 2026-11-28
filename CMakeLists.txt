@@ -21,6 +21,7 @@ endif()
 
 add_library(kaibench_core STATIC
     src/bench/cpu_workloads.cpp
+    src/bench/memory_workloads.cpp
     src/bench/runner.cpp
     src/bench/stats.cpp
     src/platform/system_probes.cpp
@@ -188,6 +189,18 @@ else()
             -Werror=return-type
         )
         add_test(NAME cpu_workloads_tests COMMAND kaibench_cpu_workloads_tests)
+
+        add_executable(kaibench_memory_workloads_tests
+            tests/memory_workloads_tests.cpp
+        )
+        target_link_libraries(kaibench_memory_workloads_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_memory_workloads_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME memory_workloads_tests COMMAND kaibench_memory_workloads_tests)
 
         add_executable(kaibench_runner_tests
             tests/runner_tests.cpp

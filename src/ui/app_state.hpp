@@ -32,11 +32,14 @@ enum class OverviewFocusItem {
     BenchmarkCta = 1,
 };
 
-enum class CpuFocusItem {
+enum class SuiteFocusItem {
     RunQuick = 0,
     RunStandard = 1,
     ResultsList = 2,
 };
+
+using CpuFocusItem = SuiteFocusItem;
+using MemoryFocusItem = SuiteFocusItem;
 
 namespace NavButton {
 inline constexpr std::uint32_t Up = 1U << 0U;
@@ -60,6 +63,7 @@ struct AppState {
     std::size_t focused_nav_index{0U};
     OverviewFocusItem overview_focus{OverviewFocusItem::BenchmarkCta};
     CpuFocusItem cpu_focus{CpuFocusItem::RunQuick};
+    MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
     std::size_t content_scroll{0U};
     std::size_t max_content_scroll{0U};
     std::string cta_notice{};
@@ -68,6 +72,8 @@ struct AppState {
     // Benchmark runner UI bridge
     bool benchmark_running{false};
     std::optional<bench::RunProfile> pending_run_request{};
+    std::string pending_run_suite{"cpu"};
+    std::string active_run_suite{"cpu"};
     bool pending_cancel_request{false};
 
     // Touch gesture tracking
