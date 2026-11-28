@@ -374,7 +374,7 @@ void draw_overview_page(Canvas& canvas,
             ? platform::operation_mode_label(*snap.operation_mode.value)
             : "Mode unavailable";
     const std::string subtitle = std::string("Nintendo Switch 2 \xC2\xB7 ") + mode_str;
-    draw_text(canvas, kContentX, 89, subtitle, 10, kTextSecondary, false);
+    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
 
     // Launch-context strip
     canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);

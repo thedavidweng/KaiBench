@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0",
+  "product": "KaiBench",
+  "version": "0.1.0",
+  "release_artifact": "sdmc:/switch/KaiBench/KaiBench.nro",
+  "writable_data_dir": "sdmc:/config/KaiBench/",
+  "overall_status": "pending_console_access",
+  "hardware_verified": false,
+  "verification_gates": {
+    "host_unit_tests": {
+      "status": "passed",
+      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, and UI rendering"
+    },
+    "host_sanitizers_asan_ubsan": {
+      "status": "passed",
+      "scope": "Full CTest suite under AddressSanitizer and UndefinedBehaviorSanitizer"
+    },
+    "json_v1_schema_and_fixtures": {
+      "status": "passed",
+      "scope": "JSON Schema v1.0 round-trip tests and synthetic fixture validation"
+    },
+    "spirv_offline_check": {
+      "status": "passed",
+      "shader_count": 12,
+      "compiler": "glslangValidator 11:12.0.0",
+      "flags": "-V --target-env vulkan1.2"
+    },
+    "nro_cross_build_and_package": {
+      "status": "passed",
+      "target": "aarch64-none-elf (Nintendo Switch 2)",
+      "toolchain": "ounce-devkit:latest (GCC 15.2.0)"
+    },
+    "visual_parity_host_render": {
+      "status": "passed",
+      "resolutions": ["1280x720", "1920x1080"],
+      "review_notes": "docs/verification/visual-parity.md"
+    },
+    "hardware_ns1_compat_3x_standard": {
+      "status": "pending_console_access",
+      "required_runs": 3,
+      "cv_gates": {
+        "single_core_cpu_max_pct": 3.0,
+        "multi_core_cpu_max_pct": 5.0,
+        "gpu_max_pct": 5.0
+      }
+    },
+    "hardware_ns2_native_3x_standard": {
+      "status": "pending_console_access",
+      "required_runs": 3,
+      "requires_validated_vulkan": true,
+      "cv_gates": {
+        "single_core_cpu_max_pct": 3.0,
+        "multi_core_cpu_max_pct": 5.0,
+        "gpu_max_pct": 5.0
+      }
+    },
+    "hardware_handheld_docked_comparison": {
+      "status": "pending_console_access",
+      "checklist": "docs/verification/hardware-acceptance.md"
+    }
+  },
+  "synthetic_fixtures": [
+    {
+      "path": "docs/verification/fixtures/sample_ns2_native_standard.fixture.json",
+      "is_real_hardware": false,
+      "context": "ns2_native"
+    },
+    {
+      "path": "docs/verification/fixtures/sample_ns1_compat_partial.fixture.json",
+      "is_real_hardware": false,
+      "context": "ns1_compat"
+    }
+  ]
+}

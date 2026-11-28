@@ -94,6 +94,10 @@ if [[ "${1:-}" == "--check" ]]; then
                 "${DOCKER_IMAGE}" \
                 bash -lc "./scripts/compile-shaders.sh --check"
         fi
+        if [[ "${KAIBENCH_STRICT_SPIRV_CHECK:-0}" == "1" ]]; then
+            echo "Error: glslangValidator not found and strict SPIR-V check requested." >&2
+            exit 1
+        fi
         echo "glslangValidator not found locally and docker unavailable; skipping live SPIR-V check"
         exit 0
     fi
