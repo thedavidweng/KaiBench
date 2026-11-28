@@ -173,8 +173,13 @@ def verify_fixtures() -> None:
 
 def verify_docs_and_assets() -> None:
     required_files = [
-        "design/overview.svg",
         "design/overview.png",
+        "LICENSE",
+        "assets/icon.jpg",
+        "assets/fonts/NotoSans-Regular.ttf",
+        "assets/fonts/OFL-1.1.txt",
+        "docs/images/icon.png",
+        "docs/images/overview-dark.png",
         "THIRD_PARTY_LICENSES.md",
         "README.md",
         "AGENTS.md",

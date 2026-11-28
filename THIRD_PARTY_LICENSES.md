@@ -13,6 +13,12 @@ Machine-readable record: [`provenance/dependencies.json`](provenance/dependencie
 | `OunceVK` | `ouncebrew/ouncevk` (`portlibs/switch2/lib/libvulkan.a`) | `20261123.1-1` (`97d70925dcd8ccab07f308e9dfd0ee5812e4a01c`) (Mesa `26.2.2` in `vulkan.pc`) | MIT (Mesa core) + Zlib | **Vulkan 1.0–1.4 driver (Active).** Linked statically via `-lvulkan` (`libouncevk.a`) for P0 Vulkan probes and offscreen GPU workloads. `libouncevk-gl.a` / EGL / Zink is **not** used. |
 | kaiHEN client headers | [ouncebrew/kaihen](https://github.com/ouncebrew/kaihen) | `20261127.1-1` | ISC | Inline client API for the guarded, read-only HEN status probe. |
 | `zstd` (P0 `KB-005`) | [meta/zstd](https://github.com/meta/zstd) | `1.6.0` (`916e8e70b33317d469a41ee837e47317807815c8`) | BSD-3-Clause (elected under dual BSD-3-Clause / GPL-2.0) | Built and linked statically in CI for CPU compression and decompression with lossless round-trip verification. |
+| FreeType | `switch-freetype` (host: Homebrew `freetype`) | `2.13.3-1` | FreeType License (FTL), elected under dual FTL / GPL-2.0 ([`LICENSES/FTL.TXT`](LICENSES/FTL.TXT)) | **UI text rasterizer (Active).** Renders the bundled Noto Sans UI font; used on host and NS2. Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved. |
+| HarfBuzz | `switch-harfbuzz` | `10.0.1-1` | Old MIT ([`LICENSES/harfbuzz-Old-MIT.txt`](LICENSES/harfbuzz-Old-MIT.txt)) | Linked transitively via FreeType's pkg-config dependency chain. |
+| libpng | `switch-libpng` | `1.6.48-1` | libpng License ([`LICENSES/libpng-LICENSE.txt`](LICENSES/libpng-LICENSE.txt)) | Linked transitively via FreeType. |
+| zlib | `switch-zlib` | `1.3.1-1` | zlib License ([`LICENSES/zlib-LICENSE.txt`](LICENSES/zlib-LICENSE.txt)) | Linked transitively via FreeType. |
+| bzip2 | `switch-bzip2` | `1.0.8-1` | bzip2 BSD-style ([`LICENSES/bzip2-LICENSE.txt`](LICENSES/bzip2-LICENSE.txt)) | Linked transitively via FreeType. |
+| Noto Sans Regular | [notofonts/latin-greek-cyrillic](https://github.com/notofonts/latin-greek-cyrillic) | `d14cc173a70dc57962ed2d4ad278fc9df83bf9f3` | SIL Open Font License 1.1 ([`assets/fonts/OFL-1.1.txt`](assets/fonts/OFL-1.1.txt)) | **Bundled UI font ([`assets/fonts/NotoSans-Regular.ttf`](assets/fonts/NotoSans-Regular.ttf)).** Embedded in `KaiBench.nro` so host captures and console rendering use identical glyphs. Copyright 2022 The Noto Project Authors. |
 | `glslang` | [KhronosGroup/glslang](https://github.com/KhronosGroup/glslang) | `16.6.0` | BSD-3-Clause AND Apache-2.0 AND MIT | Build-time compiler for embedded SPIR-V. |
 
 ## Reference Repositories (Inspected for Methodology & Selective Reuse)
@@ -32,6 +38,6 @@ Machine-readable record: [`provenance/dependencies.json`](provenance/dependencie
 | `libjpeg-turbo` | `libjpeg-turbo/libjpeg-turbo` (`switch-libjpeg-turbo`) | `5b2e0e9269f1fff760d867be97b7ba5f79188227` | IJG + BSD-3-Clause | **Deferred to P1 (US-13).** Not linked in P0. |
 | `Plutonium` | `XorTroll/Plutonium` | `c98c7e1837c76824b27284709c48429d1407e9c0` | MIT | **Not used.** Depends on SDL2/EGL/Zink; rejected in favor of native `libounce` linear `Framebuffer` (`KB-001`). |
 
-## License Selection Guidance
+## Project License
 
-KaiBench's active P0 stack (`libounce` ISC, `mimalloc` MIT, `OunceVK` MIT/Zlib, `zstd` BSD-3-Clause) is compatible with permissive open-source licensing (MIT or ISC), provided `KaiBench` does **not** statically link GPL-2.0 `libkaihen.a` or LGPL-2.1 `vkmark` sources and avoids copying unlicensed (`TegraBurn-NX`) or trademark-restricted (`coremark-pro`) code. Project license file selection remains pending maintainer confirmation after P0 probe requirements settle (`SPEC.md` line 194).
+KaiBench is licensed under the MIT License ([`LICENSE`](LICENSE)). The active stack (`libounce` ISC, `mimalloc` MIT, `OunceVK` MIT/Zlib, `zstd` BSD-3-Clause, FreeType FTL, HarfBuzz Old MIT, libpng, zlib, bzip2, Noto Sans OFL-1.1) is compatible with that choice: KaiBench does **not** statically link GPL-2.0 `libkaihen.a` or LGPL-2.1 `vkmark` sources and avoids copying unlicensed (`TegraBurn-NX`) or trademark-restricted (`coremark-pro`) code.

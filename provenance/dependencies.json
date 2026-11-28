@@ -63,6 +63,33 @@
       "reuse_decision": "Build a static library from the pinned upstream release for lossless compression and decompression on host and NS2 (BSD-3-Clause)."
     },
     {
+      "name": "freetype",
+      "upstream": "https://www.freetype.org/",
+      "package_version": "switch-freetype 2.13.3-1",
+      "license": "FTL",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Rasterize the bundled Noto Sans UI font on host and NS2; host builds use the system FreeType via pkg-config."
+    },
+    {
+      "name": "noto-sans-font",
+      "upstream": "https://github.com/notofonts/latin-greek-cyrillic",
+      "pinned_commit": "d14cc173a70dc57962ed2d4ad278fc9df83bf9f3",
+      "license": "OFL-1.1",
+      "phase": "P0",
+      "status": "active_bundled_asset",
+      "reuse_decision": "Embed assets/fonts/NotoSans-Regular.ttf into KaiBench.nro so host captures and console rendering use identical glyphs."
+    },
+    {
+      "name": "harfbuzz-libpng-zlib-bzip2",
+      "upstream": "https://harfbuzz.github.io/",
+      "package_version": "switch-harfbuzz 10.0.1-1, switch-libpng 1.6.48-1, switch-zlib 1.3.1-1, switch-bzip2 1.0.8-1",
+      "license": "Old MIT AND libpng AND Zlib AND bzip2-1.0.6",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Linked transitively through FreeType's pkg-config dependency chain."
+    },
+    {
       "name": "glslang-tools",
       "upstream": "https://github.com/KhronosGroup/glslang",
       "package_version": "16.6.0",

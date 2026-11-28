@@ -1,73 +1,83 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="112" alt="KaiBench" />
+</p>
+
 # KaiBench
 
-Offline, standalone, controller-first performance benchmark and hardware diagnostics NRO for Nintendo Switch 2.
+KaiBench is an offline, controller-first performance benchmark and hardware diagnostics NRO for Nintendo Switch 2 consoles running kaiHEN. It measures CPU, memory, and Vulkan (OunceVK) GPU subsystems with a Horizon-styled interface, and persists every run as an atomic JSON v1 report for local history and A/B comparison.
 
-> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation (`kaibench-ns2:latest`) are **verified**. Real Nintendo Switch 2 console execution and dual-context qualification (`ns2_native` vs. `ns1_compat`) are **Pending Console Access** (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
+The project is still experimental. KaiBench works completely offline, writes only under `sdmc:/config/KaiBench/`, and never touches system files, clocks, fan curves, saves, or the network.
 
-## Installation & Storage Layout (`hbmenu`)
+> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation are **verified**. Real console execution and dual-context qualification (`ns2_native` vs. `ns1_compat`) are **Pending Console Access** (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
 
-- **Binary path:** `sdmc:/switch/KaiBench/KaiBench.nro`
-- **App-owned config & reports:** `sdmc:/config/KaiBench/` (atomic JSON v1 writes; zero network calls, zero writes outside app-owned paths)
+## Screenshots
 
-See [`docs/user-guide.md`](docs/user-guide.md) for controls, workflows, and report comparison instructions.
-
-## Supported Launch Contexts (P0)
-
-KaiBench runs the same `KaiBench.nro` binary across launch contexts and classifies `launch_context.kind` using multi-signal probe evidence (`svcGetInfo(InfoType_ProgramId)` + loader/HEN flags + observed memory/core/Vulkan probes):
-
-| Context | Meaning | P0 Behavior |
+| Overview (Dark) | CPU Detail (Dark) | Memory Detail (Dark) |
 |---|---|---|
-| `ns2_native` | Switch 2 native title context (`0x04...` + consistent runtime probes) | Full CPU, Memory, and offscreen `OunceVK` GPU suites (pending console validation) |
-| `ns1_compat` | 64-bit Switch 1 compatibility title context (`0x01...` + consistent runtime probes) | Runs supported CPU/Memory suites; reports exact `Result`/`VkResult` if GPU/sensors are restricted without faking scores |
-| `unknown` | Unavailable, ambiguous, or conflicting context signals | Clearly labeled `Unknown (unverified policy)` with raw probe evidence preserved |
+| ![Overview in dark theme](docs/images/overview-dark.png) | ![CPU benchmark detail in dark theme](docs/images/cpu-detail-dark.png) | ![Memory benchmark detail in dark theme](docs/images/memory-detail-dark.png) |
 
-## P0 vs. P1 Scope
+## Features
 
-- **P0 (Implemented on Host & Cross-Built):** Approved `640×360` dark two-pane UI, controller + touch navigation, read-only system & Vulkan capability probes, `Quick` / `Standard` / suite runners, `<= 1 s` cancellation, `SKIPPED_INSUFFICIENT_MEMORY` preflight, CPU (Int/FP32/FP64/NEON/SHA-256/Zstd/Matmul/MT), Memory (Seq Read/Write/Copy + Sattolo pointer chase `16 KiB..64 MiB`), offscreen Vulkan compute & graphics (`1280×720` / `1920×1080`, `vk_timestamp` vs `wall_clock_fence`), atomic JSON v1 persistence, History, and A/B comparison.
-- **P1 (Planned, Unavailable in P0):** Storage (`KB-014`), Stress Test (`KB-015`), reference baseline scoring (`KB-013`), `libjpeg-turbo` decode (`US-13`), onscreen frame pacing (`KB-021`), CLI/`hbloader` arguments & desktop diff utility (`KB-017`), and JIT/video probes (`KB-016`). Storage and Stress Test tabs render honest unavailable/planned views with zero fake metrics.
+- **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/KaiBench/KaiBench.nro`).
+- **Horizon-styled UI:** Follows the Horizon OS (System Settings) Basic Black palette and layout shared with [KaiLocale](https://github.com/thedavidweng/kailocale), rendered on a `640×360` logical canvas with the bundled Noto Sans font (SIL OFL-1.1) rasterized by FreeType on host and console alike.
+- **Launch-context classification:** Runs the same binary across `ns2_native`, `ns1_compat`, and `unknown` contexts, classifying via multi-signal probe evidence (`svcGetInfo(InfoType_ProgramId)` + loader/HEN flags + memory/core/Vulkan probes) with raw evidence preserved.
+- **Honest measurement:** Quick and Standard profiles for CPU (Int/FP32/FP64/NEON/SHA-256/Zstd/Matmul/MT), Memory (sequential bandwidth + Sattolo pointer-chase latency `16 KiB..64 MiB`), and offscreen Vulkan compute & graphics (`1280×720` / `1920×1080`, `vk_timestamp` vs `wall_clock_fence`). No fabricated scores: unmeasured suites show `—` / `Not tested`, measured suites show `Measured` with `Score pending` until a real baseline exists, and `SKIPPED_INSUFFICIENT_MEMORY` skips never downsize datasets.
+- **Safe operation:** Read-only system & Vulkan probes, `<= 1 s` cancellation with partial JSON persistence, frozen redraw/telemetry during timed slices, and honest Planned-for-P1 Storage and Stress Test pages with zero fake metrics.
+- **History & comparison:** Saved JSON v1 runs listed newest-first with two-run A/B comparison, environment-difference labeling, and comparability guards.
 
-See [`docs/architecture/p0-p1-boundary.md`](docs/architecture/p0-p1-boundary.md).
+## Requirements
 
-## Building, Testing & Packaging
+- Nintendo Switch 2 kaiHEN (console verification pending; see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md))
 
-### Host Build & Tests (C++20)
+## Installation
 
-```bash
+1. Download `KaiBench-v0.1.0-ns2.tar.gz` and its `.sha256` from the [latest release](https://github.com/thedavidweng/KaiBench/releases), and optionally verify with `sha256sum -c`.
+2. Extract the archive to the root of your SD card so the binary sits at `sdmc:/switch/KaiBench/KaiBench.nro`.
+3. Start kaiHEN, open `hbmenu`, and launch KaiBench.
+
+Reports and config are written only under `sdmc:/config/KaiBench/` (atomic JSON v1 writes). To uninstall, delete `sdmc:/switch/KaiBench/` and optionally `sdmc:/config/KaiBench/`.
+
+## Controls & Behavior
+
+| Input | Action |
+|---|---|
+| **D-pad / Left Stick** | Move focus, scroll detail lists |
+| **A** | Open page / start focused benchmark / toggle History selection |
+| **B** | Back / cancel active benchmark (`<= 1 s` unwind) |
+| **X** | Toggle Quick / Standard profile (Overview); assign Run A (History) |
+| **Y** | Assign Run B (History) |
+| **Plus (`+`)** | Exit to `hbmenu` (while idle) |
+| **Touch** *(Handheld)* | Tap to focus/confirm; drag vertically to scroll |
+
+- **Risk notice:** Experimental homebrew carries platform and account risks with no claims of undetectability or ban safety.
+
+## Building
+
+Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the pinned `scripts/ns2.Dockerfile` (`devkitpro/devkita64:20260219` + verified `libounce` / `OunceVK` / `glslang` releases):
+
+```sh
+# Host unit tests
 cmake -B build-host -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
-cmake --build build-host
-ctest --test-dir build-host --output-on-failure
-```
+cmake --build build-host && ctest --test-dir build-host --output-on-failure
 
-With AddressSanitizer and UndefinedBehaviorSanitizer:
+# ASan + UBSan
+cmake -B build-host-san -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
+cmake --build build-host-san && ctest --test-dir build-host-san --output-on-failure
 
-```bash
-cmake -B build-host-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
-cmake --build build-host-san
-ctest --test-dir build-host-san --output-on-failure
-```
-
-Validate JSON v1 fixtures, SPIR-V digests, provenance, and verification docs:
-
-```bash
+# SPIR-V, fixtures, provenance & asset checks
+./scripts/compile-shaders.sh --check
 python3 scripts/verify-ci.py
-```
 
-### Cross-Building & Packaging `KaiBench.nro`
-
-Build the Linux x86-64 image used by CI, then build and package the NRO. The image uses the official devkitA64 base and pinned SDK and shader compiler releases. To use a local SDK instead, set `DEVKITPRO` and make glslang 16.6.0 and zstd 1.6.0 available to the build.
-
-```bash
+# Switch 2 NRO + release archive
 docker build --platform linux/amd64 -f scripts/ns2.Dockerfile -t kaibench-ns2:latest scripts
 ./scripts/build-nro.sh
 ./scripts/package-release.sh
 ```
 
-Outputs `build-ns2/KaiBench.nro` and verified release archive `dist/KaiBench-v0.1.0-ns2.tar.gz`.
+See [`docs/user-guide.md`](docs/user-guide.md) for on-console workflows, [`docs/explanation/benchmark-methodology.md`](docs/explanation/benchmark-methodology.md) for measurement methodology, [`docs/reference/json-schema-v1.md`](docs/reference/json-schema-v1.md) for the report schema, and [`docs/architecture/p0-p1-boundary.md`](docs/architecture/p0-p1-boundary.md) for the P0/P1 scope split.
 
-## Documentation Index (Diátaxis)
+## Credits & License
 
-- **User Guide:** [`docs/user-guide.md`](docs/user-guide.md)
-- **Methodology:** [`docs/explanation/benchmark-methodology.md`](docs/explanation/benchmark-methodology.md)
-- **JSON Schema v1 Reference:** [`docs/reference/json-schema-v1.md`](docs/reference/json-schema-v1.md)
-- **Architecture & Provenance:** [`docs/architecture/ui-ouncevk-coexistence.md`](docs/architecture/ui-ouncevk-coexistence.md), [`docs/architecture/p0-p1-boundary.md`](docs/architecture/p0-p1-boundary.md), [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), [`provenance/dependencies.json`](provenance/dependencies.json)
-- **Verification & Acceptance:** [`docs/verification/visual-parity.md`](docs/verification/visual-parity.md), [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md), [`docs/verification/fixtures/README.md`](docs/verification/fixtures/README.md)
+Licensed under the MIT License ([`LICENSE`](LICENSE)); third-party licenses, bundled font notices, and reference provenance are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) and [`provenance/dependencies.json`](provenance/dependencies.json).
+
+Thanks to the `ouncebrew` (`kaihen`, `libounce`, `OunceVK`, `ounce-devkit`, `ounce-hbmenu`, `ounce-hbloader`), `devkitPro`, and [`KaiLocale`](https://github.com/thedavidweng/kailocale) communities and projects.
