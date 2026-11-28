@@ -48,7 +48,9 @@ KB_TEST(active_tab_and_sidebar_focus_stay_distinct_until_a_pressed) {
     }
     KB_EXPECT_EQ(state.focused_nav_index, 7U);
     KB_EXPECT_EQ(state.active_page, PageId::Overview);
-    KB_EXPECT_TRUE(footer_hints(state).find("Open") != std::string::npos);
+    const auto hints = footer_hints(state);
+    KB_EXPECT_TRUE(!hints.empty() && hints.front().key == kaibench::ui::HintKey::A &&
+                   hints.front().label == "Open");
 
     // Press A to activate System Info
     state.apply_buttons(NavButton::A);

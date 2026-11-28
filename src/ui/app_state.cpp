@@ -672,57 +672,51 @@ void AppState::apply_touch(const TouchInput& touch) {
     }
 }
 
-std::string footer_hints(const AppState& state) {
+std::vector<FooterHint> footer_hints(const AppState& state) {
+    using K = HintKey;
     if (state.benchmark_running) {
-        return "(B) Cancel Benchmark";
+        return {{K::B, "Cancel Benchmark"}};
     }
     if (state.focus_zone == FocusZone::Sidebar) {
         if (state.focused_nav_index != static_cast<std::size_t>(state.active_page)) {
-            return "(A) Open  (B) Back  (+) Exit";
+            return {{K::A, "Open"}, {K::B, "Back"}, {K::Plus, "Exit"}};
         }
         if (state.active_page != PageId::Overview) {
-            return "(Right) Content  (B) Overview  (+) Exit";
+            return {{K::Dpad, "Content"}, {K::B, "Overview"}, {K::Plus, "Exit"}};
         }
-        return "(A) Select  (Right) Benchmark  (+) Exit";
+        return {{K::A, "Select"}, {K::Dpad, "Benchmark"}, {K::Plus, "Exit"}};
     }
 
+    const std::vector<FooterHint> scroll = {{K::Dpad, "Scroll"}, {K::B, "Sidebar"}, {K::Plus, "Exit"}};
     if (state.active_page == PageId::Overview) {
         if (state.overview_focus == OverviewFocusItem::ContextStrip) {
-            return "(A) System Info  (B) Sidebar  (+) Exit";
+            return {{K::A, "System Info"}, {K::B, "Sidebar"}, {K::Plus, "Exit"}};
         }
-        return "(A) Run  (X) Profile  (B) Sidebar";
+        return {{K::A, "Run"}, {K::X, "Profile"}, {K::B, "Sidebar"}};
     }
     if (state.active_page == PageId::Cpu) {
-        if (state.cpu_focus == CpuFocusItem::ResultsList) {
-            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
-        }
-        return "(A) Run CPU  (Left/Right) Profile  (B) Sidebar";
+        if (state.cpu_focus == CpuFocusItem::ResultsList) return scroll;
+        return {{K::A, "Run CPU"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
     }
     if (state.active_page == PageId::Gpu) {
-        if (state.gpu_focus == GpuFocusItem::ResultsList) {
-            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
-        }
-        return "(A) Run GPU  (Left/Right) Profile  (B) Sidebar";
+        if (state.gpu_focus == GpuFocusItem::ResultsList) return scroll;
+        return {{K::A, "Run GPU"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
     }
     if (state.active_page == PageId::Memory) {
-        if (state.memory_focus == MemoryFocusItem::ResultsList) {
-            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
-        }
-        return "(A) Run Memory  (Left/Right) Profile  (B) Sidebar";
+        if (state.memory_focus == MemoryFocusItem::ResultsList) return scroll;
+        return {{K::A, "Run Memory"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
     }
     if (state.active_page == PageId::History) {
         if (state.history_view_mode == HistoryViewMode::Compare) {
-            return "(Up/Down) Scroll  (B) Back to History  (+) Exit";
+            return {{K::Dpad, "Scroll"}, {K::B, "Back to History"}, {K::Plus, "Exit"}};
         }
         if (state.confirm_clear_history) {
-            return "(A) Confirm Clear  (B) Cancel";
+            return {{K::A, "Confirm Clear"}, {K::B, "Cancel"}};
         }
-        return "(A) Select A/B  (X/Y) Set A/B  (B) Sidebar";
+        return {{K::A, "Select A/B"}, {K::X, "Set A"}, {K::Y, "Set B"}, {K::B, "Sidebar"}};
     }
-    if (state.max_content_scroll > 0U) {
-        return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
-    }
-    return "(B) Sidebar  (+) Exit";
+    if (state.max_content_scroll > 0U) return scroll;
+    return {{K::B, "Sidebar"}, {K::Plus, "Exit"}};
 }
 
 }  // namespace kaibench::ui

@@ -81,6 +81,29 @@ void Canvas::put_pixel_px(std::int32_t x, std::int32_t y, Color color) noexcept 
             static_cast<std::size_t>(x)] = color.to_abgr8888();
 }
 
+void Canvas::blend_pixel_px(std::int32_t x,
+                            std::int32_t y,
+                            Color color,
+                            std::uint8_t coverage) noexcept {
+    if (pixels_ == nullptr || x < 0 || y < 0 || x >= width_px_ || y >= height_px_ ||
+        stride_pixels_ < width_px_ || coverage == 0U) {
+        return;
+    }
+    std::uint32_t& dst = pixels_[static_cast<std::size_t>(y) * static_cast<std::size_t>(stride_pixels_) +
+                                 static_cast<std::size_t>(x)];
+    if (coverage == 255U) {
+        dst = color.to_abgr8888();
+        return;
+    }
+    const auto mix = [coverage](std::uint32_t back, std::uint32_t front) {
+        return (front * coverage + back * (255U - coverage) + 127U) / 255U;
+    };
+    const std::uint32_t r = mix(dst & 0xFFU, color.r);
+    const std::uint32_t g = mix((dst >> 8U) & 0xFFU, color.g);
+    const std::uint32_t b = mix((dst >> 16U) & 0xFFU, color.b);
+    dst = 0xFF000000U | (b << 16U) | (g << 8U) | r;
+}
+
 void Canvas::fill_rect_px(std::int32_t x,
                           std::int32_t y,
                           std::int32_t w,

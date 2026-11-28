@@ -21,6 +21,23 @@ if(NOT KAIBENCH_ZSTD_INCLUDE_DIR OR NOT KAIBENCH_ZSTD_LIBRARY)
     message(FATAL_ERROR "libzstd (zstd.h + libzstd) is required for KaiBench CPU compression workloads")
 endif()
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(KAIBENCH_FREETYPE REQUIRED IMPORTED_TARGET freetype2)
+
+# Embed the UI font so host captures and the NRO rasterize the same glyphs.
+set(KAIBENCH_UI_FONT "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSans-Regular.ttf")
+set(KAIBENCH_UI_FONT_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_font.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KAIBENCH_UI_FONT}")
+file(READ "${KAIBENCH_UI_FONT}" KAIBENCH_UI_FONT_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," KAIBENCH_UI_FONT_BYTES "${KAIBENCH_UI_FONT_HEX}")
+file(WRITE "${KAIBENCH_UI_FONT_CPP}.tmp"
+    "#include <cstddef>\n"
+    "namespace kaibench::ui {\n"
+    "extern const unsigned char kEmbeddedUiFont[] = {${KAIBENCH_UI_FONT_BYTES}};\n"
+    "extern const std::size_t kEmbeddedUiFontSize = sizeof(kEmbeddedUiFont);\n"
+    "}  // namespace kaibench::ui\n")
+configure_file("${KAIBENCH_UI_FONT_CPP}.tmp" "${KAIBENCH_UI_FONT_CPP}" COPYONLY)
+
 add_library(kaibench_core STATIC
     src/bench/cpu_workloads.cpp
     src/bench/gpu_workloads.cpp
@@ -38,6 +55,7 @@ add_library(kaibench_core STATIC
     src/ui/display_coexistence.cpp
     src/ui/font.cpp
     src/ui/renderer.cpp
+    "${KAIBENCH_UI_FONT_CPP}"
 )
 
 target_include_directories(kaibench_core PUBLIC
@@ -48,6 +66,7 @@ target_include_directories(kaibench_core PUBLIC
 
 target_link_libraries(kaibench_core PUBLIC
     "${KAIBENCH_ZSTD_LIBRARY}"
+    PkgConfig::KAIBENCH_FREETYPE
 )
 
 target_compile_options(kaibench_core PRIVATE

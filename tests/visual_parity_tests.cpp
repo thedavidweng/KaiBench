@@ -317,11 +317,12 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("01_overview_idle_1280x720", W, H, px);
 
-        // Verify sidebar divider column (logical x=157 -> px=314) has zero bleed
-        KB_EXPECT_EQ(px[200 * W + 314], pal::kDivider.to_abgr8888());
+        // Sidebar fill ends at logical x=158 (px=316); content starts on the plain background
+        KB_EXPECT_EQ(px[200 * W + 314], pal::kSidebar.to_abgr8888());
+        KB_EXPECT_EQ(px[200 * W + 318], pal::kBackground.to_abgr8888());
         // Verify right margin beyond x=618 (px=1240..1278) stays clean canvas bg
         KB_EXPECT_FALSE(region_has_non_bg_color(
-            px, W, 1242, 100, 1278, 640, pal::kCanvasBg.to_abgr8888()));
+            px, W, 1242, 100, 1278, 640, pal::kBackground.to_abgr8888()));
     }
 
     // 2. 1920x1080 Docked Scaling Overview Idle
@@ -333,11 +334,11 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         render_app_frame(canvas, st, ns2_docked);
         maybe_dump_ppm("02_overview_docked_1920x1080", W, H, px);
 
-        KB_EXPECT_EQ(px[20 * W + 20], pal::kHeaderBg.to_abgr8888());
-        KB_EXPECT_EQ(px[144 * W + 960], pal::kDivider.to_abgr8888());
-        KB_EXPECT_EQ(px[969 * W + 300], pal::kDivider.to_abgr8888());
+        KB_EXPECT_EQ(px[20 * W + 20], pal::kBackground.to_abgr8888());
+        KB_EXPECT_EQ(px[144 * W + 960], pal::kHeaderRule.to_abgr8888());
+        KB_EXPECT_EQ(px[969 * W + 300], pal::kHeaderRule.to_abgr8888());
         KB_EXPECT_FALSE(region_has_non_bg_color(
-            px, W, 1860, 160, 1916, 960, pal::kCanvasBg.to_abgr8888()));
+            px, W, 1860, 160, 1916, 960, pal::kBackground.to_abgr8888()));
     }
 
     // 3. Overview Measured State + Sidebar Focus Distinct from Active Page
@@ -351,10 +352,11 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         render_app_frame(canvas, st, ns2_handheld, nullptr, &rich_report);
         maybe_dump_ppm("03_overview_measured_sidebar_focus", W, H, px);
 
-        // Overview pill (row 0, y=60..87 -> py=120..174) remains filled kNavSelected
-        KB_EXPECT_EQ(px[140 * W + 40], pal::kNavSelected.to_abgr8888());
-        // History row (row 6, y=228..255 -> py=456..510) has focus border kNavFocusBorder at straight left edge x=15 (px=30, py=480)
-        KB_EXPECT_EQ(px[480 * W + 30], pal::kNavFocusBorder.to_abgr8888());
+        // Active Overview keeps its accent bar (logical x=18..20, y=66..81)
+        KB_EXPECT_EQ(px[140 * W + 37], pal::kAccent.to_abgr8888());
+        // Focused History row (y=228..255 -> py=456..510) has the cyan frame at logical x=11..13 (px=22..25)
+        KB_EXPECT_EQ(px[480 * W + 23], pal::kHighlight.to_abgr8888());
+        KB_EXPECT_EQ(px[480 * W + 260], pal::kHighlightBg.to_abgr8888());
     }
 
     // 4. Progress & Cancel Requested View
@@ -378,7 +380,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         prog.cancel_requested = true;
         render_app_frame(canvas, st, ns2_handheld, &prog, nullptr);
         maybe_dump_ppm("05_progress_cancelling", W, H, px);
-        KB_EXPECT_EQ(px[258 * W + 376], pal::kContextDotWarn.to_abgr8888());
+        KB_EXPECT_EQ(px[258 * W + 376], pal::kWarning.to_abgr8888());
     }
 
     // 5. CPU, Memory (13-point chart), GPU (OunceVK + unavailable), Storage, Stress Test, System Info
@@ -487,7 +489,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
 
         // Assert zero pixels drawn outside right content boundary x=618 (px=1236)
         KB_EXPECT_FALSE(region_has_non_bg_color(
-            px, W, 1242, 100, 1278, 640, pal::kCanvasBg.to_abgr8888()));
+            px, W, 1242, 100, 1278, 640, pal::kBackground.to_abgr8888()));
     }
 }
 

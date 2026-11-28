@@ -115,6 +115,14 @@ struct AppState {
 [[nodiscard]] const char* page_label(PageId page) noexcept;
 [[nodiscard]] std::uint32_t translate_left_stick(std::int32_t stick_x,
                                                  std::int32_t stick_y) noexcept;
-[[nodiscard]] std::string footer_hints(const AppState& state);
+enum class HintKey { A, B, X, Y, Plus, Dpad };
+
+struct FooterHint {
+    HintKey key;
+    std::string label;
+};
+
+/// Controller hints for the footer, ordered left to right.
+[[nodiscard]] std::vector<FooterHint> footer_hints(const AppState& state);
 
 }  // namespace kaibench::ui

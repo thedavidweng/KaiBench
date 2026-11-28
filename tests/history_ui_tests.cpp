@@ -186,12 +186,12 @@ KB_TEST(overview_supports_quick_and_standard_full_benchmark_and_honest_partial_c
     bool card2_green = false;
     for (int py = 370; py < 430; ++py) {
         for (int px = 360; px < 600; ++px) {
-            if (pixels[static_cast<std::size_t>(py) * kW + px] == palette::kContextDotGreen.to_abgr8888()) {
+            if (pixels[static_cast<std::size_t>(py) * kW + px] == palette::kAccent.to_abgr8888()) {
                 card0_green = true;
             }
         }
         for (int px = 960; px < 1200; ++px) {
-            if (pixels[static_cast<std::size_t>(py) * kW + px] == palette::kContextDotGreen.to_abgr8888()) {
+            if (pixels[static_cast<std::size_t>(py) * kW + px] == palette::kAccent.to_abgr8888()) {
                 card2_green = true;
             }
         }
@@ -294,7 +294,7 @@ KB_TEST(history_list_selection_comparison_navigation_and_scoped_clear_confirm_wo
     Canvas canvas(pixels.data(), kW, kH, kW);
     const auto snap = make_ui_snap(true);
     render_app_frame(canvas, state, snap, nullptr, &entries[0].report, &entries);
-    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kBackground.to_abgr8888());
 
     // B exits Compare view back to History list
     state.apply_buttons(NavButton::B);
@@ -386,11 +386,11 @@ KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fa
     AppState state;
     state.active_page = PageId::Storage;
     render_app_frame(canvas, state, snap);
-    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kBackground.to_abgr8888());
 
     state.active_page = PageId::StressTest;
     render_app_frame(canvas, state, snap);
-    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kBackground.to_abgr8888());
 }
 
 KB_TEST(render_history_page_does_not_mutate_history_ids_or_view_mode) {

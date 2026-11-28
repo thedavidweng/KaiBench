@@ -186,7 +186,7 @@ KB_TEST(gpu_page_and_progress_view_render_cleanly_at_1280x720) {
     const auto gpu_rows = build_gpu_result_rows(snap, nullptr).size();
     KB_EXPECT_TRUE(gpu_rows > 6U);
     KB_EXPECT_EQ(state.max_content_scroll, gpu_rows - 6U);
-    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kBackground.to_abgr8888());
 
     // Progress view for GPU suite
     RunnerProgress prog{};
@@ -199,7 +199,7 @@ KB_TEST(gpu_page_and_progress_view_render_cleanly_at_1280x720) {
     state.benchmark_running = true;
     state.active_run_suite = "gpu";
     render_app_frame(canvas, state, snap, &prog, nullptr);
-    KB_EXPECT_EQ(pixels[340 * kW + 400], palette::kCardBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[340 * kW + 400], palette::kSidebar.to_abgr8888());
 }
 
 KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_comparability_metadata) {
@@ -286,7 +286,7 @@ KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_compa
     for (int py = 370; py < 430; ++py) {
         for (int px = 970; px < 1180; ++px) {
             if (pixels[static_cast<std::size_t>(py) * kW + px] ==
-                palette::kContextDotGreen.to_abgr8888()) {
+                palette::kAccent.to_abgr8888()) {
                 saw_green_measured = true;
                 break;
             }

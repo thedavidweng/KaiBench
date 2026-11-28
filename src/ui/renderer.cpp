@@ -190,26 +190,155 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
     };
 }
 
+constexpr std::int32_t kRuleX = 15;
+constexpr std::int32_t kRuleW = 610;
+constexpr std::int32_t kHeaderRuleY = 48;
+constexpr std::int32_t kFooterRuleY = 323;
+constexpr std::int32_t kSidebarW = 158;
+constexpr std::int32_t kInfoRowStep = 24;
+
+/// Top of a line box whose capitals are vertically centered on center_y.
+constexpr std::int32_t text_top(std::int32_t center_y, std::int32_t size) noexcept {
+    return center_y - (size * 44 + 50) / 100;
+}
+
+std::int32_t hairline_px(const Canvas& canvas) noexcept {
+    return std::max<std::int32_t>(1, canvas.height_px() / 540);
+}
+
+void draw_hline(Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w, Color color) noexcept {
+    const std::int32_t px0 = canvas.scale_x(x);
+    canvas.fill_rect_px(px0, canvas.scale_y(y), canvas.scale_x(x + w) - px0, hairline_px(canvas), color);
+}
+
+void draw_hairline_box(Canvas& canvas,
+                       std::int32_t x,
+                       std::int32_t y,
+                       std::int32_t w,
+                       std::int32_t h,
+                       Color color) noexcept {
+    const std::int32_t t = hairline_px(canvas);
+    const std::int32_t px0 = canvas.scale_x(x);
+    const std::int32_t py0 = canvas.scale_y(y);
+    const std::int32_t px1 = canvas.scale_x(x + w);
+    const std::int32_t py1 = canvas.scale_y(y + h);
+    canvas.fill_rect_px(px0, py0, px1 - px0, t, color);
+    canvas.fill_rect_px(px0, py1 - t, px1 - px0, t, color);
+    canvas.fill_rect_px(px0, py0, t, py1 - py0, color);
+    canvas.fill_rect_px(px1 - t, py0, t, py1 - py0, color);
+}
+
+/// Horizon focus cursor: dark fill framed by a cyan border that sits one unit outside the item.
+void draw_focus_frame(Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) noexcept {
+    using namespace palette;
+    canvas.fill_logical_rect(x, y, w, h, kHighlightBg);
+    canvas.draw_logical_border(x - 1, y - 1, w + 2, h + 2, kHighlight);
+    canvas.draw_logical_border(x, y, w, h, kHighlight);
+}
+
+void draw_tile(Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) noexcept {
+    canvas.fill_logical_rect(x, y, w, h, palette::kSidebar);
+    draw_hairline_box(canvas, x, y, w, h, palette::kListRule);
+}
+
+void draw_button(Canvas& canvas,
+                 std::int32_t x,
+                 std::int32_t y,
+                 std::int32_t w,
+                 std::int32_t h,
+                 std::string_view label,
+                 bool focused,
+                 Color text_color,
+                 std::int32_t size = 11) {
+    if (focused) {
+        draw_focus_frame(canvas, x, y, w, h);
+    } else {
+        canvas.fill_logical_rect(x, y, w, h, palette::kButtonBg);
+    }
+    draw_text_centered(canvas, x + 4, text_top(y + h / 2, size), w - 8, label, size, text_color);
+}
+
+/// Bordered status row with a leading indicator dot, used for launch context and run banners.
+void draw_status_row(Canvas& canvas, std::string_view text, Color dot, bool focused) {
+    using namespace palette;
+    constexpr std::int32_t kY = 112;
+    constexpr std::int32_t kH = 34;
+    if (focused) {
+        draw_focus_frame(canvas, kContentX, kY, kContentW, kH);
+    } else {
+        draw_hline(canvas, kContentX, kY, kContentW, kListRule);
+        draw_hline(canvas, kContentX, kY + kH - 1, kContentW, kListRule);
+    }
+    canvas.fill_logical_circle(188, 129, 4, dot);
+    draw_text_clipped(canvas, 201, text_top(129, 11), kContentW - 36, text, 11, kTextPrimary);
+}
+
+void draw_page_title(Canvas& canvas, std::string_view title, std::string_view subtitle) {
+    using namespace palette;
+    draw_text_clipped(canvas, kContentX, 60, kContentW, title, 15, kTextPrimary);
+    draw_text_clipped(canvas, kContentX, 86, kContentW, subtitle, 9, kTextSecondary);
+}
+
+void draw_key_glyph(Canvas& canvas, std::int32_t cx, std::int32_t cy, HintKey key) {
+    using namespace palette;
+    const std::int32_t pcx = canvas.scale_x(cx);
+    const std::int32_t pcy = canvas.scale_y(cy);
+    if (key == HintKey::Dpad) {
+        const std::int32_t arm = canvas.scale_x(6);
+        const std::int32_t half = std::max<std::int32_t>(2, canvas.scale_x(2));
+        canvas.fill_rect_px(pcx - arm, pcy - half, 2 * arm, 2 * half, kGlyphBg);
+        canvas.fill_rect_px(pcx - half, pcy - arm, 2 * half, 2 * arm, kGlyphBg);
+        return;
+    }
+    canvas.fill_logical_circle(cx, cy, 6, kGlyphBg);
+    if (key == HintKey::Plus) {
+        const std::int32_t arm = canvas.scale_x(3);
+        const std::int32_t half = std::max<std::int32_t>(1, canvas.height_px() / 360);
+        canvas.fill_rect_px(pcx - arm, pcy - half, 2 * arm, 2 * half, kGlyphFg);
+        canvas.fill_rect_px(pcx - half, pcy - arm, 2 * half, 2 * arm, kGlyphFg);
+        return;
+    }
+    const char* letter = key == HintKey::A ? "A" : key == HintKey::B ? "B" : key == HintKey::X ? "X" : "Y";
+    draw_text_centered(canvas, cx - 6, text_top(cy, 9), 12, letter, 9, kGlyphFg);
+}
+
+void draw_footer_hints(Canvas& canvas, const std::vector<FooterHint>& hints) {
+    constexpr std::int32_t kCenterY = 341;
+    std::int32_t right = 618;
+    for (auto it = hints.rbegin(); it != hints.rend(); ++it) {
+        const std::int32_t label_w = measure_text_width(it->label, 10);
+        const std::int32_t label_x = right - label_w;
+        draw_text(canvas, label_x, text_top(kCenterY, 10), it->label, 10, palette::kTextPrimary);
+        draw_key_glyph(canvas, label_x - 10, kCenterY, it->key);
+        right = label_x - 30;
+    }
+}
+
+void draw_header_icon(Canvas& canvas) {
+    constexpr std::array<std::int32_t, 3> kBarHeights = {6, 10, 14};
+    for (std::size_t i = 0; i < kBarHeights.size(); ++i) {
+        const std::int32_t x = 23 + static_cast<std::int32_t>(i) * 5;
+        canvas.fill_logical_rect(x, 31 - kBarHeights[i], 3, kBarHeights[i], palette::kTextPrimary);
+    }
+}
+
 void draw_shell(Canvas& canvas,
                 const AppState& state,
                 const platform::SystemProbeSnapshot& snap) {
     using namespace palette;
 
-    canvas.clear(kCanvasBg);
+    canvas.clear(kBackground);
+    canvas.fill_logical_rect(0, kHeaderRuleY, kSidebarW, kFooterRuleY - kHeaderRuleY, kSidebar);
 
-    // Header bar (48 logical units)
-    canvas.fill_logical_rect(0, 0, 640, 48, kHeaderBg);
-    canvas.fill_logical_rect(0, 48, 640, 1, kDivider);
-    draw_text(canvas, 22, 15, "KaiBench", 19, kTextPrimary, true);
-
+    draw_header_icon(canvas);
+    draw_text(canvas, 44, text_top(24, 14), "KaiBench", 14, kTextPrimary);
     const std::string header_right =
         std::string("v0.1 \xC2\xB7 ") +
         (snap.launch_context.kind == platform::LaunchContextKind::Ns1Compat ? "Switch 2 (Compat)"
                                                                            : "Switch 2");
-    const std::int32_t hr_w = measure_text_width(header_right, 10, false);
-    draw_text(canvas, 618 - hr_w, 19, header_right, 10, kTextSecondary, false);
+    draw_text_right(canvas, 618, text_top(24, 9), 200, header_right, 9, kTextFaint);
+    draw_hline(canvas, kRuleX, kHeaderRuleY, kRuleW, kHeaderRule);
 
-    // Sidebar navigation
     for (std::size_t i = 0; i < kSidebarItemCount; ++i) {
         const auto page = static_cast<PageId>(i);
         const std::int32_t row_y = 60 + static_cast<std::int32_t>(i) * 28;
@@ -217,32 +346,32 @@ void draw_shell(Canvas& canvas,
         const bool is_focused =
             (!state.benchmark_running && state.focus_zone == FocusZone::Sidebar &&
              state.focused_nav_index == i);
-
-        if (is_active) {
-            canvas.fill_logical_rounded_rect(15, row_y, 129, 27, 5, kNavSelected);
-        }
         if (is_focused) {
-            canvas.draw_logical_rounded_border(15, row_y, 129, 27, 5, kNavFocusBorder);
+            draw_focus_frame(canvas, 12, row_y, 134, 27);
         }
-        draw_text(canvas,
-                  28,
-                  row_y + 8,
-                  page_label(page),
-                  11,
-                  is_active ? kTextPrimary : kTextSecondary,
-                  is_active);
+        if (is_active) {
+            canvas.fill_logical_rect(18, row_y + 6, 2, 15, kAccent);
+        }
+        draw_text_clipped(canvas, 28, text_top(row_y + 13, 11), 112, page_label(page), 11,
+                          is_active ? kAccent : kTextPrimary);
     }
 
-    // Sidebar vertical divider
-    canvas.fill_logical_rect(157, 61, 1, 256, kDivider);
+    draw_hline(canvas, kRuleX, kFooterRuleY, kRuleW, kHeaderRule);
+    draw_text(canvas, 22, text_top(341, 9), "Local results only", 9, kTextFaint);
+    draw_footer_hints(canvas, footer_hints(state));
+}
 
-    // Footer
-    canvas.fill_logical_rect(0, 323, 640, 1, kDivider);
-    draw_text(canvas, 23, 336, "Local results only", 10, kTextSecondary, false);
+Color row_value_color(const InfoRow& row) noexcept {
+    using namespace palette;
+    return row.is_warning ? kWarning : (row.is_ok ? kAccent : kTextSecondary);
+}
 
-    const std::string hints = footer_hints(state);
-    const std::int32_t hints_w = measure_text_width(hints, 10, false);
-    draw_text(canvas, 618 - hints_w, 336, hints, 10, kFooterHint, false);
+void draw_info_row(Canvas& canvas, std::int32_t y, const InfoRow& row, std::int32_t label_w) {
+    using namespace palette;
+    const std::int32_t top = text_top(y + 12, 9);
+    draw_text_clipped(canvas, kContentX + 8, top, label_w, row.label, 9, kTextPrimary);
+    draw_text_right(canvas, kContentX + kContentW - 8, top, kContentW - label_w - 24, row.value, 9,
+                    row_value_color(row));
 }
 
 void draw_info_rows(Canvas& canvas,
@@ -250,23 +379,15 @@ void draw_info_rows(Canvas& canvas,
                     const std::vector<InfoRow>& rows,
                     std::size_t scroll_offset,
                     std::size_t max_visible) {
-    using namespace palette;
-
     if (scroll_offset >= rows.size()) {
         return;
     }
     const std::size_t count = std::min(max_visible, rows.size() - scroll_offset);
+    draw_hline(canvas, kContentX, start_y, kContentW, palette::kListRule);
     for (std::size_t i = 0; i < count; ++i) {
-        const InfoRow& row = rows[scroll_offset + i];
-        const std::int32_t y = start_y + static_cast<std::int32_t>(i) * 24;
-        canvas.fill_logical_rounded_rect(kContentX, y, kContentW, 21, 4, kCardBg);
-        canvas.draw_logical_rounded_border(kContentX, y, kContentW, 21, 4, kCardBorder);
-        draw_text_clipped(canvas, kContentX + 10, y + 6, 148, row.label, 9, kTextSecondary, false);
-
-        const Color val_color = row.is_warning
-                                    ? kContextDotWarn
-                                    : (row.is_ok ? kContextDotGreen : kTextPrimary);
-        draw_text_clipped(canvas, kContentX + 164, y + 6, 269, row.value, 9, val_color, false);
+        const std::int32_t y = start_y + static_cast<std::int32_t>(i) * kInfoRowStep;
+        draw_info_row(canvas, y, rows[scroll_offset + i], 150);
+        draw_hline(canvas, kContentX, y + kInfoRowStep - 1, kContentW, palette::kListRule);
     }
 }
 
@@ -284,30 +405,23 @@ void draw_progress_view(Canvas& canvas,
     } else if (state.active_run_suite == "full") {
         progress_heading = "Running Full Benchmark";
     }
-    draw_text(canvas, kContentX, 64, progress_heading, 18, kTextPrimary, true);
-    const std::string subtitle =
-        std::string(prog.profile == bench::RunProfile::Quick ? "Quick profile" : "Standard profile") +
-        " \xC2\xB7 Redraw & telemetry frozen during timed slices";
-    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
+    draw_page_title(canvas,
+                    progress_heading,
+                    std::string(prog.profile == bench::RunProfile::Quick ? "Quick profile" : "Standard profile") +
+                        " \xC2\xB7 Redraw & telemetry frozen during timed slices");
 
-    // Phase & active workload strip
-    canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);
-    const Color dot = prog.cancel_requested ? kContextDotWarn : kContextDotGreen;
-    canvas.fill_logical_circle(188, 129, 4, dot);
-    const std::string phase_line =
-        std::string(bench::runner_state_label(prog.state)) + ": " +
-        (prog.current_test_name.empty() ? prog.status_detail : prog.current_test_name);
-    draw_text_clipped(canvas, 201, 124, kContentW - 36, phase_line, 11, kContextText, false);
+    const Color indicator = prog.cancel_requested ? kWarning : kAccent;
+    draw_status_row(canvas,
+                    std::string(bench::runner_state_label(prog.state)) + ": " +
+                        (prog.current_test_name.empty() ? prog.status_detail : prog.current_test_name),
+                    indicator,
+                    false);
 
-    // Restrained progress card
-    canvas.fill_logical_rounded_rect(kContentX, 158, kContentW, 76, 6, kCardBg);
-    canvas.draw_logical_rounded_border(kContentX, 158, kContentW, 76, 6, kCardBorder);
-
+    draw_tile(canvas, kContentX, 158, kContentW, 76);
     const std::uint32_t pct =
         (prog.total_steps > 0U)
             ? std::min<std::uint32_t>(100U, (prog.completed_steps * 100U) / prog.total_steps)
             : 0U;
-
     char step_buf[96];
     std::snprintf(step_buf,
                   sizeof(step_buf),
@@ -316,44 +430,35 @@ void draw_progress_view(Canvas& canvas,
                   prog.total_steps,
                   pct,
                   prog.status_detail.c_str());
-    draw_text_clipped(canvas, kContentX + 12, 170, kContentW - 24, step_buf, 10, kTextSecondary, false);
+    draw_text_clipped(canvas, kContentX + 12, 168, kContentW - 24, step_buf, 10, kTextPrimary);
 
-    // Progress bar track + fill
     constexpr std::int32_t kBarX = kContentX + 12;
     constexpr std::int32_t kBarW = kContentW - 24;
     constexpr std::int32_t kBarY = 194;
-    constexpr std::int32_t kBarH = 12;
-    canvas.fill_logical_rounded_rect(kBarX, kBarY, kBarW, kBarH, 4, kContextStrip);
-    const std::int32_t fill_w =
-        static_cast<std::int32_t>((static_cast<std::int64_t>(kBarW) * pct) / 100);
-    if (fill_w > 0) {
-        canvas.fill_logical_rounded_rect(
-            kBarX, kBarY, std::max<std::int32_t>(6, fill_w), kBarH, 4, dot);
-    }
+    constexpr std::int32_t kBarH = 6;
+    canvas.fill_logical_rect(kBarX, kBarY, kBarW, kBarH, kListRule);
+    const auto fill_w = static_cast<std::int32_t>((static_cast<std::int64_t>(kBarW) * pct) / 100);
+    canvas.fill_logical_rect(kBarX, kBarY, fill_w, kBarH, indicator);
 
     draw_text_clipped(canvas,
                       kContentX + 12,
-                      214,
+                      212,
                       kContentW - 24,
                       prog.cancel_requested
                           ? "Cancel requested \xE2\x80\x94 finishing current slice and saving partial JSON..."
                           : "Bounded slices (<= 500 ms) for responsive cancellation",
                       9,
-                      kTextMuted,
-                      false);
+                      kTextFaint);
 
-    // Restrained Cancel CTA
-    canvas.draw_logical_rounded_border(
-        kContentX - 2, 244, kContentW + 4, 43, 7, kCtaFocusOutline);
-    canvas.fill_logical_rounded_rect(kContentX, 246, kContentW, 39, 6, kCardBg);
-    draw_text_centered(canvas,
-                       kContentX,
-                       259,
-                       kContentW,
-                       prog.cancel_requested ? "Cancelling..." : "(B) Cancel Benchmark",
-                       13,
-                       prog.cancel_requested ? kContextDotWarn : kTextPrimary,
-                       true);
+    draw_button(canvas,
+                kContentX,
+                246,
+                kContentW,
+                39,
+                prog.cancel_requested ? "Cancelling..." : "Cancel Benchmark",
+                true,
+                prog.cancel_requested ? kWarning : kTextPrimary,
+                12);
 }
 
 const bench::BenchmarkReport* report_for_suite(
@@ -383,35 +488,19 @@ void draw_overview_page(Canvas& canvas,
     using namespace palette;
     state.max_content_scroll = 0U;
 
-    draw_text(canvas, kContentX, 64, "System overview", 18, kTextPrimary, true);
-
     const std::string mode_str =
         snap.operation_mode.ok()
             ? platform::operation_mode_label(*snap.operation_mode.value)
             : "Mode unavailable";
-    const std::string subtitle = std::string("Nintendo Switch 2 \xC2\xB7 ") + mode_str;
-    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
+    draw_page_title(canvas, "System overview", std::string("Nintendo Switch 2 \xC2\xB7 ") + mode_str);
 
-    // Launch-context strip
-    canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);
-    if (state.focus_zone == FocusZone::Content &&
-        state.overview_focus == OverviewFocusItem::ContextStrip) {
-        canvas.draw_logical_rounded_border(kContentX, 112, kContentW, 34, 5, kNavFocusBorder);
-    }
-    const bool known_context =
-        (snap.launch_context.kind != platform::LaunchContextKind::Unknown);
-    const Color dot_color = known_context ? kContextDotGreen : kContextDotWarn;
-    canvas.fill_logical_circle(188, 129, 4, dot_color);
-    draw_text_clipped(canvas,
-                      201,
-                      124,
-                      kContentW - 36,
-                      platform::launch_context_label(snap.launch_context.kind),
-                      11,
-                      kContextText,
-                      false);
+    const bool known_context = (snap.launch_context.kind != platform::LaunchContextKind::Unknown);
+    draw_status_row(canvas,
+                    platform::launch_context_label(snap.launch_context.kind),
+                    known_context ? kAccent : kWarning,
+                    state.focus_zone == FocusZone::Content &&
+                        state.overview_focus == OverviewFocusItem::ContextStrip);
 
-    // Three summary cards (Single-Core, Multi-Core, GPU Vulkan)
     const std::array<const char*, 3> kCardTitles = {
         "Single-Core",
         "Multi-Core",
@@ -424,69 +513,48 @@ void draw_overview_page(Canvas& canvas,
     };
     for (std::size_t i = 0; i < kCardTitles.size(); ++i) {
         const std::int32_t card_x = kContentX + static_cast<std::int32_t>(i) * 151;
-        canvas.fill_logical_rounded_rect(card_x, 158, 141, 76, 6, kCardBg);
-        canvas.draw_logical_rounded_border(card_x, 158, 141, 76, 6, kCardBorder);
-        draw_text(canvas, card_x + 12, 168, kCardTitles[i], 10, kTextSecondary, false);
+        draw_tile(canvas, card_x, 158, 141, 76);
+        draw_text(canvas, card_x + 12, 166, kCardTitles[i], 9, kTextSecondary);
         if (cards[i].measured) {
-            draw_text_clipped(
-                canvas, card_x + 12, 190, 118, cards[i].main_text, 15, kContextDotGreen, true);
+            draw_text_clipped(canvas, card_x + 12, 186, 118, cards[i].main_text, 14, kAccent);
         } else {
-            draw_text(canvas, card_x + 12, 187, cards[i].main_text, 24, kTextPrimary, true);
+            draw_text(canvas, card_x + 12, 180, cards[i].main_text, 22, kTextPrimary);
         }
-        draw_text_clipped(canvas, card_x + 12, 214, 118, cards[i].sub_text, 9, kTextMuted, false);
+        draw_text_clipped(canvas, card_x + 12, 213, 118, cards[i].sub_text, 8, kTextFaint);
     }
 
-    // Primary Run Full Benchmark CTA
-    if (state.focus_zone == FocusZone::Content &&
-        state.overview_focus == OverviewFocusItem::BenchmarkCta) {
-        canvas.draw_logical_rounded_border(
-            kContentX - 2, 244, kContentW + 4, 43, 7, kCtaFocusOutline);
-    }
-    canvas.fill_logical_rounded_rect(kContentX, 246, kContentW, 39, 6, kCtaBg);
-    draw_text_centered(canvas, kContentX, 259, kContentW, "Run Full Benchmark", 13, kCtaText, true);
+    draw_button(canvas,
+                kContentX,
+                246,
+                kContentW,
+                39,
+                "Run Full Benchmark",
+                state.focus_zone == FocusZone::Content &&
+                    state.overview_focus == OverviewFocusItem::BenchmarkCta,
+                kAccent,
+                12);
 
     if (!state.cta_notice.empty()) {
-        draw_text_clipped(
-            canvas, kContentX, 297, kContentW, state.cta_notice, 10, kContextDotWarn, false);
+        draw_text_clipped(canvas, kContentX, 296, kContentW, state.cta_notice, 9, kWarning);
     } else {
         std::string prof_line =
             std::string(state.overview_profile == bench::RunProfile::Quick ? "Quick profile"
                                                                          : "Standard profile") +
-            " \xC2\xB7 CPU / GPU / Memory \xC2\xB7 (X) Switch";
+            " \xC2\xB7 CPU / GPU / Memory";
         if (latest_report != nullptr) {
             prof_line += " \xC2\xB7 Last: ";
             prof_line += bench::run_status_id(latest_report->status);
         }
-        draw_text_clipped(canvas, kContentX, 297, kContentW, prof_line, 10, kTextTertiary, false);
+        draw_text_clipped(canvas, kContentX, 296, kContentW, prof_line, 9, kTextSecondary);
     }
 }
 
 void draw_suite_profile_buttons(Canvas& canvas, bool quick_focused, bool std_focused) {
     using namespace palette;
-
-    canvas.fill_logical_rounded_rect(175, 112, 216, 34, 5, quick_focused ? kCtaBg : kContextStrip);
-    canvas.draw_logical_rounded_border(
-        175, 112, 216, 34, 5, quick_focused ? kCtaFocusOutline : kCardBorder);
-    draw_text_centered(canvas,
-                       175,
-                       123,
-                       216,
-                       "Run Quick (1w / 3s)",
-                       11,
-                       quick_focused ? kCtaText : kTextPrimary,
-                       true);
-
-    canvas.fill_logical_rounded_rect(401, 112, 217, 34, 5, std_focused ? kCtaBg : kContextStrip);
-    canvas.draw_logical_rounded_border(
-        401, 112, 217, 34, 5, std_focused ? kCtaFocusOutline : kCardBorder);
-    draw_text_centered(canvas,
-                       401,
-                       123,
-                       217,
-                       "Run Standard (2w / 5s)",
-                       11,
-                       std_focused ? kCtaText : kTextPrimary,
-                       true);
+    draw_button(canvas, 175, 112, 216, 34, "Run Quick (1w / 3s)", quick_focused,
+                quick_focused ? kAccent : kTextPrimary);
+    draw_button(canvas, 401, 112, 217, 34, "Run Standard (2w / 5s)", std_focused,
+                std_focused ? kAccent : kTextPrimary);
 }
 
 std::string format_short_ws_label(std::uint64_t bytes) {
@@ -513,9 +581,8 @@ void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* lat
     constexpr std::int32_t kBaselineY = 200;
     constexpr std::int32_t kMaxBarH = 24;
 
-    canvas.fill_logical_rounded_rect(kChartX, kChartY, kChartW, kChartH, 5, kCardBg);
-    canvas.draw_logical_rounded_border(kChartX, kChartY, kChartW, kChartH, 5, kCardBorder);
-    draw_text(canvas, kChartX + 10, kChartY + 6, "Working-Set Latency (ns)", 9, kTextSecondary, false);
+    draw_tile(canvas, kChartX, kChartY, kChartW, kChartH);
+    draw_text(canvas, kChartX + 10, kChartY + 5, "Working-Set Latency (ns)", 8, kTextSecondary);
 
     std::vector<const bench::WorkloadResult*> pts;
     if (latest_report != nullptr) {
@@ -534,20 +601,13 @@ void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* lat
                            kChartW - 20,
                            "Not tested \xE2\x80\x94 Run Quick or Standard to plot L1/L2/DRAM curve",
                            9,
-                           kTextMuted,
-                           false);
+                           kTextFaint);
         return;
     }
 
     if (!latest_report->inferences.empty()) {
-        draw_text_clipped(canvas,
-                          kChartX + 148,
-                          kChartY + 6,
-                          kChartW - 158,
-                          latest_report->inferences[0].summary,
-                          8,
-                          kContextDotGreen,
-                          false);
+        draw_text_right(canvas, kChartX + kChartW - 10, kChartY + 5, kChartW - 150,
+                        latest_report->inferences[0].summary, 8, kAccent);
     }
 
     double max_lat = 1.0;
@@ -558,7 +618,7 @@ void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* lat
     }
     const double denom = std::log1p(max_lat);
 
-    canvas.fill_logical_rect(kChartX + 10, kBaselineY, kChartW - 20, 1, kDivider);
+    draw_hline(canvas, kChartX + 10, kBaselineY, kChartW - 20, kListRule);
 
     const std::int32_t plot_x0 = kChartX + 12;
     const std::int32_t plot_w = kChartW - 24;
@@ -571,15 +631,14 @@ void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* lat
         const std::int32_t slot_x = plot_x0 + i * slot_w;
         const std::int32_t bar_x = slot_x + (slot_w - bar_w) / 2;
         const std::string ws_lbl = format_short_ws_label(r->memory_meta->working_set_bytes);
-        draw_text_centered(canvas, slot_x, kBaselineY + 3, slot_w, ws_lbl, 8, kTextMuted, false);
+        draw_text_centered(canvas, slot_x, kBaselineY + 3, slot_w, ws_lbl, 7, kTextFaint);
 
         if (r->status == bench::SubtestStatus::Completed && r->metrics.median_value.has_value()) {
             const double v = std::max(0.0, *r->metrics.median_value);
             const double ratio = (denom > 0.0) ? (std::log1p(v) / denom) : 0.0;
             const std::int32_t bar_h =
                 std::clamp(static_cast<std::int32_t>(std::lround(ratio * kMaxBarH)), 3, kMaxBarH);
-            canvas.fill_logical_rounded_rect(
-                bar_x, kBaselineY - bar_h, bar_w, bar_h, 2, kContextDotGreen);
+            canvas.fill_logical_rect(bar_x, kBaselineY - bar_h, bar_w, bar_h, kAccent);
             if (slot_w >= 26) {
                 char val_buf[16];
                 if (v >= 10.0) {
@@ -587,17 +646,15 @@ void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* lat
                 } else {
                     std::snprintf(val_buf, sizeof(val_buf), "%.1f", v);
                 }
-                draw_text_centered(
-                    canvas, slot_x, kBaselineY - bar_h - 9, slot_w, val_buf, 8, kTextPrimary, false);
+                draw_text_centered(canvas, slot_x, kBaselineY - bar_h - 9, slot_w, val_buf, 7, kTextPrimary);
             }
         } else if (r->status == bench::SubtestStatus::SkippedInsufficientMemory) {
-            canvas.fill_logical_rounded_rect(bar_x, kBaselineY - 5, bar_w, 5, 1, kContextDotWarn);
+            canvas.fill_logical_rect(bar_x, kBaselineY - 5, bar_w, 5, kWarning);
             if (slot_w >= 26) {
-                draw_text_centered(
-                    canvas, slot_x, kBaselineY - 14, slot_w, "SKIP", 7, kContextDotWarn, false);
+                draw_text_centered(canvas, slot_x, kBaselineY - 14, slot_w, "SKIP", 7, kWarning);
             }
         } else {
-            canvas.fill_logical_rounded_rect(bar_x, kBaselineY - 3, bar_w, 3, 1, kTextMuted);
+            canvas.fill_logical_rect(bar_x, kBaselineY - 3, bar_w, 3, kTextFaint);
         }
     }
 }
@@ -606,29 +663,16 @@ void draw_cpu_page(Canvas& canvas,
                    AppState& state,
                    const platform::SystemProbeSnapshot& snap,
                    const bench::BenchmarkReport* latest_report) {
-    using namespace palette;
-
     const std::vector<InfoRow> rows = build_cpu_result_rows(snap, latest_report);
     state.max_content_scroll =
         rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-    draw_text(canvas, kContentX, 64, "CPU Benchmark", 18, kTextPrimary, true);
-    draw_text_clipped(canvas,
-                      kContentX,
-                      89,
-                      kContentW,
-                      "Single-core pinned & multi-core scaling · Canonical units",
-                      10,
-                      kTextSecondary,
-                      false);
-
-    const bool quick_focused =
-        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunQuick);
-    const bool std_focused =
-        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunStandard);
-    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
-
+    draw_page_title(canvas, "CPU Benchmark", "Single-core pinned & multi-core scaling \xC2\xB7 Canonical units");
+    draw_suite_profile_buttons(
+        canvas,
+        state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunQuick,
+        state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunStandard);
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
 
@@ -636,29 +680,18 @@ void draw_memory_page(Canvas& canvas,
                       AppState& state,
                       const platform::SystemProbeSnapshot& snap,
                       const bench::BenchmarkReport* latest_report) {
-    using namespace palette;
-
     const std::vector<InfoRow> rows = build_memory_result_rows(snap, latest_report);
     state.max_content_scroll =
         rows.size() > kMaxVisibleMemoryRows ? (rows.size() - kMaxVisibleMemoryRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-    draw_text(canvas, kContentX, 64, "Memory Benchmark", 18, kTextPrimary, true);
-    draw_text_clipped(canvas,
-                      kContentX,
-                      89,
-                      kContentW,
-                      "Sequential bandwidth & pointer-chase latency \xC2\xB7 Preflight guarded",
-                      10,
-                      kTextSecondary,
-                      false);
-
-    const bool quick_focused =
-        (state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunQuick);
-    const bool std_focused =
-        (state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunStandard);
-    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
-
+    draw_page_title(canvas,
+                    "Memory Benchmark",
+                    "Sequential bandwidth & pointer-chase latency \xC2\xB7 Preflight guarded");
+    draw_suite_profile_buttons(
+        canvas,
+        state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunQuick,
+        state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunStandard);
     draw_memory_latency_chart(canvas, latest_report);
     draw_info_rows(canvas, 222, rows, state.content_scroll, kMaxVisibleMemoryRows);
 }
@@ -667,14 +700,11 @@ void draw_gpu_page(Canvas& canvas,
                    AppState& state,
                    const platform::SystemProbeSnapshot& snap,
                    const bench::BenchmarkReport* latest_report) {
-    using namespace palette;
-
     const std::vector<InfoRow> rows = build_gpu_result_rows(snap, latest_report);
     state.max_content_scroll =
         rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-    draw_text(canvas, kContentX, 64, "GPU Vulkan", 18, kTextPrimary, true);
     std::string timing_badge = "[unavailable]";
     if (snap.vulkan_available) {
         if (snap.gpu_capabilities.has_value()) {
@@ -683,33 +713,24 @@ void draw_gpu_page(Canvas& canvas,
             timing_badge = "[wall_clock_fence]";
         }
     }
-    const std::string subtitle =
-        "Offscreen graphics & compute \xC2\xB7 Compute timing: " + timing_badge;
-    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
-
-    const bool quick_focused =
-        (state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunQuick);
-    const bool std_focused =
-        (state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunStandard);
-    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
-
+    draw_page_title(canvas, "GPU Vulkan", "Offscreen graphics & compute \xC2\xB7 Compute timing: " + timing_badge);
+    draw_suite_profile_buttons(
+        canvas,
+        state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunQuick,
+        state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunStandard);
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
 
 void draw_system_info_page(Canvas& canvas,
                            AppState& state,
                            const platform::SystemProbeSnapshot& snap) {
-    using namespace palette;
-
     const std::vector<InfoRow> rows = build_system_info_rows(snap);
     state.max_content_scroll =
         rows.size() > kMaxVisibleInfoRows ? (rows.size() - kMaxVisibleInfoRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-    draw_text(canvas, kContentX, 64, "System Info", 18, kTextPrimary, true);
     const std::size_t first_row = rows.empty() ? 0U : (state.content_scroll + 1U);
-    const std::size_t last_row =
-        std::min(rows.size(), state.content_scroll + kMaxVisibleInfoRows);
+    const std::size_t last_row = std::min(rows.size(), state.content_scroll + kMaxVisibleInfoRows);
     char sub[96];
     std::snprintf(sub,
                   sizeof(sub),
@@ -717,29 +738,19 @@ void draw_system_info_page(Canvas& canvas,
                   first_row,
                   last_row,
                   rows.size());
-    draw_text(canvas, kContentX, 89, sub, 10, kTextSecondary, false);
-
+    draw_page_title(canvas, "System Info", sub);
     draw_info_rows(canvas, 110, rows, state.content_scroll, kMaxVisibleInfoRows);
 }
 
 void draw_subsystem_placeholder_page(Canvas& canvas,
                                      AppState& state,
-                                     const platform::SystemProbeSnapshot& snap,
                                      const char* heading,
                                      const char* subtitle,
                                      const std::vector<InfoRow>& rows,
                                      const char* status_note) {
-    using namespace palette;
     state.max_content_scroll = 0U;
-    (void)snap;
-
-    draw_text(canvas, kContentX, 64, heading, 18, kTextPrimary, true);
-    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
-
-    canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);
-    canvas.fill_logical_circle(188, 129, 4, kContextDotWarn);
-    draw_text_clipped(canvas, 201, 124, kContentW - 36, status_note, 10, kContextText, false);
-
+    draw_page_title(canvas, heading, subtitle);
+    draw_status_row(canvas, status_note, palette::kWarning, false);
     draw_info_rows(canvas, 158, rows, 0U, 6U);
 }
 
@@ -776,165 +787,100 @@ void draw_history_page(Canvas& canvas,
                 rows.size() > kMaxVisibleCompareRows ? (rows.size() - kMaxVisibleCompareRows) : 0U;
             state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-            draw_text(canvas, kContentX, 64, "Run Comparison (A vs B)", 18, kTextPrimary, true);
-            canvas.fill_logical_rounded_rect(528, 62, 90, 22, 4, kContextStrip);
-            canvas.draw_logical_rounded_border(528, 62, 90, 22, 4, kCardBorder);
-            draw_text_centered(canvas, 528, 68, 90, "Back (B)", 10, kTextPrimary, true);
+            draw_page_title(canvas,
+                            "Run Comparison (A vs B)",
+                            cmp.context.classification_label + " \xC2\xB7 " +
+                                std::to_string(cmp.comparable_count) + " comparable, " +
+                                std::to_string(cmp.incomparable_count + cmp.missing_count) +
+                                " incomparable");
+            draw_button(canvas, 528, 62, 90, 22, "Back", false, kTextPrimary, 9);
 
-            std::string sub = cmp.context.classification_label + " \xC2\xB7 " +
-                              std::to_string(cmp.comparable_count) + " comparable, " +
-                              std::to_string(cmp.incomparable_count + cmp.missing_count) +
-                              " incomparable";
-            draw_text_clipped(canvas, kContentX, 89, kContentW, sub, 10, kTextSecondary, false);
-
-            canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);
             const bool warn_dot =
                 cmp.context.has_partial_or_cancelled_run ||
                 cmp.context.experiment_class == report::ComparisonExperimentClass::UncontrolledDifferences ||
                 cmp.context.experiment_class ==
                     report::ComparisonExperimentClass::CrossContextWithUncontrolledDiffs;
-            canvas.fill_logical_circle(
-                188, 129, 4, warn_dot ? kContextDotWarn : kContextDotGreen);
-            const std::string banner =
+            draw_status_row(
+                canvas,
                 "A: " + ent_a->report.run_id + " (" +
-                platform::launch_context_short_id(ent_a->report.probes.launch_context.kind) +
-                ") vs B: " + ent_b->report.run_id + " (" +
-                platform::launch_context_short_id(ent_b->report.probes.launch_context.kind) + ")";
-            draw_text_clipped(
-                canvas, 201, 124, kContentW - 36, banner, 10, kContextText, false);
+                    platform::launch_context_short_id(ent_a->report.probes.launch_context.kind) +
+                    ") vs B: " + ent_b->report.run_id + " (" +
+                    platform::launch_context_short_id(ent_b->report.probes.launch_context.kind) + ")",
+                warn_dot ? kWarning : kAccent,
+                false);
 
             draw_info_rows(canvas, 154, rows, state.content_scroll, kMaxVisibleCompareRows);
             return;
         }
     }
 
-    // HistoryViewMode::List
     const std::vector<InfoRow> rows =
         build_history_list_rows(entries, state.selected_run_a_id, state.selected_run_b_id);
     state.max_content_scroll =
         rows.size() > kMaxVisibleHistoryRows ? (rows.size() - kMaxVisibleHistoryRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
 
-    draw_text(canvas, kContentX, 64, "History", 18, kTextPrimary, true);
-    const std::string sub =
-        std::to_string(entries.size()) + " saved JSON v1 report" +
-        (entries.size() == 1U ? "" : "s") +
-        " \xC2\xB7 Select Run A & Run B to compare";
-    draw_text_clipped(canvas, kContentX, 89, kContentW, sub, 10, kTextSecondary, false);
+    draw_page_title(canvas,
+                    "History",
+                    std::to_string(entries.size()) + " saved JSON v1 report" +
+                        (entries.size() == 1U ? "" : "s") + " \xC2\xB7 Select Run A & Run B to compare");
 
+    std::string status_line;
+    Color status_color = kTextSecondary;
     if (state.confirm_clear_history) {
-        canvas.fill_logical_rounded_rect(175, 112, 216, 34, 5, kCtaBg);
-        canvas.draw_logical_rounded_border(175, 112, 216, 34, 5, kCtaFocusOutline);
-        draw_text_centered(
-            canvas, 175, 123, 216, "Confirm Clear (A)", 11, kCtaText, true);
-
-        canvas.fill_logical_rounded_rect(401, 112, 217, 34, 5, kContextStrip);
-        canvas.draw_logical_rounded_border(401, 112, 217, 34, 5, kCardBorder);
-        draw_text_centered(canvas, 401, 123, 217, "Cancel (B)", 11, kTextPrimary, true);
-
-        canvas.fill_logical_rounded_rect(kContentX, 152, kContentW, 20, 4, kCardBg);
-        draw_text_clipped(
-            canvas,
-            kContentX + 8,
-            157,
-            kContentW - 16,
-            "Delete ONLY app-owned KaiBench JSON reports? Unrelated files stay untouched.",
-            9,
-            kContextDotWarn,
-            false);
+        draw_button(canvas, 175, 112, 216, 34, "Confirm Clear", true, kAccent);
+        draw_button(canvas, 401, 112, 217, 34, "Cancel", false, kTextPrimary);
+        status_line = "Delete ONLY app-owned KaiBench JSON reports? Unrelated files stay untouched.";
+        status_color = kWarning;
     } else {
-        const bool cmp_focused =
-            (state.focus_zone == FocusZone::Content &&
-             state.history_focus == HistoryFocusItem::CompareBtn);
-        const bool clr_focused =
-            (state.focus_zone == FocusZone::Content &&
-             state.history_focus == HistoryFocusItem::ClearBtn);
+        const bool cmp_focused = state.focus_zone == FocusZone::Content &&
+                                 state.history_focus == HistoryFocusItem::CompareBtn;
+        const bool clr_focused = state.focus_zone == FocusZone::Content &&
+                                 state.history_focus == HistoryFocusItem::ClearBtn;
         const bool cmp_ready = !state.selected_run_a_id.empty() &&
                                !state.selected_run_b_id.empty() &&
                                state.selected_run_a_id != state.selected_run_b_id;
-
-        canvas.fill_logical_rounded_rect(
-            175, 112, 216, 34, 5, cmp_focused ? kCtaBg : kContextStrip);
-        canvas.draw_logical_rounded_border(
-            175, 112, 216, 34, 5, cmp_focused ? kCtaFocusOutline : kCardBorder);
-        draw_text_centered(
-            canvas,
-            175,
-            123,
-            216,
-            "Compare A vs B",
-            11,
-            cmp_focused ? kCtaText : (cmp_ready ? kContextDotGreen : kTextMuted),
-            true);
-
-        canvas.fill_logical_rounded_rect(
-            401, 112, 217, 34, 5, clr_focused ? kCtaBg : kContextStrip);
-        canvas.draw_logical_rounded_border(
-            401, 112, 217, 34, 5, clr_focused ? kCtaFocusOutline : kCardBorder);
-        draw_text_centered(
-            canvas,
-            401,
-            123,
-            217,
-            "Clear History",
-            11,
-            clr_focused ? kCtaText : kTextPrimary,
-            true);
-
-        canvas.fill_logical_rounded_rect(kContentX, 152, kContentW, 20, 4, kCardBg);
-        const std::string sel_line =
-            state.cta_notice.empty()
-                ? ("A: " + (state.selected_run_a_id.empty() ? "-" : state.selected_run_a_id) +
-                   "   |   B: " + (state.selected_run_b_id.empty() ? "-" : state.selected_run_b_id))
-                : state.cta_notice;
-        draw_text_clipped(
-            canvas,
-            kContentX + 8,
-            157,
-            kContentW - 16,
-            sel_line,
-            9,
-            state.cta_notice.empty() ? kTextSecondary : kContextDotWarn,
-            false);
+        draw_button(canvas, 175, 112, 216, 34, "Compare A vs B", cmp_focused,
+                    cmp_focused ? kAccent : (cmp_ready ? kTextPrimary : kTextFaint));
+        draw_button(canvas, 401, 112, 217, 34, "Clear History", clr_focused,
+                    clr_focused ? kAccent : kTextPrimary);
+        if (state.cta_notice.empty()) {
+            status_line = "A: " + (state.selected_run_a_id.empty() ? "-" : state.selected_run_a_id) +
+                          "   |   B: " + (state.selected_run_b_id.empty() ? "-" : state.selected_run_b_id);
+        } else {
+            status_line = state.cta_notice;
+            status_color = kWarning;
+        }
     }
+    draw_text_clipped(canvas, kContentX + 8, text_top(162, 9), kContentW - 16, status_line, 9, status_color);
 
     if (rows.empty()) {
-        canvas.fill_logical_rounded_rect(kContentX, 178, kContentW, 42, 5, kCardBg);
-        canvas.draw_logical_rounded_border(kContentX, 178, kContentW, 42, 5, kCardBorder);
-        draw_text_centered(
-            canvas,
-            kContentX + 10,
-            193,
-            kContentW - 20,
-            "No saved JSON v1 runs in " + report::default_report_directory(),
-            10,
-            kTextMuted,
-            false);
+        draw_tile(canvas, kContentX, 178, kContentW, 42);
+        draw_text_centered(canvas,
+                           kContentX + 10,
+                           text_top(199, 9),
+                           kContentW - 20,
+                           "No saved JSON v1 runs in " + report::default_report_directory(),
+                           9,
+                           kTextFaint);
         return;
     }
 
-    const std::size_t count =
-        std::min(kMaxVisibleHistoryRows, rows.size() - state.content_scroll);
+    const std::size_t count = std::min(kMaxVisibleHistoryRows, rows.size() - state.content_scroll);
+    draw_hline(canvas, kContentX, 178, kContentW, kListRule);
     for (std::size_t i = 0U; i < count; ++i) {
         const std::size_t idx = state.content_scroll + i;
-        const InfoRow& row = rows[idx];
-        const std::int32_t y = 178 + static_cast<std::int32_t>(i) * 24;
-        const bool is_cursor =
-            (state.focus_zone == FocusZone::Content &&
-             state.history_focus == HistoryFocusItem::RunsList &&
-             state.history_cursor == idx);
-        canvas.fill_logical_rounded_rect(kContentX, y, kContentW, 21, 4, kCardBg);
-        canvas.draw_logical_rounded_border(
-            kContentX, y, kContentW, 21, 4, is_cursor ? kNavFocusBorder : kCardBorder);
-        draw_text_clipped(
-            canvas, kContentX + 10, y + 6, 176, row.label, 9,
-            is_cursor ? kTextPrimary : kTextSecondary, is_cursor);
-        const Color val_color =
-            row.is_warning ? kContextDotWarn : (row.is_ok ? kContextDotGreen : kTextPrimary);
-        draw_text_clipped(canvas, kContentX + 190, y + 6, 243, row.value, 9, val_color, false);
+        const std::int32_t y = 178 + static_cast<std::int32_t>(i) * kInfoRowStep;
+        const bool is_cursor = state.focus_zone == FocusZone::Content &&
+                               state.history_focus == HistoryFocusItem::RunsList &&
+                               state.history_cursor == idx;
+        if (is_cursor) {
+            draw_focus_frame(canvas, kContentX, y, kContentW, kInfoRowStep - 1);
+        }
+        draw_info_row(canvas, y, rows[idx], 176);
+        draw_hline(canvas, kContentX, y + kInfoRowStep - 1, kContentW, kListRule);
     }
 }
-
 }  // namespace
 
 std::vector<InfoRow> build_cpu_result_rows(const platform::SystemProbeSnapshot& snap,
@@ -1610,7 +1556,6 @@ void render_app_frame(Canvas& canvas,
             const auto rows = build_storage_placeholder_rows();
             draw_subsystem_placeholder_page(canvas,
                                             state,
-                                            snap,
                                             "Storage",
                                             "Non-destructive app-owned SD card benchmark",
                                             rows,
@@ -1621,7 +1566,6 @@ void render_app_frame(Canvas& canvas,
             const auto rows = build_stress_test_placeholder_rows(snap);
             draw_subsystem_placeholder_page(canvas,
                                             state,
-                                            snap,
                                             "Stress Test",
                                             "Opt-in bounded thermal & sustained load suite",
                                             rows,

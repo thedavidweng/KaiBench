@@ -26,29 +26,23 @@ struct Color {
     }
 };
 
-/// Normative KaiBench dark palette from SPEC.md and design/overview.svg.
+/// Horizon OS "Basic Black" palette, shared with KaiLocale's System Settings styling.
 namespace palette {
-inline constexpr Color kCanvasBg = Color::from_rgb(0x10, 0x11, 0x14);
-inline constexpr Color kHeaderBg = Color::from_rgb(0x19, 0x1b, 0x20);
-inline constexpr Color kDivider = Color::from_rgb(0x30, 0x32, 0x39);
-inline constexpr Color kNavSelected = Color::from_rgb(0x34, 0x38, 0x42);
-inline constexpr Color kNavFocusBorder = Color::from_rgb(0xa9, 0xae, 0xb9);
-inline constexpr Color kContextStrip = Color::from_rgb(0x26, 0x2a, 0x32);
-inline constexpr Color kContextText = Color::from_rgb(0xdc, 0xe4, 0xed);
-inline constexpr Color kCardBg = Color::from_rgb(0x1d, 0x20, 0x26);
-inline constexpr Color kCardBorder = Color::from_rgb(0x30, 0x34, 0x3b);
-inline constexpr Color kTextPrimary = Color::from_rgb(0xf7, 0xf7, 0xf7);
-inline constexpr Color kTextSecondary = Color::from_rgb(0xa9, 0xae, 0xb9);
-inline constexpr Color kTextTertiary = Color::from_rgb(0x96, 0x9e, 0xaa);
-inline constexpr Color kTextMuted = Color::from_rgb(0x8c, 0x95, 0xa2);
-inline constexpr Color kFooterHint = Color::from_rgb(0xe4, 0xe7, 0xec);
-inline constexpr Color kCtaBg = Color::from_rgb(0xf1, 0xf3, 0xf5);
-inline constexpr Color kCtaText = Color::from_rgb(0x15, 0x17, 0x1a);
-inline constexpr Color kCtaFocusOutline = Color::from_rgb(0xa9, 0xae, 0xb9);
-inline constexpr Color kContextDotGreen = Color::from_rgb(0x79, 0xdd, 0xa9);
-inline constexpr Color kContextDotWarn = Color::from_rgb(0xe0, 0xa9, 0x56);
+inline constexpr Color kBackground = Color::from_rgb(45, 45, 45);
+inline constexpr Color kSidebar = Color::from_rgb(50, 50, 50);
+inline constexpr Color kHeaderRule = Color::from_rgb(255, 255, 255);
+inline constexpr Color kListRule = Color::from_rgb(78, 78, 78);
+inline constexpr Color kTextPrimary = Color::from_rgb(255, 255, 255);
+inline constexpr Color kTextSecondary = Color::from_rgb(163, 163, 163);
+inline constexpr Color kTextFaint = Color::from_rgb(125, 125, 125);
+inline constexpr Color kAccent = Color::from_rgb(0, 255, 204);
+inline constexpr Color kHighlight = Color::from_rgb(64, 200, 232);
+inline constexpr Color kHighlightBg = Color::from_rgb(31, 34, 39);
+inline constexpr Color kButtonBg = Color::from_rgb(70, 70, 70);
+inline constexpr Color kWarning = Color::from_rgb(255, 196, 0);
+inline constexpr Color kGlyphBg = Color::from_rgb(255, 255, 255);
+inline constexpr Color kGlyphFg = Color::from_rgb(45, 45, 45);
 }  // namespace palette
-
 /// Logical 640x360 -> physical framebuffer RGBA8888 software surface.
 class Canvas {
 public:
@@ -62,6 +56,8 @@ public:
 
     void clear(Color color) noexcept;
     void put_pixel_px(std::int32_t x, std::int32_t y, Color color) noexcept;
+    /// Blends color over the existing pixel with coverage 0..255 (glyph antialiasing).
+    void blend_pixel_px(std::int32_t x, std::int32_t y, Color color, std::uint8_t coverage) noexcept;
     void fill_rect_px(std::int32_t x,
                       std::int32_t y,
                       std::int32_t w,

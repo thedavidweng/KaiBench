@@ -81,28 +81,30 @@ KB_TEST(renders_1280x720_overview_matching_approved_layout_and_palette) {
 
     render_app_frame(canvas, state, snap);
 
-    // Header (0..96px) uses #191b20 and divider at y=96 uses #303239
-    KB_EXPECT_EQ(pixels[10 * kW + 10], pal::kHeaderBg.to_abgr8888());
-    KB_EXPECT_EQ(pixels[96 * kW + 640], pal::kDivider.to_abgr8888());
+    // Horizon header: plain background with a white rule at logical y=48 (py=96)
+    KB_EXPECT_EQ(pixels[10 * kW + 10], pal::kBackground.to_abgr8888());
+    KB_EXPECT_EQ(pixels[96 * kW + 640], pal::kHeaderRule.to_abgr8888());
 
-    // Selected Overview nav pill (logical x=15..144, y=60..87 -> physical x=30..288, y=120..174)
-    KB_EXPECT_EQ(pixels[140 * kW + 40], pal::kNavSelected.to_abgr8888());
+    // Active Overview item: accent bar (logical x=18..20, y=66..81) on the sidebar fill
+    KB_EXPECT_EQ(pixels[140 * kW + 37], pal::kAccent.to_abgr8888());
+    KB_EXPECT_EQ(pixels[140 * kW + 250], pal::kSidebar.to_abgr8888());
 
-    // Green context dot at logical (188, 129) -> physical (376, 258)
-    KB_EXPECT_EQ(pixels[258 * kW + 376], pal::kContextDotGreen.to_abgr8888());
+    // Accent context dot at logical (188, 129) -> physical (376, 258)
+    KB_EXPECT_EQ(pixels[258 * kW + 376], pal::kAccent.to_abgr8888());
 
-    // Three summary cards (y=158..234 -> py=316..468) with #1d2026 bg and primary text "—"
+    // Three summary tiles (y=158..234 -> py=316..468) with primary text "—"
     for (int i = 0; i < 3; ++i) {
         const int px_card = (175 + i * 151) * 2;
-        KB_EXPECT_EQ(pixels[340 * kW + px_card + 10], pal::kCardBg.to_abgr8888());
+        KB_EXPECT_EQ(pixels[340 * kW + px_card + 10], pal::kSidebar.to_abgr8888());
         KB_EXPECT_TRUE(rect_contains_color(
             pixels, kW, px_card + 20, 360, px_card + 100, 420, pal::kTextPrimary.to_abgr8888()));
     }
 
-    // Light CTA (logical y=246..285 -> py=492..570)
-    KB_EXPECT_EQ(pixels[530 * kW + 400], pal::kCtaBg.to_abgr8888());
-    // Footer divider at logical y=323 -> py=646
-    KB_EXPECT_EQ(pixels[646 * kW + 100], pal::kDivider.to_abgr8888());
+    // Focused CTA (logical y=246..285 -> py=492..570): Horizon cursor fill inside a cyan frame
+    KB_EXPECT_EQ(pixels[530 * kW + 400], pal::kHighlightBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[530 * kW + 351], pal::kHighlight.to_abgr8888());
+    // Footer rule at logical y=323 -> py=646
+    KB_EXPECT_EQ(pixels[646 * kW + 100], pal::kHeaderRule.to_abgr8888());
 
     // Optional visual inspection dump when KAIBENCH_DUMP_OVERVIEW_PPM is set
     if (const char* dump_path = std::getenv("KAIBENCH_DUMP_OVERVIEW_PPM")) {
@@ -132,7 +134,7 @@ KB_TEST(unknown_launch_context_renders_warning_dot_and_system_info_rows_preserve
     KB_EXPECT_EQ(snap.launch_context.kind, LaunchContextKind::Unknown);
 
     render_app_frame(canvas, state, snap);
-    KB_EXPECT_EQ(pixels[258 * kW + 376], pal::kContextDotWarn.to_abgr8888());
+    KB_EXPECT_EQ(pixels[258 * kW + 376], pal::kWarning.to_abgr8888());
 
     // Switch to System Info and verify error rows and scroll bounds
     state.active_page = PageId::SystemInfo;

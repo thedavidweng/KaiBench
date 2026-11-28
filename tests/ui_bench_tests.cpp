@@ -152,14 +152,14 @@ KB_TEST(renders_progress_view_and_overview_measured_cards_without_errors) {
     state.benchmark_running = true;
 
     render_app_frame(canvas, state, snap, &prog, nullptr);
-    KB_EXPECT_EQ(pixels[10 * kW + 10], pal::kHeaderBg.to_abgr8888());
-    KB_EXPECT_EQ(pixels[340 * kW + 400], pal::kCardBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[10 * kW + 10], pal::kBackground.to_abgr8888());
+    KB_EXPECT_EQ(pixels[340 * kW + 400], pal::kSidebar.to_abgr8888());
 
     // 2. Completed run renders Overview cards cleanly with Measured / Score pending
     state.benchmark_running = false;
     const BenchmarkReport rep = make_completed_cpu_report();
     render_app_frame(canvas, state, snap, nullptr, &rep);
-    KB_EXPECT_EQ(pixels[530 * kW + 400], pal::kCtaBg.to_abgr8888());
+    KB_EXPECT_EQ(pixels[530 * kW + 400], pal::kHighlightBg.to_abgr8888());
 }
 
 KB_TEST(memory_page_triggers_quick_and_standard_runs_and_cancels_with_b) {
@@ -336,8 +336,8 @@ KB_TEST(memory_detail_rows_and_chart_render_bandwidth_latency_and_skip) {
 
     // Interior pixels near the baseline, below the labels for the measured and skipped bars.
     const auto pixel_at = [&](int x, int y) { return pixels[static_cast<std::size_t>(2 * y) * kW + 2 * x]; };
-    KB_EXPECT_EQ(pixel_at(256, 198), pal::kContextDotGreen.to_abgr8888());
-    KB_EXPECT_EQ(pixel_at(536, 198), pal::kContextDotWarn.to_abgr8888());
+    KB_EXPECT_EQ(pixel_at(256, 198), pal::kAccent.to_abgr8888());
+    KB_EXPECT_EQ(pixel_at(536, 198), pal::kWarning.to_abgr8888());
 }
 
 }  // namespace
