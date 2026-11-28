@@ -20,6 +20,14 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
     if (unit == "GFLOP/s" || unit == "GIOP/s") {
         // ops / (ns * 1e-9) / 1e9 == ops / ns
         val = work / ns;
+    } else if (unit == "MTris/s" || unit == "MPix/s" || unit == "MTex/s") {
+        // count / (ns * 1e-9) / 1e6 == count / (ns * 1e-3)
+        val = (work * 1e3) / ns;
+    } else if (unit == "KDraws/s") {
+        // count / (ns * 1e-9) / 1e3 == count / (ns * 1e-6)
+        val = (work * 1e6) / ns;
+    } else if (unit == "FPS") {
+        val = work / (ns * 1e-9);
     } else if (unit == "MiB/s") {
         constexpr double kMiB = 1024.0 * 1024.0;
         const double sec = ns * 1e-9;
@@ -38,6 +46,31 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
         return std::nullopt;
     }
     return val;
+}
+
+std::optional<std::uint64_t> compute_percentile_u64(std::vector<std::uint64_t> values,
+                                                  double percentile) noexcept {
+    if (values.empty() || !std::isfinite(percentile)) {
+        return std::nullopt;
+    }
+    std::sort(values.begin(), values.end());
+    const std::size_t n = values.size();
+    if (percentile <= 0.0) {
+        return values.front();
+    }
+    if (percentile >= 100.0) {
+        return values.back();
+    }
+    if (std::abs(percentile - 50.0) < 1e-9) {
+        if ((n % 2U) == 1U) {
+            return values[n / 2U];
+        }
+        return (values[n / 2U - 1U] + values[n / 2U]) / 2ULL;
+    }
+    const double rank = std::ceil((percentile / 100.0) * static_cast<double>(n));
+    const std::size_t idx =
+        std::min<std::size_t>(n - 1U, static_cast<std::size_t>(std::max(1.0, rank)) - 1U);
+    return values[idx];
 }
 
 AggregatedMetrics aggregate_samples(const std::vector<SampleRecord>& samples,

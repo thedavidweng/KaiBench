@@ -55,6 +55,29 @@ struct SampleRecord {
     std::optional<std::uint32_t> observed_core_after{};
     std::optional<std::uint64_t> raw_duration_ns{};
     std::optional<std::uint64_t> control_loop_ns{};
+    std::optional<std::uint64_t> cpu_submit_ns{};
+    std::vector<std::uint64_t> frame_durations_ns{};
+};
+
+struct GraphicsWorkloadMeta {
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::uint32_t sample_count_msaa{1};
+    std::string color_format{"R8G8B8A8_UNORM"};
+    std::string depth_format{"D32_SFLOAT"};
+    std::uint64_t triangles_per_frame{0};
+    std::uint64_t draw_calls_per_frame{0};
+    std::uint64_t completed_frames{0};
+    std::optional<double> mean_fps{};
+    std::optional<double> median_frame_ms{};
+    std::optional<std::uint64_t> median_frame_ns{};
+    std::optional<std::uint64_t> p95_frame_ns{};
+    std::optional<std::uint64_t> p99_frame_ns{};
+    std::optional<std::uint64_t> cpu_submit_median_ns{};
+    std::optional<std::uint64_t> gpu_exec_median_ns{};
+    std::string presentation_mode{"offscreen_only"};
+    std::string vertex_shader_sha256{};
+    std::string fragment_shader_sha256{};
 };
 
 struct MemoryWorkloadMeta {
@@ -139,6 +162,7 @@ struct WorkloadResult {
     AffinityReport affinity{};
     std::optional<StructuredError> error{};
     std::optional<MemoryWorkloadMeta> memory_meta{};
+    std::optional<GraphicsWorkloadMeta> graphics_meta{};
 };
 
 struct BuildInfo {

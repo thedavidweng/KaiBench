@@ -98,6 +98,10 @@ struct VulkanCapabilityReport {
     float timestamp_period_ns{0.0f};
     bool timestamps_supported{false};
     std::string recommended_timing_method{"wall_clock_fence"};
+    std::optional<std::uint32_t> selected_graphics_queue_family{};
+    std::uint32_t graphics_timestamp_valid_bits{0};
+    bool graphics_timestamps_supported{false};
+    std::string graphics_recommended_timing_method{"wall_clock_fence"};
 
     std::vector<VulkanMemoryHeapInfo> memory_heaps{};
     std::vector<VulkanMemoryTypeInfo> memory_types{};

@@ -87,12 +87,12 @@ std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
         return build_p0_memory_suite(profile, permitted_cores);
     }
     if (suite_id == "gpu") {
-        return build_p0_gpu_suite(profile, nullptr);
+        return build_p0_gpu_full_suite(profile, nullptr, nullptr);
     }
     if (suite_id == "full") {
         auto cpu = build_p0_cpu_suite(profile, permitted_cores);
         auto mem = build_p0_memory_suite(profile, permitted_cores);
-        auto gpu = build_p0_gpu_suite(profile, nullptr);
+        auto gpu = build_p0_gpu_full_suite(profile, nullptr, nullptr);
         cpu.insert(cpu.end(),
                    std::make_move_iterator(mem.begin()),
                    std::make_move_iterator(mem.end()));
@@ -395,6 +395,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             cr.suite = subtest_suite;
             cr.workload_version = spec.workload_version;
             cr.dataset_digest = spec.dataset_digest;
+            cr.resolution = spec.resolution;
             cr.precision = spec.precision;
             cr.backend = spec.backend;
             cr.timing_method = hooks.timing_method;
@@ -406,6 +407,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             cr.required_bytes = spec.required_bytes;
             cr.available_bytes = available_mem;
             cr.memory_meta = spec.memory_meta;
+            cr.graphics_meta = spec.graphics_meta;
             cr.metrics.unit = spec.unit;
             cr.metrics.work_unit = spec.work_unit;
             cr.error = StructuredError{"runner", "CANCELLED", "Cancelled by user", spec.test_id};
@@ -421,6 +423,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             ar.suite = subtest_suite;
             ar.workload_version = spec.workload_version;
             ar.dataset_digest = spec.dataset_digest;
+            ar.resolution = spec.resolution;
             ar.precision = spec.precision;
             ar.backend = spec.backend;
             ar.timing_method = hooks.timing_method;
@@ -431,6 +434,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             ar.status = SubtestStatus::Failed;
             ar.required_bytes = spec.required_bytes;
             ar.available_bytes = available_mem;
+            ar.graphics_meta = spec.graphics_meta;
             ar.metrics.unit = spec.unit;
             ar.metrics.work_unit = spec.work_unit;
             ar.error = StructuredError{
@@ -454,6 +458,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         res.suite = subtest_suite;
         res.workload_version = spec.workload_version;
         res.dataset_digest = spec.dataset_digest;
+        res.resolution = spec.resolution;
         res.precision = spec.precision;
         res.backend = spec.backend;
         res.timing_method = hooks.timing_method;
@@ -463,6 +468,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         res.required_bytes = spec.required_bytes;
         res.available_bytes = available_mem;
         res.memory_meta = spec.memory_meta;
+        res.graphics_meta = spec.graphics_meta;
         res.metrics.unit = spec.unit;
         res.metrics.work_unit = spec.work_unit;
         res.metrics.warmup_count = spec.warmup_count;
@@ -577,6 +583,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         // Warmup slices
         bool warmup_failed = false;
         bool warmup_unsupported = false;
+        bool warmup_insufficient_mem = false;
         StructuredError warmup_err{};
         for (std::uint32_t wu = 0; wu < spec.warmup_count; ++wu) {
             if (cancel_requested_.load(std::memory_order_acquire)) {
@@ -599,13 +606,24 @@ void BenchmarkRunner::execute_run(RunConfig config,
                     cancelled = true;
                     break;
                 }
+                warmup_insufficient_mem = wu_exec.is_insufficient_memory;
+                if (warmup_insufficient_mem) {
+                    if (wu_exec.required_bytes > 0ULL) {
+                        res.required_bytes = wu_exec.required_bytes;
+                    }
+                    if (wu_exec.available_bytes.has_value()) {
+                        res.available_bytes = wu_exec.available_bytes;
+                    }
+                }
                 warmup_unsupported = wu_exec.is_unsupported;
-                warmup_failed = !wu_exec.is_unsupported;
+                warmup_failed = !wu_exec.is_unsupported && !wu_exec.is_insufficient_memory;
                 warmup_err = wu_exec.error.has_value()
                                  ? *wu_exec.error
                                  : StructuredError{
                                        "runner",
-                                       wu_exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED",
+                                       wu_exec.is_insufficient_memory
+                                           ? "SKIPPED_INSUFFICIENT_MEMORY"
+                                           : (wu_exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED"),
                                        wu_exec.error_reason.empty() ? "Warmup slice failed"
                                                                     : wu_exec.error_reason,
                                        spec.test_id,
@@ -629,8 +647,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
-        if (warmup_unsupported || warmup_failed) {
-            res.status = warmup_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed;
+        if (warmup_insufficient_mem || warmup_unsupported || warmup_failed) {
+            res.status = warmup_insufficient_mem
+                             ? SubtestStatus::SkippedInsufficientMemory
+                             : (warmup_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed);
             res.comparable = false;
             res.error = warmup_err;
             rep.errors.push_back(*res.error);
@@ -673,6 +693,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         SliceExecution last_exec{};
         bool slice_failed = false;
         bool slice_unsupported = false;
+        bool slice_insufficient_mem = false;
         StructuredError slice_err{};
         for (std::uint32_t s = 0; s < spec.sample_count; ++s) {
             if (cancel_requested_.load(std::memory_order_acquire)) {
@@ -717,13 +738,24 @@ void BenchmarkRunner::execute_run(RunConfig config,
                 break;
             }
             if (!exec.ok) {
+                slice_insufficient_mem = exec.is_insufficient_memory;
+                if (slice_insufficient_mem) {
+                    if (exec.required_bytes > 0ULL) {
+                        res.required_bytes = exec.required_bytes;
+                    }
+                    if (exec.available_bytes.has_value()) {
+                        res.available_bytes = exec.available_bytes;
+                    }
+                }
                 slice_unsupported = exec.is_unsupported;
-                slice_failed = !exec.is_unsupported;
+                slice_failed = !exec.is_unsupported && !exec.is_insufficient_memory;
                 slice_err = exec.error.has_value()
                                 ? *exec.error
                                 : StructuredError{
                                       "runner",
-                                      exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED",
+                                      exec.is_insufficient_memory
+                                          ? "SKIPPED_INSUFFICIENT_MEMORY"
+                                          : (exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED"),
                                       exec.error_reason.empty() ? "Workload slice failed"
                                                                 : exec.error_reason,
                                       spec.test_id,
@@ -746,11 +778,12 @@ void BenchmarkRunner::execute_run(RunConfig config,
                 const auto metric_val =
                     compute_latency_ns_per_step(raw_dt_ns, control_loop_ns, exec.work_completed);
                 res.raw_samples.push_back(
-                    SampleRecord{net_dt_ns, metric_val, cpu_b, cpu_a, raw_dt_ns, control_loop_ns});
+                    SampleRecord{net_dt_ns, metric_val, cpu_b, cpu_a, raw_dt_ns, control_loop_ns, std::nullopt, {}});
             } else {
                 const auto metric_val = compute_metric_value(exec.work_completed, raw_dt_ns, spec.unit);
                 res.raw_samples.push_back(
-                    SampleRecord{raw_dt_ns, metric_val, cpu_b, cpu_a, std::nullopt, std::nullopt});
+                    SampleRecord{raw_dt_ns, metric_val, cpu_b, cpu_a, std::nullopt, std::nullopt,
+                                 exec.cpu_submit_ns, exec.frame_durations_ns});
             }
             last_exec = std::move(exec);
             ++completed_steps;
@@ -767,8 +800,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
-        if (slice_unsupported || slice_failed) {
-            res.status = slice_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed;
+        if (slice_insufficient_mem || slice_unsupported || slice_failed) {
+            res.status = slice_insufficient_mem
+                             ? SubtestStatus::SkippedInsufficientMemory
+                             : (slice_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed);
             res.comparable = false;
             res.error = slice_err;
             rep.errors.push_back(*res.error);
@@ -808,6 +843,42 @@ void BenchmarkRunner::execute_run(RunConfig config,
                         (rn % 2U == 1U) ? raw_durs[rn / 2U]
                                         : (raw_durs[rn / 2U - 1U] + raw_durs[rn / 2U]) / 2ULL;
                 }
+            }
+        }
+
+        if (res.graphics_meta.has_value()) {
+            if (!last_exec.color_format.empty()) {
+                res.graphics_meta->color_format = last_exec.color_format;
+            }
+            if (!last_exec.depth_format.empty() && res.graphics_meta->depth_format != "NONE") {
+                res.graphics_meta->depth_format = last_exec.depth_format;
+            }
+            std::vector<std::uint64_t> all_frames;
+            std::vector<std::uint64_t> cpu_submits;
+            std::uint64_t total_frame_gpu_ns = 0ULL;
+            for (const auto& sr : res.raw_samples) {
+                for (const std::uint64_t fns : sr.frame_durations_ns) {
+                    all_frames.push_back(fns);
+                    total_frame_gpu_ns += fns;
+                }
+                if (sr.cpu_submit_ns.has_value()) {
+                    cpu_submits.push_back(*sr.cpu_submit_ns);
+                }
+            }
+            res.graphics_meta->completed_frames = static_cast<std::uint64_t>(all_frames.size());
+            res.graphics_meta->median_frame_ns = compute_percentile_u64(all_frames, 50.0);
+            res.graphics_meta->p95_frame_ns = compute_percentile_u64(all_frames, 95.0);
+            res.graphics_meta->p99_frame_ns = compute_percentile_u64(all_frames, 99.0);
+            res.graphics_meta->gpu_exec_median_ns = res.graphics_meta->median_frame_ns;
+            res.graphics_meta->cpu_submit_median_ns = compute_percentile_u64(cpu_submits, 50.0);
+            if (res.graphics_meta->median_frame_ns.has_value()) {
+                res.graphics_meta->median_frame_ms =
+                    static_cast<double>(*res.graphics_meta->median_frame_ns) / 1e6;
+            }
+            if (!all_frames.empty() && total_frame_gpu_ns > 0ULL) {
+                res.graphics_meta->mean_fps =
+                    static_cast<double>(all_frames.size()) /
+                    (static_cast<double>(total_frame_gpu_ns) * 1e-9);
             }
         }
 

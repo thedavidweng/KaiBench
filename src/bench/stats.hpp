@@ -8,11 +8,16 @@
 
 namespace kaibench::bench {
 
-/// Computes canonical throughput value from work_count, elapsed duration_ns, and unit ("GFLOP/s", "GIOP/s", "MiB/s", "ns").
+/// Computes canonical throughput value from work_count, elapsed duration_ns, and unit
+/// ("GFLOP/s", "GIOP/s", "MTris/s", "MPix/s", "MTex/s", "KDraws/s", "FPS", "MiB/s", "ns").
 /// Returns std::nullopt if duration_ns == 0 or result is non-finite.
 [[nodiscard]] std::optional<double> compute_metric_value(std::uint64_t work_count,
                                                          std::uint64_t duration_ns,
                                                          const std::string& unit) noexcept;
+
+/// Computes nearest-rank / median percentile (0..100) over nanosecond values; nullopt if empty.
+[[nodiscard]] std::optional<std::uint64_t> compute_percentile_u64(std::vector<std::uint64_t> values,
+                                                                  double percentile) noexcept;
 
 /// Aggregates raw samples into median, mean, sample stddev, CV%, min, max, and duration summaries.
 /// Invalid/non-finite sample values are ignored; if no valid values exist, metric fields remain std::nullopt.

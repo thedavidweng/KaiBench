@@ -44,13 +44,63 @@ struct GpuDispatchResult {
     std::optional<VulkanErrorRecord> error{};
 };
 
-/// Narrow seam owning Vulkan compute device, pipelines, buffers, fences, and timestamp queries.
-class IGpuComputeBackend {
+enum class GpuGraphicsWorkloadKind {
+    GeometryThroughput,
+    FillRate,
+    TextureSampling,
+    TechnicalPbr,
+    DrawSubmission,
+};
+
+struct GpuGraphicsParams {
+    GpuGraphicsWorkloadKind kind{GpuGraphicsWorkloadKind::GeometryThroughput};
+    std::string test_id{};
+    std::uint32_t width{1280U};
+    std::uint32_t height{720U};
+    const std::uint32_t* vert_spirv_words{nullptr};
+    std::size_t vert_spirv_word_count{0};
+    const std::uint32_t* frag_spirv_words{nullptr};
+    std::size_t frag_spirv_word_count{0};
+    std::string vert_sha256{};
+    std::string frag_sha256{};
+    std::uint32_t frames_per_slice{4U};
+    std::uint32_t batch_count{1U};
+    std::uint64_t required_bytes{0ULL};
+    std::uint64_t fence_timeout_ns{500'000'000ULL};
+};
+
+struct GpuGraphicsResult {
+    bool ok{false};
+    std::int32_t vk_result{0};
+    bool device_lost{false};
+    bool timed_out{false};
+    bool unsupported{false};
+    bool insufficient_memory{false};
+    std::uint64_t required_bytes{0ULL};
+    std::optional<std::uint64_t> available_bytes{};
+    std::string timing_method{"wall_clock_fence"};
+    std::string color_format{"R8G8B8A8_UNORM"};
+    std::string depth_format{"D32_SFLOAT"};
+    std::vector<std::uint64_t> frame_gpu_ns{};
+    std::vector<std::uint64_t> frame_cpu_submit_ns{};
+    std::uint64_t total_gpu_ns{0ULL};
+    std::uint64_t total_cpu_submit_ns{0ULL};
+    std::optional<VulkanErrorRecord> error{};
+};
+
+/// Shared capability/device-loss base for Vulkan compute and graphics backend seams.
+class IGpuBackendBase {
 public:
-    virtual ~IGpuComputeBackend() = default;
+    virtual ~IGpuBackendBase() = default;
 
     [[nodiscard]] virtual const VulkanCapabilityReport& capabilities() const noexcept = 0;
     [[nodiscard]] virtual bool is_device_lost() const noexcept = 0;
+};
+
+/// Narrow seam owning Vulkan compute dispatch execution.
+class IGpuComputeBackend : public virtual IGpuBackendBase {
+public:
+    ~IGpuComputeBackend() override = default;
 
     /// Executes one bounded GPU compute dispatch. Buffer allocation, upload, and readback
     /// occur outside the timed window; timing uses vk_timestamp or wall_clock_fence fallback.
@@ -60,12 +110,30 @@ public:
                                                const std::atomic<bool>& cancel_flag) = 0;
 };
 
-/// Creates the platform default GPU compute backend (OunceVK on Switch 2; explicit unavailable on host).
-[[nodiscard]] std::shared_ptr<IGpuComputeBackend> create_default_gpu_backend(
+/// Narrow seam owning offscreen fixed-resolution Vulkan graphics execution.
+class IGpuGraphicsBackend : public virtual IGpuBackendBase {
+public:
+    ~IGpuGraphicsBackend() override = default;
+
+    /// Executes one bounded offscreen graphics slice at params.width x params.height.
+    /// Render target allocation, asset upload, and readback occur outside timed windows.
+    virtual GpuGraphicsResult execute_graphics(const GpuGraphicsParams& params,
+                                               std::vector<std::uint8_t>& out_rgba_bytes,
+                                               const std::atomic<bool>& cancel_flag) = 0;
+};
+
+/// Unified Vulkan backend owning one VkInstance/VkDevice for both compute and offscreen graphics.
+class IGpuBackend : public IGpuComputeBackend, public IGpuGraphicsBackend {
+public:
+    ~IGpuBackend() override = default;
+};
+
+/// Creates the platform default GPU backend (OunceVK on Switch 2; explicit unavailable on host).
+[[nodiscard]] std::shared_ptr<IGpuBackend> create_default_gpu_backend(
     const VulkanCapabilityReport& caps);
 
-/// Probes default Vulkan capabilities and creates a GPU compute backend for the process lifetime.
-[[nodiscard]] std::shared_ptr<IGpuComputeBackend> probe_and_create_default_gpu_backend(
+/// Probes default Vulkan capabilities and creates a GPU backend for the process lifetime.
+[[nodiscard]] std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(
     VulkanCapabilityReport& out_caps);
 
 }  // namespace kaibench::gpu

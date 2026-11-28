@@ -3,6 +3,7 @@
 #include "bench/cpu_workloads.hpp"
 #include "gpu/vulkan_backend.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,6 +14,18 @@ namespace kaibench::bench {
 [[nodiscard]] std::vector<CpuWorkloadOps> build_p0_gpu_suite(
     RunProfile profile,
     std::shared_ptr<gpu::IGpuComputeBackend> backend);
+
+/// Builds the P0 offscreen fixed-resolution Vulkan graphics benchmark suite
+/// (1280x720 Quick, 1920x1080 Standard; geometry, fill-rate, texture, technical PBR, draw-call submission).
+[[nodiscard]] std::vector<CpuWorkloadOps> build_p0_gpu_graphics_suite(
+    RunProfile profile,
+    std::shared_ptr<gpu::IGpuGraphicsBackend> backend);
+
+/// Builds the combined P0 GPU suite (compute + offscreen graphics) sharing one IGpuBackend when null.
+[[nodiscard]] std::vector<CpuWorkloadOps> build_p0_gpu_full_suite(
+    RunProfile profile,
+    std::shared_ptr<gpu::IGpuComputeBackend> compute_backend,
+    std::shared_ptr<gpu::IGpuGraphicsBackend> graphics_backend);
 
 /// Canonical comparability group key for a WorkloadResult per SPEC.md.
 /// Isolates vk_timestamp vs wall_clock_fence, precision, backend, resolution, digest, and profile.
@@ -34,5 +47,24 @@ namespace kaibench::bench {
                                                std::uint32_t iterations,
                                                float scale,
                                                float bias);
+
+/// Deterministic 256x256 RGBA8 calibration texture used by gpu.graphics.texture.
+[[nodiscard]] std::vector<std::uint8_t> build_reference_calibration_texture_256();
+
+/// Analytical reference RGBA pixel for offscreen graphics workloads (for validation & host testing).
+void reference_graphics_pixel(gpu::GpuGraphicsWorkloadKind kind,
+                              std::uint32_t width,
+                              std::uint32_t height,
+                              std::uint32_t batch_count,
+                              std::uint32_t px,
+                              std::uint32_t py,
+                              std::uint8_t out_rgba[4]);
+
+/// Renders a full analytical reference RGBA8 frame for host tests using FakeGpuGraphicsBackend.
+void render_reference_graphics_frame(gpu::GpuGraphicsWorkloadKind kind,
+                                     std::uint32_t width,
+                                     std::uint32_t height,
+                                     std::uint32_t batch_count,
+                                     std::vector<std::uint8_t>& out_rgba);
 
 }  // namespace kaibench::bench
