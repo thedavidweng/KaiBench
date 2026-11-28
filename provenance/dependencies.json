@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "project_license": "MIT",
   "audit_date": "2026-11-28",
   "toolchain": {
     "container_image": "kaibench-ns2:latest",
@@ -63,6 +64,51 @@
       "reuse_decision": "Build a static library from the pinned upstream release for lossless compression and decompression on host and NS2 (BSD-3-Clause)."
     },
     {
+      "name": "switch-freetype",
+      "upstream": "https://freetype.org",
+      "package_version": "2.13.3-1",
+      "license": "FTL",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Elected under the FreeType License (FTL) over GPL-2.0-or-later; renders pl:u shared fonts on Switch 2 with built-in 7x10 bitmap fallback."
+    },
+    {
+      "name": "switch-harfbuzz",
+      "upstream": "https://harfbuzz.github.io/",
+      "package_version": "10.0.1-1",
+      "license": "Old-MIT",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Transitive static dependency of switch-freetype (-lharfbuzz). Upstream COPYING is Old-MIT (note devkitPro .PKGINFO metadata tags LGPL)."
+    },
+    {
+      "name": "switch-libpng",
+      "upstream": "http://www.libpng.org",
+      "package_version": "1.6.48-1",
+      "license": "libpng-2.0",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Transitive static dependency of switch-freetype (-lpng16)."
+    },
+    {
+      "name": "switch-bzip2",
+      "upstream": "https://sourceware.org/bzip2/",
+      "package_version": "1.0.8-1",
+      "license": "bzip2-1.0.6",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Transitive static dependency of switch-freetype (-lbz2)."
+    },
+    {
+      "name": "switch-zlib",
+      "upstream": "http://www.zlib.net",
+      "package_version": "1.3.1-1",
+      "license": "Zlib",
+      "phase": "P0",
+      "status": "active_static_lib",
+      "reuse_decision": "Transitive static dependency of switch-freetype and switch-libpng (-lz)."
+    },
+    {
       "name": "glslang-tools",
       "upstream": "https://github.com/KhronosGroup/glslang",
       "package_version": "16.6.0",
@@ -101,10 +147,10 @@
       "name": "kaihen",
       "upstream": "https://github.com/ouncebrew/kaihen",
       "pinned_commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
-      "license": "GPL-2.0",
+      "license": "GPL-2.0-only (bootstrap/, common/, hen/, ro/) AND ISC (libkaihen/, release/Makefile)",
       "phase": "P0",
-      "status": "reference_only_unlinked",
-      "reuse_decision": "Do not statically link libkaihen.a unless KaiBench adopts GPL-2.0; classify launch context via libounce SVC/env probes first."
+      "status": "partial_isc_headers_only",
+      "reuse_decision": "libkaihen/ is licensed under ISC (libkaihen/LICENSE, kaihen-ISC.txt), whereas bootstrap/, common/, hen/, and ro/ are GPL-2.0-only (with 0BSD exemption for Nintendo-authored code). KaiBench includes only the ISC inline client headers (kaihen.h, kaihen/protocol.h) and never links or bundles GPL-2.0 code."
     },
     {
       "name": "okaihen",

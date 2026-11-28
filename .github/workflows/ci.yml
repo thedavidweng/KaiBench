@@ -15,6 +15,8 @@ jobs:
 
       - name: Install pinned build dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfreetype-dev
           bash scripts/install-build-deps.sh "$RUNNER_TEMP/kaibench-deps"
           echo "$RUNNER_TEMP/kaibench-deps/bin" >> "$GITHUB_PATH"
           echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/kaibench-deps" >> "$GITHUB_ENV"
