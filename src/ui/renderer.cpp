@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -12,6 +13,7 @@ namespace {
 
 constexpr std::size_t kMaxVisibleInfoRows = 8U;
 constexpr std::size_t kMaxVisibleCpuRows = 6U;
+constexpr std::size_t kMaxVisibleMemoryRows = 4U;
 constexpr std::int32_t kContentX = 175;
 constexpr std::int32_t kContentW = 443;
 
@@ -195,7 +197,13 @@ void draw_progress_view(Canvas& canvas,
     using namespace palette;
     state.max_content_scroll = 0U;
 
-    draw_text(canvas, kContentX, 64, "Running CPU Benchmark", 18, kTextPrimary, true);
+    const char* progress_heading = "Running CPU Benchmark";
+    if (state.active_run_suite == "memory") {
+        progress_heading = "Running Memory Benchmark";
+    } else if (state.active_run_suite == "full") {
+        progress_heading = "Running Full Benchmark";
+    }
+    draw_text(canvas, kContentX, 64, progress_heading, 18, kTextPrimary, true);
     const std::string subtitle =
         std::string(prog.profile == bench::RunProfile::Quick ? "Quick profile" : "Standard profile") +
         " \xC2\xB7 Redraw & telemetry frozen during timed slices";
@@ -350,32 +358,8 @@ void draw_overview_page(Canvas& canvas,
     }
 }
 
-void draw_cpu_page(Canvas& canvas,
-                   AppState& state,
-                   const platform::SystemProbeSnapshot& snap,
-                   const bench::BenchmarkReport* latest_report) {
+void draw_suite_profile_buttons(Canvas& canvas, bool quick_focused, bool std_focused) {
     using namespace palette;
-
-    const std::vector<InfoRow> rows = build_cpu_result_rows(snap, latest_report);
-    state.max_content_scroll =
-        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
-    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
-
-    draw_text(canvas, kContentX, 64, "CPU Benchmark", 18, kTextPrimary, true);
-    draw_text_clipped(canvas,
-                      kContentX,
-                      89,
-                      kContentW,
-                      "Single-core pinned & multi-core scaling · Canonical units",
-                      10,
-                      kTextSecondary,
-                      false);
-
-    // Quick / Standard trigger buttons (y=112..146)
-    const bool quick_focused =
-        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunQuick);
-    const bool std_focused =
-        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunStandard);
 
     canvas.fill_logical_rounded_rect(175, 112, 216, 34, 5, quick_focused ? kCtaBg : kContextStrip);
     canvas.draw_logical_rounded_border(
@@ -400,8 +384,180 @@ void draw_cpu_page(Canvas& canvas,
                        11,
                        std_focused ? kCtaText : kTextPrimary,
                        true);
+}
+
+std::string format_short_ws_label(std::uint64_t bytes) {
+    char buf[16];
+    if (bytes >= 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%lluM",
+                      static_cast<unsigned long long>(bytes / (1024ULL * 1024ULL)));
+    } else if (bytes >= 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%lluK",
+                      static_cast<unsigned long long>(bytes / 1024ULL));
+    } else {
+        std::snprintf(buf, sizeof(buf), "%lluB", static_cast<unsigned long long>(bytes));
+    }
+    return std::string(buf);
+}
+
+void draw_memory_latency_chart(Canvas& canvas, const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+
+    constexpr std::int32_t kChartX = kContentX;
+    constexpr std::int32_t kChartY = 152;
+    constexpr std::int32_t kChartW = kContentW;
+    constexpr std::int32_t kChartH = 64;
+    constexpr std::int32_t kBaselineY = 200;
+    constexpr std::int32_t kMaxBarH = 24;
+
+    canvas.fill_logical_rounded_rect(kChartX, kChartY, kChartW, kChartH, 5, kCardBg);
+    canvas.draw_logical_rounded_border(kChartX, kChartY, kChartW, kChartH, 5, kCardBorder);
+    draw_text(canvas, kChartX + 10, kChartY + 6, "Working-Set Latency (ns)", 9, kTextSecondary, false);
+
+    std::vector<const bench::WorkloadResult*> pts;
+    if (latest_report != nullptr) {
+        for (const auto& r : latest_report->results) {
+            if (r.suite == "memory" && r.memory_meta.has_value() &&
+                r.memory_meta->access_pattern == "dependent_random_chase") {
+                pts.push_back(&r);
+            }
+        }
+    }
+
+    if (pts.empty()) {
+        draw_text_centered(canvas,
+                           kChartX + 10,
+                           kChartY + 30,
+                           kChartW - 20,
+                           "Not tested \xE2\x80\x94 Run Quick or Standard to plot L1/L2/DRAM curve",
+                           9,
+                           kTextMuted,
+                           false);
+        return;
+    }
+
+    if (!latest_report->inferences.empty()) {
+        draw_text_clipped(canvas,
+                          kChartX + 148,
+                          kChartY + 6,
+                          kChartW - 158,
+                          latest_report->inferences[0].summary,
+                          8,
+                          kContextDotGreen,
+                          false);
+    }
+
+    double max_lat = 1.0;
+    for (const auto* r : pts) {
+        if (r->status == bench::SubtestStatus::Completed && r->metrics.median_value.has_value()) {
+            max_lat = std::max(max_lat, *r->metrics.median_value);
+        }
+    }
+    const double denom = std::log1p(max_lat);
+
+    canvas.fill_logical_rect(kChartX + 10, kBaselineY, kChartW - 20, 1, kDivider);
+
+    const std::int32_t plot_x0 = kChartX + 12;
+    const std::int32_t plot_w = kChartW - 24;
+    const std::int32_t n = static_cast<std::int32_t>(pts.size());
+    const std::int32_t slot_w = std::max<std::int32_t>(1, plot_w / n);
+    const std::int32_t bar_w = std::clamp(slot_w - 6, 6, 30);
+
+    for (std::int32_t i = 0; i < n; ++i) {
+        const auto* r = pts[static_cast<std::size_t>(i)];
+        const std::int32_t slot_x = plot_x0 + i * slot_w;
+        const std::int32_t bar_x = slot_x + (slot_w - bar_w) / 2;
+        const std::string ws_lbl = format_short_ws_label(r->memory_meta->working_set_bytes);
+        draw_text_centered(canvas, slot_x, kBaselineY + 3, slot_w, ws_lbl, 8, kTextMuted, false);
+
+        if (r->status == bench::SubtestStatus::Completed && r->metrics.median_value.has_value()) {
+            const double v = std::max(0.0, *r->metrics.median_value);
+            const double ratio = (denom > 0.0) ? (std::log1p(v) / denom) : 0.0;
+            const std::int32_t bar_h =
+                std::clamp(static_cast<std::int32_t>(std::lround(ratio * kMaxBarH)), 3, kMaxBarH);
+            canvas.fill_logical_rounded_rect(
+                bar_x, kBaselineY - bar_h, bar_w, bar_h, 2, kContextDotGreen);
+            if (slot_w >= 26) {
+                char val_buf[16];
+                if (v >= 10.0) {
+                    std::snprintf(val_buf, sizeof(val_buf), "%.0f", v);
+                } else {
+                    std::snprintf(val_buf, sizeof(val_buf), "%.1f", v);
+                }
+                draw_text_centered(
+                    canvas, slot_x, kBaselineY - bar_h - 9, slot_w, val_buf, 8, kTextPrimary, false);
+            }
+        } else if (r->status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            canvas.fill_logical_rounded_rect(bar_x, kBaselineY - 5, bar_w, 5, 1, kContextDotWarn);
+            if (slot_w >= 26) {
+                draw_text_centered(
+                    canvas, slot_x, kBaselineY - 14, slot_w, "SKIP", 7, kContextDotWarn, false);
+            }
+        } else {
+            canvas.fill_logical_rounded_rect(bar_x, kBaselineY - 3, bar_w, 3, 1, kTextMuted);
+        }
+    }
+}
+
+void draw_cpu_page(Canvas& canvas,
+                   AppState& state,
+                   const platform::SystemProbeSnapshot& snap,
+                   const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+
+    const std::vector<InfoRow> rows = build_cpu_result_rows(snap, latest_report);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    draw_text(canvas, kContentX, 64, "CPU Benchmark", 18, kTextPrimary, true);
+    draw_text_clipped(canvas,
+                      kContentX,
+                      89,
+                      kContentW,
+                      "Single-core pinned & multi-core scaling · Canonical units",
+                      10,
+                      kTextSecondary,
+                      false);
+
+    const bool quick_focused =
+        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunQuick);
+    const bool std_focused =
+        (state.focus_zone == FocusZone::Content && state.cpu_focus == CpuFocusItem::RunStandard);
+    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
 
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
+}
+
+void draw_memory_page(Canvas& canvas,
+                      AppState& state,
+                      const platform::SystemProbeSnapshot& snap,
+                      const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+
+    const std::vector<InfoRow> rows = build_memory_result_rows(snap, latest_report);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleMemoryRows ? (rows.size() - kMaxVisibleMemoryRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    draw_text(canvas, kContentX, 64, "Memory Benchmark", 18, kTextPrimary, true);
+    draw_text_clipped(canvas,
+                      kContentX,
+                      89,
+                      kContentW,
+                      "Sequential bandwidth & pointer-chase latency \xC2\xB7 Preflight guarded",
+                      10,
+                      kTextSecondary,
+                      false);
+
+    const bool quick_focused =
+        (state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunQuick);
+    const bool std_focused =
+        (state.focus_zone == FocusZone::Content && state.memory_focus == MemoryFocusItem::RunStandard);
+    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
+
+    draw_memory_latency_chart(canvas, latest_report);
+    draw_info_rows(canvas, 222, rows, state.content_scroll, kMaxVisibleMemoryRows);
 }
 
 void draw_system_info_page(Canvas& canvas,
@@ -520,6 +676,107 @@ std::vector<InfoRow> build_cpu_result_rows(const platform::SystemProbeSnapshot& 
             }
             rows.push_back(InfoRow{r.display_name, val, true, false});
         }
+    }
+
+    return rows;
+}
+
+std::vector<InfoRow> build_memory_result_rows(const platform::SystemProbeSnapshot& snap,
+                                              const bench::BenchmarkReport* report) {
+    std::vector<InfoRow> rows;
+
+    bool has_memory_results = false;
+    if (report != nullptr) {
+        for (const auto& r : report->results) {
+            if (r.suite == "memory") {
+                has_memory_results = true;
+                break;
+            }
+        }
+    }
+
+    if (!has_memory_results) {
+        rows.push_back(InfoRow{"Status", "Not tested (Select Quick or Standard)", false, false});
+        rows.push_back(InfoRow{
+            "Process Memory",
+            format_memory_pair(snap.used_memory_bytes, snap.total_memory_bytes),
+            !snap.total_memory_bytes.ok(),
+            false});
+        rows.push_back(InfoRow{
+            "NRO Heap Override",
+            snap.heap_override_size_bytes.ok()
+                ? platform::format_bytes_mib(*snap.heap_override_size_bytes.value)
+                : platform::format_probe_result(snap.heap_override_size_bytes),
+            !snap.heap_override_size_bytes.ok(),
+            false});
+        const auto avail = bench::compute_available_memory_bytes(snap);
+        rows.push_back(InfoRow{
+            "Available Ceiling",
+            avail.has_value() ? platform::format_bytes_mib(*avail) + " (32 MiB margin)"
+                              : "Unavailable (no memory probe)",
+            !avail.has_value(),
+            false});
+        rows.push_back(InfoRow{
+            "Workloads", "Seq Read/Write/Copy (32 MiB) + 16K..64M chase", false, false});
+        return rows;
+    }
+
+    rows.push_back(InfoRow{
+        "Last Run",
+        std::string(bench::run_profile_id(report->profile)) + " / " +
+            bench::run_status_id(report->status) + " (" + report->run_id + ")",
+        report->status != bench::RunStatus::Completed,
+        report->status == bench::RunStatus::Completed,
+    });
+
+    for (const auto& r : report->results) {
+        if (r.suite != "memory") {
+            continue;
+        }
+        if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
+            std::string val = format_double_2(*r.metrics.median_value) + " " + r.metrics.unit;
+            if (r.memory_meta.has_value()) {
+                if (r.metrics.unit == "MiB/s" && r.memory_meta->bus_traffic_bytes_per_sample > 0ULL) {
+                    const std::uint64_t pay_mib =
+                        r.memory_meta->payload_bytes_per_sample / (1024ULL * 1024ULL);
+                    const std::uint64_t bus_mib =
+                        r.memory_meta->bus_traffic_bytes_per_sample / (1024ULL * 1024ULL);
+                    val += " (payload " + std::to_string(pay_mib) + " MiB, bus " +
+                           std::to_string(bus_mib) + " MiB)";
+                } else if (r.metrics.unit == "ns" && r.memory_meta->control_loop_ns.has_value()) {
+                    val += " (ctrl -" + std::to_string(*r.memory_meta->control_loop_ns) + " ns)";
+                }
+            }
+            if (r.metrics.cv_percent.has_value()) {
+                val += " CV " + format_double_1(*r.metrics.cv_percent) + "%";
+            }
+            rows.push_back(InfoRow{r.display_name, val, false, true});
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            std::string val = "SKIPPED_INSUFFICIENT_MEMORY (req " +
+                              platform::format_bytes_mib(r.required_bytes);
+            if (r.available_bytes.has_value()) {
+                val += " / avail " + platform::format_bytes_mib(*r.available_bytes);
+            }
+            val += ")";
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        } else if (r.status == bench::SubtestStatus::Cancelled) {
+            rows.push_back(InfoRow{r.display_name, "CANCELLED", true, false});
+        } else {
+            std::string val = std::string(bench::subtest_status_id(r.status));
+            if (r.error.has_value() && !r.error->reason.empty()) {
+                val += ": " + r.error->reason;
+            }
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        }
+    }
+
+    for (std::size_t i = 0; i < report->inferences.size(); ++i) {
+        rows.push_back(InfoRow{
+            "Cache Inference [" + std::to_string(i + 1U) + "]",
+            report->inferences[i].summary,
+            false,
+            true,
+        });
     }
 
     return rows;
@@ -726,29 +983,9 @@ void render_app_frame(Canvas& canvas,
                                             "Status: Not tested (GPU suite lands in P0-05/P0-06)");
             break;
         }
-        case PageId::Memory: {
-            std::vector<InfoRow> rows = {
-                {"Bandwidth / Latency", "\xE2\x80\x94 (Not tested)", false, false},
-                {"Process Memory",
-                 format_memory_pair(snap.used_memory_bytes, snap.total_memory_bytes),
-                 !snap.total_memory_bytes.ok(),
-                 false},
-                {"NRO Heap Override",
-                 snap.heap_override_size_bytes.ok()
-                     ? platform::format_bytes_mib(*snap.heap_override_size_bytes.value)
-                     : platform::format_probe_result(snap.heap_override_size_bytes),
-                 !snap.heap_override_size_bytes.ok(),
-                 false},
-            };
-            draw_subsystem_placeholder_page(canvas,
-                                            state,
-                                            snap,
-                                            "Memory Benchmark",
-                                            "Sequential bandwidth & dependent pointer-chase latency",
-                                            rows,
-                                            "Status: Not tested (Memory suite lands in P0-04)");
+        case PageId::Memory:
+            draw_memory_page(canvas, state, snap, latest_report);
             break;
-        }
         case PageId::Storage: {
             std::vector<InfoRow> rows = {
                 {"Sequential R/W", "\xE2\x80\x94 (Not implemented in P0)", false, false},

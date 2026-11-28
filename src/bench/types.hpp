@@ -53,6 +53,32 @@ struct SampleRecord {
     std::optional<double> value{};
     std::optional<std::uint32_t> observed_core_before{};
     std::optional<std::uint32_t> observed_core_after{};
+    std::optional<std::uint64_t> raw_duration_ns{};
+    std::optional<std::uint64_t> control_loop_ns{};
+};
+
+struct MemoryWorkloadMeta {
+    std::uint64_t working_set_bytes{0};
+    std::uint32_t alignment_bytes{64};
+    std::string access_pattern{};
+    std::string regime_hint{};
+    std::uint64_t payload_bytes_per_sample{0};
+    std::uint64_t bus_traffic_bytes_per_sample{0};
+    std::uint64_t steps_per_sample{0};
+    std::optional<std::uint64_t> control_loop_ns{};
+    std::optional<std::uint64_t> raw_median_batch_ns{};
+    std::optional<std::uint64_t> net_median_batch_ns{};
+    std::optional<std::uint64_t> min_timer_resolution_ns{};
+};
+
+struct CacheTransitionInference {
+    std::string label{};
+    std::uint64_t from_working_set_bytes{0};
+    std::uint64_t to_working_set_bytes{0};
+    double from_latency_ns{0.0};
+    double to_latency_ns{0.0};
+    double jump_ratio{0.0};
+    std::string summary{};
 };
 
 struct AggregatedMetrics {
@@ -112,6 +138,7 @@ struct WorkloadResult {
     ValidationReport validation{};
     AffinityReport affinity{};
     std::optional<StructuredError> error{};
+    std::optional<MemoryWorkloadMeta> memory_meta{};
 };
 
 struct BuildInfo {
@@ -150,6 +177,7 @@ struct BenchmarkReport {
     platform::SystemProbeSnapshot probes{};
     std::vector<WorkloadResult> results{};
     std::vector<StructuredError> errors{};
+    std::vector<CacheTransitionInference> inferences{};
 };
 
 [[nodiscard]] constexpr const char* run_profile_id(RunProfile p) noexcept {

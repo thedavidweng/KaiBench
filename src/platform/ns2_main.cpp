@@ -191,7 +191,8 @@ int main(int argc, char* argv[]) {
             hooks.refresh_probes = [&vk_probe]() { return refresh_probes(vk_probe); };
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
-            cfg.suite = "cpu";
+            cfg.suite = app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
+            app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();
             cfg.persist_to_disk = true;
 

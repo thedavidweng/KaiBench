@@ -276,6 +276,155 @@ KB_TEST(end_to_end_real_quick_cpu_suite_runs_validates_and_persists_json_v1) {
     std::filesystem::remove_all(temp_dir);
 }
 
+KB_TEST(runner_memory_suite_enforces_low_memory_skip_without_downsizing) {
+    // Available = 50 MiB, safety margin = 32 MiB -> safe ceiling = 18 MiB.
+    // Seq Read/Write (32 MiB), Seq Copy (64 MiB), and 64 MiB latency sweep MUST skip with SKIPPED_INSUFFICIENT_MEMORY
+    // without shrinking working sets; <= 16 MiB latency sweep points MUST complete.
+    BenchmarkRunner runner;
+    auto snap = make_ns2_probe_snapshot(0x0FULL, 100ULL * 1024ULL * 1024ULL, 50ULL * 1024ULL * 1024ULL);
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.safety_margin_bytes = 32ULL * 1024ULL * 1024ULL;
+
+    RunConfig cfg{RunProfile::Quick, "memory", "", "mem-lowmem", false};
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.suite, "memory");
+    KB_EXPECT_EQ(rep.status, RunStatus::Partial);
+    KB_EXPECT_EQ(rep.results.size(), 10U);
+
+    std::size_t skipped_count = 0U;
+    std::size_t completed_count = 0U;
+    bool saw_64m_skipped_exact = false;
+    for (const auto& r : rep.results) {
+        KB_EXPECT_EQ(r.suite, "memory");
+        if (r.status == SubtestStatus::SkippedInsufficientMemory) {
+            ++skipped_count;
+            KB_EXPECT_EQ(*r.available_bytes, 50ULL * 1024ULL * 1024ULL);
+            KB_EXPECT_FALSE(r.comparable);
+            if (r.test_id == "mem.latency.64m") {
+                saw_64m_skipped_exact =
+                    (r.memory_meta.has_value() &&
+                     r.memory_meta->working_set_bytes == 64ULL * 1024ULL * 1024ULL &&
+                     r.required_bytes > 64ULL * 1024ULL * 1024ULL);
+            }
+        } else if (r.status == SubtestStatus::Completed) {
+            ++completed_count;
+            KB_EXPECT_TRUE(r.validation.passed);
+            KB_EXPECT_TRUE(r.metrics.median_value.has_value());
+        }
+    }
+    KB_EXPECT_EQ(skipped_count, 4U);    // seq.read, seq.write, seq.copy, latency.64m
+    KB_EXPECT_EQ(completed_count, 6U);  // 16k, 64k, 256k, 1m, 4m, 16m
+    KB_EXPECT_TRUE(saw_64m_skipped_exact);
+}
+
+KB_TEST(runner_subtracts_calibrated_control_loop_overhead_and_infers_transitions) {
+    BenchmarkRunner runner;
+    auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+    PlatformHooks hooks = default_platform_hooks();
+    std::atomic<std::uint64_t> fake_clock_ns{1000000ULL};
+    hooks.now_ns = [&]() { return fake_clock_ns.load(std::memory_order_relaxed); };
+    hooks.tick_freq_hz = []() { return 31250000ULL; };
+    hooks.timing_method = "arm_cntpct";
+    hooks.build_suite = [&](RunProfile, const std::vector<std::int32_t>&) {
+        std::vector<CpuWorkloadOps> suite;
+        auto make_chase_pt = [&](const char* id, std::uint64_t ws_bytes, std::uint64_t gross_ns) {
+            MemoryWorkloadMeta meta{};
+            meta.working_set_bytes = ws_bytes;
+            meta.alignment_bytes = 64U;
+            meta.access_pattern = "dependent_random_chase";
+            meta.steps_per_sample = 1000ULL;
+
+            CpuWorkloadOps w{};
+            w.spec = WorkloadSpec{
+                id, id, "1.0", "d", "latency_ns", "pointer_chase_batched", "single_core",
+                "ns", "steps", 1U, 1U, 3U, ws_bytes, 1000ULL, "", "memory", meta,
+            };
+            w.prepare = [](std::string&) { return std::make_unique<FakePrepared>(); };
+            w.run_slice = [&, gross_ns](PreparedWorkload&,
+                                        const std::vector<std::int32_t>&,
+                                        const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>&,
+                                        const std::atomic<bool>&) {
+                fake_clock_ns.fetch_add(gross_ns, std::memory_order_relaxed);
+                return SliceExecution{true, 1000ULL, "expected_ok", ""};
+            };
+            w.run_control_slice = [&](PreparedWorkload&) {
+                fake_clock_ns.fetch_add(20000ULL, std::memory_order_relaxed);
+                return 1000ULL;
+            };
+            w.validate = [](const PreparedWorkload&, const SliceExecution& ex) {
+                return validate_digest_match("expected_ok", ex.actual_digest, "chase");
+            };
+            suite.push_back(std::move(w));
+        };
+        // L1 point: gross 21500 ns - ctrl 20000 ns = 1500 ns / 1000 steps = 1.5 ns/step
+        make_chase_pt("mem.latency.64k", 64ULL * 1024ULL, 21500ULL);
+        // DRAM point: gross 120000 ns - ctrl 20000 ns = 100000 ns / 1000 steps = 100.0 ns/step
+        make_chase_pt("mem.latency.16m", 16ULL * 1024ULL * 1024ULL, 120000ULL);
+        return suite;
+    };
+
+    RunConfig cfg{RunProfile::Quick, "memory", "", "mem-ctrl", false};
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+    KB_EXPECT_EQ(rep.results.size(), 2U);
+    KB_EXPECT_TRUE(std::abs(*rep.results[0].metrics.median_value - 1.5) < 1e-6);
+    KB_EXPECT_TRUE(std::abs(*rep.results[1].metrics.median_value - 100.0) < 1e-6);
+    KB_EXPECT_EQ(*rep.results[1].raw_samples[0].raw_duration_ns, 120000ULL);
+    KB_EXPECT_EQ(*rep.results[1].raw_samples[0].control_loop_ns, 20000ULL);
+    KB_EXPECT_EQ(rep.results[1].raw_samples[0].duration_ns, 100000ULL);
+    KB_EXPECT_EQ(*rep.results[1].memory_meta->control_loop_ns, 20000ULL);
+    KB_EXPECT_EQ(*rep.results[1].memory_meta->net_median_batch_ns, 100000ULL);
+    KB_EXPECT_EQ(*rep.results[1].memory_meta->min_timer_resolution_ns, 32ULL);
+    KB_EXPECT_EQ(rep.inferences.size(), 1U);
+    KB_EXPECT_EQ(rep.inferences[0].from_working_set_bytes, 64ULL * 1024ULL);
+    KB_EXPECT_EQ(rep.inferences[0].to_working_set_bytes, 16ULL * 1024ULL * 1024ULL);
+}
+
+KB_TEST(end_to_end_real_quick_memory_suite_runs_validates_and_persists_json_v1) {
+    const auto temp_dir = std::filesystem::temp_directory_path() / "kaibench_e2e_quick_mem";
+    std::filesystem::remove_all(temp_dir);
+
+    BenchmarkRunner runner;
+    auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+    RunConfig cfg{RunProfile::Quick, "memory", temp_dir.string(), "e2e-quick-mem", true};
+    KB_EXPECT_TRUE(runner.start(cfg, snap, default_platform_hooks()));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+    KB_EXPECT_EQ(rep.suite, "memory");
+    KB_EXPECT_EQ(rep.results.size(), 10U);
+    for (const auto& r : rep.results) {
+        KB_EXPECT_EQ(r.suite, "memory");
+        KB_EXPECT_EQ(r.status, SubtestStatus::Completed);
+        KB_EXPECT_TRUE(r.validation.passed);
+        KB_EXPECT_TRUE(r.comparable);
+        KB_EXPECT_TRUE(r.metrics.median_value.has_value());
+        KB_EXPECT_TRUE(*r.metrics.median_value > 0.0);
+        if (r.memory_meta.has_value() && r.memory_meta->access_pattern == "dependent_random_chase") {
+            KB_EXPECT_TRUE(r.memory_meta->control_loop_ns.has_value());
+            KB_EXPECT_TRUE(r.memory_meta->raw_median_batch_ns.has_value());
+            // Raw batched chase duration must exceed 31.25 MHz NS2 tick (32 ns) by >= 100x
+            KB_EXPECT_TRUE(*r.memory_meta->raw_median_batch_ns >= 3200ULL);
+        }
+    }
+
+    BenchmarkReport parsed{};
+    std::string err;
+    KB_EXPECT_TRUE(read_report_file((temp_dir / "e2e-quick-mem.json").string(), parsed, err));
+    KB_EXPECT_EQ(parsed.schema_version, "1.0");
+    KB_EXPECT_EQ(parsed.suite, "memory");
+    KB_EXPECT_EQ(parsed.results.size(), rep.results.size());
+
+    std::filesystem::remove_all(temp_dir);
+}
+
 }  // namespace
 
 int main() {
