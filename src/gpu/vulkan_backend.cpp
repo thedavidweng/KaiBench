@@ -115,8 +115,13 @@ public:
             };
         }
 
-        if (!caps_.selected_compute_queue_family || params.workgroup_size_x != 64U) {
-            return handle_vk_failure(VK_ERROR_FEATURE_NOT_PRESENT, "compute queue or workgroup size", fallback_method);
+        if (!caps_.selected_compute_queue_family) {
+            auto result = handle_vk_failure(VK_ERROR_FEATURE_NOT_PRESENT, "No compute queue family", fallback_method);
+            result.unsupported = true;
+            return result;
+        }
+        if (params.workgroup_size_x != 64U) {
+            return handle_vk_failure(VK_ERROR_INITIALIZATION_FAILED, "Unsupported workgroup size", fallback_method);
         }
         if (const VkResult pending = poll_pending_submission(); pending != VK_SUCCESS) {
             return handle_vk_failure(pending, "Previous Vulkan submission", fallback_method);

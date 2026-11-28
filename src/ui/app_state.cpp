@@ -64,6 +64,14 @@ bool contains_id(const std::vector<std::string>& ids, const std::string& target)
     return !target.empty() && std::find(ids.begin(), ids.end(), target) != ids.end();
 }
 
+void keep_history_cursor_in_view(AppState& state) {
+    if (state.history_cursor < state.content_scroll) {
+        state.content_scroll = state.history_cursor;
+    } else if (state.history_cursor >= state.content_scroll + kMaxVisibleHistoryRows) {
+        state.content_scroll = state.history_cursor + 1U - kMaxVisibleHistoryRows;
+    }
+}
+
 void activate_page(AppState& state, PageId page) {
     state.active_page = page;
     state.focused_nav_index = static_cast<std::size_t>(page);
@@ -74,6 +82,7 @@ void activate_page(AppState& state, PageId page) {
         state.history_view_mode = HistoryViewMode::List;
         if (!state.history_run_ids.empty()) {
             state.history_focus = HistoryFocusItem::RunsList;
+            keep_history_cursor_in_view(state);
         }
     }
 }
@@ -139,13 +148,6 @@ void execute_clear_confirm(AppState& state) {
     state.cta_notice = "Clearing app-owned KaiBench JSON reports...";
 }
 
-void keep_history_cursor_in_view(AppState& state) {
-    if (state.history_cursor < state.content_scroll) {
-        state.content_scroll = state.history_cursor;
-    } else if (state.history_cursor >= state.content_scroll + kMaxVisibleHistoryRows) {
-        state.content_scroll = state.history_cursor + 1U - kMaxVisibleHistoryRows;
-    }
-}
 
 void handle_suite_buttons(AppState& state,
                           SuiteFocusItem& focus_item,
@@ -234,11 +236,13 @@ void handle_history_buttons(AppState& state, std::uint32_t buttons_pressed) {
         if ((buttons_pressed & NavButton::B) != 0U) {
             state.history_view_mode = HistoryViewMode::List;
             state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
             return;
         }
         if ((buttons_pressed & NavButton::Left) != 0U) {
             state.history_view_mode = HistoryViewMode::List;
             state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
             return;
         }
         if ((buttons_pressed & NavButton::Up) != 0U && state.content_scroll > 0U) {
@@ -366,6 +370,7 @@ bool handle_history_touch(AppState& state, const TouchInput& touch) {
                     kCompareBackY1)) {
             state.history_view_mode = HistoryViewMode::List;
             state.content_scroll = 0U;
+            keep_history_cursor_in_view(state);
             return true;
         }
         return false;

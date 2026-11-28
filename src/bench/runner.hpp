@@ -120,6 +120,11 @@ private:
                      platform::SystemProbeSnapshot initial_probes,
                      PlatformHooks hooks);
 
+    void execute_workloads(const RunConfig& config,
+                           const platform::SystemProbeSnapshot& initial_probes,
+                           const PlatformHooks& hooks, BenchmarkReport& report,
+                           std::uint32_t& total_steps, std::uint32_t& completed_steps);
+
     std::mutex presentation_mutex_{};
     mutable std::mutex mtx_{};
     std::thread worker_{};

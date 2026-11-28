@@ -358,15 +358,11 @@ bool BenchmarkRunner::start(const RunConfig& config,
                 execute_run(std::move(config), std::move(initial_probes), std::move(hooks));
             } catch (const std::exception& error) {
                 std::lock_guard lock(mtx_);
-                latest_report_ = {};
-                latest_report_.status = RunStatus::Failed;
                 progress_.state = RunnerState::Error;
                 progress_.status_detail = error.what();
                 running_.store(false, std::memory_order_release);
             } catch (...) {
                 std::lock_guard lock(mtx_);
-                latest_report_ = {};
-                latest_report_.status = RunStatus::Failed;
                 progress_.state = RunnerState::Error;
                 running_.store(false, std::memory_order_release);
             }
@@ -420,12 +416,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
         ++run_counter_;
     }
 
-    const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
-    const std::vector<CpuWorkloadOps> suite =
-        hooks.build_suite
-            ? hooks.build_suite(config.profile, permitted_cores)
-            : build_suite_for_config(config.suite, config.profile, permitted_cores, hooks.gpu_backend);
-
     BenchmarkReport rep{};
     rep.schema_version = "1.0";
     rep.run_id = config.run_id_override.empty()
@@ -434,7 +424,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
     rep.suite = config.suite;
     rep.profile = config.profile;
     capture_wall_utc(rep.created_at_utc, rep.created_at_epoch_s);
-    rep.started_at_ns = hooks.now_ns();
     rep.build_info = collect_build_info();
     if (config.suite == "memory") {
         rep.build_info.workload_catalog_version = "mem-v1.0";
@@ -444,10 +433,82 @@ void BenchmarkRunner::execute_run(RunConfig config,
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
     }
     rep.probes = initial_probes;
+
+    std::uint32_t total_steps = 0U;
+    std::uint32_t completed_steps = 0U;
+    auto record_execution_error = [&](const char* reason) {
+        const bool has_completed_results = std::any_of(rep.results.begin(), rep.results.end(),
+            [](const WorkloadResult& row) { return row.status == SubtestStatus::Completed; });
+        rep.status = has_completed_results ? RunStatus::Partial : RunStatus::Failed;
+        rep.errors.push_back({"runner", "EXECUTION_EXCEPTION", reason, rep.suite});
+    };
+    try {
+        execute_workloads(config, initial_probes, hooks, rep, total_steps, completed_steps);
+    } catch (const std::exception& error) {
+        record_execution_error(error.what());
+    } catch (...) {
+        record_execution_error("Unexpected benchmark execution exception");
+    }
+
+    std::string report_path;
+    if (config.persist_to_disk && hooks.persist_report) {
+        {
+            std::lock_guard lock(mtx_);
+            progress_.state = RunnerState::Persist;
+            progress_.status_detail = "Saving JSON v1 report...";
+        }
+        try {
+            const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
+            if (wr.ok) {
+                report_path = wr.final_path;
+            } else {
+                rep.errors.push_back(wr.error);
+            }
+        } catch (const std::exception& error) {
+            rep.errors.push_back({"storage", "PERSIST_EXCEPTION", error.what(), config.report_dir});
+        } catch (...) {
+            rep.errors.push_back({"storage", "PERSIST_EXCEPTION", "Unexpected report persistence exception", config.report_dir});
+        }
+    }
+
+    RunnerState final_state = RunnerState::Completed;
+    if (rep.status == RunStatus::Cancelled) {
+        final_state = RunnerState::Cancelled;
+    } else if (rep.status == RunStatus::Failed) {
+        final_state = RunnerState::Error;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        latest_report_ = std::move(rep);
+        progress_.state = final_state;
+        progress_.completed_steps = completed_steps;
+        progress_.total_steps = total_steps;
+        progress_.last_report_path = report_path;
+        progress_.status_detail =
+            (final_state == RunnerState::Cancelled)
+                ? (report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)")
+                : (final_state == RunnerState::Error ? "Failed" : "Completed");
+    }
+
+    running_.store(false, std::memory_order_release);
+}
+
+void BenchmarkRunner::execute_workloads(const RunConfig& config,
+                                        const platform::SystemProbeSnapshot& initial_probes,
+                                        const PlatformHooks& hooks, BenchmarkReport& rep,
+                                        std::uint32_t& total_steps, std::uint32_t& completed_steps) {
+    rep.started_at_ns = hooks.now_ns();
+    rep.finished_at_ns = rep.started_at_ns;
+    const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
+    const std::vector<CpuWorkloadOps> suite =
+        hooks.build_suite
+            ? hooks.build_suite(config.profile, permitted_cores)
+            : build_suite_for_config(config.suite, config.profile, permitted_cores, hooks.gpu_backend);
+
     rep.environment = build_environment_info(initial_probes, permitted_cores);
     append_probe_errors(initial_probes, rep.errors);
 
-    std::uint32_t total_steps = 0U;
     for (const auto& w : suite) {
         total_steps += w.spec.warmup_count + w.spec.sample_count;
     }
@@ -476,7 +537,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
             ? hooks.override_available_bytes
             : compute_available_memory_bytes(initial_probes);
 
-    std::uint32_t completed_steps = 0U;
     bool cancelled = false;
     bool suite_aborted = false;
     StructuredError suite_abort_error{};
@@ -1060,39 +1120,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
     } else {
         rep.status = RunStatus::Failed;
     }
-
-    std::string report_path;
-    if (config.persist_to_disk && hooks.persist_report) {
-        set_progress(RunnerState::Persist, nullptr, completed_steps, 0U, "Saving JSON v1 report...");
-        const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
-        if (wr.ok) {
-            report_path = wr.final_path;
-        } else {
-            rep.errors.push_back(wr.error);
-        }
-    }
-
-    RunnerState final_state = RunnerState::Completed;
-    if (rep.status == RunStatus::Cancelled) {
-        final_state = RunnerState::Cancelled;
-    } else if (rep.status == RunStatus::Failed) {
-        final_state = RunnerState::Error;
-    }
-
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        latest_report_ = rep;
-        progress_.state = final_state;
-        progress_.completed_steps = completed_steps;
-        progress_.total_steps = total_steps;
-        progress_.last_report_path = report_path;
-        progress_.status_detail =
-            (final_state == RunnerState::Cancelled)
-                ? (report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)")
-                : (final_state == RunnerState::Error ? "Failed" : "Completed");
-    }
-
-    running_.store(false, std::memory_order_release);
 }
 
 }  // namespace kaibench::bench

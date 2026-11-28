@@ -280,6 +280,25 @@ KB_TEST(partial_runs_and_uncontrolled_environment_differences_are_handled_honest
     KB_EXPECT_FALSE(cpu_item->b_normalized_ratio.has_value());
 }
 
+KB_TEST(comparison_classifies_build_flag_differences_as_uncontrolled) {
+    const auto make = [](const char* id) {
+        return make_base_report(id, LaunchContextKind::Ns2Native, OperationMode::Docked,
+                                PerformanceMode::Normal, RunStatus::Completed);
+    };
+    auto a = make("a");
+    auto b = make("b");
+    KB_EXPECT_EQ(compare_reports(a, b).context.experiment_class, ComparisonExperimentClass::Controlled);
+    a.build_info.optimization_flags = "-O0";
+    b.build_info.optimization_flags = "-O2";
+    const auto comparison = compare_reports(a, b);
+    KB_EXPECT_EQ(comparison.context.experiment_class, ComparisonExperimentClass::UncontrolledDifferences);
+    bool build_diff = false;
+    for (const auto& row : comparison.context.env_items) {
+        if (row.label == "SDK / Build") build_diff = row.uncontrolled_diff && row.differs;
+    }
+    KB_EXPECT_TRUE(build_diff);
+}
+
 }  // namespace
 
 int main() {

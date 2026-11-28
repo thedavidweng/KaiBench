@@ -56,6 +56,7 @@ std::string format_driver_summary(const SystemProbeSnapshot& p) {
 
 std::string format_sdk_summary(const BuildInfo& b) {
     std::string s = b.app_version + " / " + b.compiler;
+    if (!b.optimization_flags.empty()) s += " / " + b.optimization_flags;
     if (!b.shader_catalog_digest.empty()) {
         s += " / shd:" + b.shader_catalog_digest.substr(0, std::min<std::size_t>(8U, b.shader_catalog_digest.size()));
     }
@@ -136,7 +137,8 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
              format_sdk_summary(a.build_info),
              format_sdk_summary(b.build_info),
              false,
-             true);
+             true,
+             a.build_info != b.build_info);
     add_item("Clocks",
              format_clocks_summary(a.probes),
              format_clocks_summary(b.probes),

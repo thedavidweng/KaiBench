@@ -1,6 +1,7 @@
 #include "test_runner.hpp"
 #include "bench/runner.hpp"
 #include "report/report_store.hpp"
+#include "report/json_v1.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -658,6 +659,46 @@ KB_TEST(runner_does_not_aggregate_an_invalid_first_sample_or_lose_previous_resul
     KB_EXPECT_EQ(report.results[2].status, SubtestStatus::Failed);
     KB_EXPECT_TRUE(report.results[2].error.has_value());
     KB_EXPECT_EQ(report.results[2].error->reason, "injected preparation failure");
+}
+
+KB_TEST(runner_persists_completed_results_after_execution_throws) {
+    for (const bool throw_standard : {true, false}) {
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.build_suite = [throw_standard](RunProfile, const std::vector<std::int32_t>&) {
+            auto suite = make_fake_suite(4096, 4096, false, 0);
+            suite[1].run_slice = [throw_standard](auto&, const auto&, const auto&, const auto&) -> SliceExecution {
+                if (throw_standard) throw std::runtime_error("injected execution failure");
+                throw 1;
+            };
+            return suite;
+        };
+        std::string saved_json;
+        hooks.persist_report = [&](const std::string&, const BenchmarkReport& report) {
+            saved_json = kaibench::report::serialize_report_json_v1(report);
+            return PersistReportResult{true, "exception-report.json", {}};
+        };
+
+        BenchmarkRunner runner;
+        const RunConfig config{RunProfile::Quick, "cpu", "", "execution-error", true};
+        const auto probes = make_ns2_probe_snapshot(0x3F, 1ULL << 32U, 1ULL << 28U);
+        KB_EXPECT_TRUE(runner.start(config, probes, hooks));
+        runner.wait();
+        KB_EXPECT_FALSE(runner.in_timed_slice());
+        KB_EXPECT_FALSE(runner.is_running());
+        KB_EXPECT_EQ(runner.snapshot_progress().last_report_path, "exception-report.json");
+
+        BenchmarkReport saved{};
+        std::string error;
+        KB_EXPECT_TRUE(kaibench::report::deserialize_report_json_v1(saved_json, saved, error));
+        KB_EXPECT_EQ(saved.run_id, config.run_id_override);
+        KB_EXPECT_EQ(saved.status, RunStatus::Partial);
+        KB_EXPECT_EQ(saved.results.size(), 1U);
+        KB_EXPECT_EQ(saved.results.front().status, SubtestStatus::Completed);
+        KB_EXPECT_EQ(saved.results.front().raw_samples.size(), 3U);
+        KB_EXPECT_FALSE(saved.errors.empty());
+        KB_EXPECT_EQ(saved.errors.back().code, "EXECUTION_EXCEPTION");
+        KB_EXPECT_EQ(runner.latest_report().results.size(), saved.results.size());
+    }
 }
 
 }  // namespace

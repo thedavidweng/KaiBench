@@ -440,6 +440,24 @@ KB_TEST(recent_unsaved_run_stays_visible_after_another_suite_finishes) {
     KB_EXPECT_TRUE(recent.memory == nullptr);
 }
 
+KB_TEST(reactivating_history_keeps_the_selected_row_visible) {
+    AppState state{};
+    state.active_page = PageId::History;
+    std::vector<std::string> reports;
+    for (int index = 0; index < 10; ++index) reports.push_back("run-" + std::to_string(index));
+    state.set_history_run_ids(std::move(reports));
+    for (int index = 0; index < 8; ++index) state.apply_buttons(NavButton::Down);
+    KB_EXPECT_EQ(state.history_cursor, 8U);
+
+    state.apply_buttons(NavButton::B);
+    state.apply_buttons(NavButton::A);
+    state.apply_buttons(NavButton::Right);
+    KB_EXPECT_TRUE(state.history_cursor >= state.content_scroll);
+    KB_EXPECT_TRUE(state.history_cursor < state.content_scroll + 6U);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.selected_run_a_id, "run-8");
+}
+
 }  // namespace
 
 int main() {

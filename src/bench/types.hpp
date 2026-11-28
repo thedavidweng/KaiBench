@@ -178,6 +178,8 @@ struct BuildInfo {
     std::string shader_compiler{};
     std::string shader_flags{};
     std::string shader_catalog_digest{};
+
+    bool operator==(const BuildInfo&) const = default;
 };
 
 struct EnvironmentInfo {
