@@ -1011,6 +1011,10 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_opt_u32(out, r.raw_samples[s].observed_core_before);
             out += ",\"observed_core_after\":";
             append_opt_u32(out, r.raw_samples[s].observed_core_after);
+            out += ",\"raw_duration_ns\":";
+            append_opt_u64(out, r.raw_samples[s].raw_duration_ns);
+            out += ",\"control_loop_ns\":";
+            append_opt_u64(out, r.raw_samples[s].control_loop_ns);
             out += "}";
         }
         out += "]";
@@ -1062,6 +1066,53 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         } else {
             out += "null";
         }
+
+        // memory_meta
+        out += ",\"memory_meta\":";
+        if (r.memory_meta.has_value()) {
+            const auto& m = *r.memory_meta;
+            out += "{\"working_set_bytes\":" + std::to_string(m.working_set_bytes);
+            out += ",\"alignment_bytes\":" + std::to_string(m.alignment_bytes);
+            out += ",\"access_pattern\":";
+            append_escaped(out, m.access_pattern);
+            out += ",\"regime_hint\":";
+            append_escaped(out, m.regime_hint);
+            out += ",\"payload_bytes_per_sample\":" + std::to_string(m.payload_bytes_per_sample);
+            out += ",\"bus_traffic_bytes_per_sample\":" + std::to_string(m.bus_traffic_bytes_per_sample);
+            out += ",\"steps_per_sample\":" + std::to_string(m.steps_per_sample);
+            out += ",\"control_loop_ns\":";
+            append_opt_u64(out, m.control_loop_ns);
+            out += ",\"raw_median_batch_ns\":";
+            append_opt_u64(out, m.raw_median_batch_ns);
+            out += ",\"net_median_batch_ns\":";
+            append_opt_u64(out, m.net_median_batch_ns);
+            out += ",\"min_timer_resolution_ns\":";
+            append_opt_u64(out, m.min_timer_resolution_ns);
+            out += "}";
+        } else {
+            out += "null";
+        }
+        out += "}";
+    }
+    out += "\n  ]";
+
+    // inferences (stored separately from raw observations)
+    out += ",\n  \"inferences\": [";
+    for (std::size_t i = 0; i < report.inferences.size(); ++i) {
+        if (i > 0) out += ",";
+        const auto& inf = report.inferences[i];
+        out += "\n    {\"label\":";
+        append_escaped(out, inf.label);
+        out += ",\"from_working_set_bytes\":" + std::to_string(inf.from_working_set_bytes);
+        out += ",\"to_working_set_bytes\":" + std::to_string(inf.to_working_set_bytes);
+        out += ",\"from_latency_ns\":";
+        append_opt_double(out, inf.from_latency_ns);
+        out += ",\"to_latency_ns\":";
+        append_opt_double(out, inf.to_latency_ns);
+        out += ",\"jump_ratio\":";
+        append_opt_double(out, inf.jump_ratio);
+        out += ",\"summary\":";
+        append_escaped(out, inf.summary);
         out += "}";
     }
     out += "\n  ]";
@@ -1370,6 +1421,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
                                 sr.value = get_opt_double(*so, "value");
                                 sr.observed_core_before = get_opt_u32(*so, "observed_core_before");
                                 sr.observed_core_after = get_opt_u32(*so, "observed_core_after");
+                                sr.raw_duration_ns = get_opt_u64(*so, "raw_duration_ns");
+                                sr.control_loop_ns = get_opt_u64(*so, "control_loop_ns");
                                 r.raw_samples.push_back(sr);
                             }
                         }
@@ -1423,7 +1476,45 @@ bool deserialize_report_json_v1(std::string_view json_text,
                     }
                 }
 
+                if (const auto* mmv = find_key(*ro, "memory_meta")) {
+                    if (const auto* mmo = mmv->as_obj()) {
+                        MemoryWorkloadMeta mm{};
+                        mm.working_set_bytes = get_u64(*mmo, "working_set_bytes", 0ULL);
+                        mm.alignment_bytes =
+                            static_cast<std::uint32_t>(get_u64(*mmo, "alignment_bytes", 64ULL));
+                        mm.access_pattern = get_str(*mmo, "access_pattern");
+                        mm.regime_hint = get_str(*mmo, "regime_hint");
+                        mm.payload_bytes_per_sample = get_u64(*mmo, "payload_bytes_per_sample", 0ULL);
+                        mm.bus_traffic_bytes_per_sample =
+                            get_u64(*mmo, "bus_traffic_bytes_per_sample", 0ULL);
+                        mm.steps_per_sample = get_u64(*mmo, "steps_per_sample", 0ULL);
+                        mm.control_loop_ns = get_opt_u64(*mmo, "control_loop_ns");
+                        mm.raw_median_batch_ns = get_opt_u64(*mmo, "raw_median_batch_ns");
+                        mm.net_median_batch_ns = get_opt_u64(*mmo, "net_median_batch_ns");
+                        mm.min_timer_resolution_ns = get_opt_u64(*mmo, "min_timer_resolution_ns");
+                        r.memory_meta = std::move(mm);
+                    }
+                }
+
                 rep.results.push_back(std::move(r));
+            }
+        }
+    }
+
+    if (const auto* inf_v = find_key(*obj, "inferences")) {
+        if (const auto* inf_arr = inf_v->as_arr()) {
+            for (const auto& elem : *inf_arr) {
+                if (const auto* io = elem.as_obj()) {
+                    CacheTransitionInference inf{};
+                    inf.label = get_str(*io, "label");
+                    inf.from_working_set_bytes = get_u64(*io, "from_working_set_bytes", 0ULL);
+                    inf.to_working_set_bytes = get_u64(*io, "to_working_set_bytes", 0ULL);
+                    inf.from_latency_ns = get_opt_double(*io, "from_latency_ns").value_or(0.0);
+                    inf.to_latency_ns = get_opt_double(*io, "to_latency_ns").value_or(0.0);
+                    inf.jump_ratio = get_opt_double(*io, "jump_ratio").value_or(0.0);
+                    inf.summary = get_str(*io, "summary");
+                    rep.inferences.push_back(std::move(inf));
+                }
             }
         }
     }

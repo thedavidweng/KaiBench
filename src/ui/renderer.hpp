@@ -27,6 +27,11 @@ struct InfoRow {
     const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* report);
 
+/// Builds the Memory benchmark detail rows (bandwidth transfer accounting, latency, skips, inferences).
+[[nodiscard]] std::vector<InfoRow> build_memory_result_rows(
+    const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* report);
+
 /// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
 void render_app_frame(Canvas& canvas,
                       AppState& state,

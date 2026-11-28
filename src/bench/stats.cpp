@@ -25,7 +25,10 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
         const double sec = ns * 1e-9;
         val = (work / kMiB) / sec;
     } else if (unit == "ns") {
-        val = ns;
+        if (work_count == 0ULL) {
+            return std::nullopt;
+        }
+        val = ns / work;
     } else {
         const double sec = ns * 1e-9;
         val = work / sec;
@@ -55,7 +58,8 @@ AggregatedMetrics aggregate_samples(const std::vector<SampleRecord>& samples,
 
     std::uint64_t total_ns = 0ULL;
     for (const auto& s : samples) {
-        if (s.value.has_value() && std::isfinite(*s.value) && s.duration_ns > 0ULL) {
+        if (s.value.has_value() && std::isfinite(*s.value) &&
+            (s.duration_ns > 0ULL || s.raw_duration_ns.value_or(0ULL) > 0ULL)) {
             vals.push_back(*s.value);
             durs.push_back(s.duration_ns);
             total_ns += s.duration_ns;

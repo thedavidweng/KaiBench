@@ -29,6 +29,7 @@ struct WorkloadSpec {
     std::uint64_t work_count{0};
     std::string scaling_group{};
     std::string suite{"cpu"};
+    std::optional<MemoryWorkloadMeta> memory_meta{};
 };
 
 /// Opaque prepared dataset/buffers allocated during preflight outside timed windows.
@@ -56,6 +57,7 @@ struct CpuWorkloadOps {
                                  const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>& worker_pin_fn,
                                  const std::atomic<bool>& cancel_flag)> run_slice{};
     std::function<ValidationReport(const PreparedWorkload& state, const SliceExecution& exec)> validate{};
+    std::function<std::uint64_t(PreparedWorkload& state)> run_control_slice{};
 };
 
 /// Builds the P0 CPU workload suite for the requested profile and permitted core list.
