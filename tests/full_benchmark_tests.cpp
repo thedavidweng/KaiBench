@@ -20,6 +20,14 @@ using namespace kaibench::gpu;
 using namespace kaibench::platform;
 using namespace kaibench::report;
 
+void wire_persist_hook(PlatformHooks& hooks) {
+    hooks.persist_report = [](const std::string& dir, const BenchmarkReport& rep) {
+        const std::string target = dir.empty() ? default_report_directory() : dir;
+        const WriteReportResult wr = write_report_atomic(target, rep);
+        return PersistReportResult{wr.ok, wr.final_path, wr.error};
+    };
+}
+
 SystemProbeSnapshot make_full_probe_snapshot(LaunchContextKind kind,
                                              std::uint64_t total_mem,
                                              std::uint64_t used_mem,
@@ -196,6 +204,7 @@ KB_TEST(full_benchmark_executes_cpu_memory_and_gpu_and_persists_distinct_reports
 
     PlatformHooks hooks = default_platform_hooks();
     hooks.gpu_backend = backend;
+    wire_persist_hook(hooks);
 
     BenchmarkRunner runner;
     RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "", true};
@@ -248,6 +257,7 @@ KB_TEST(full_benchmark_persists_partial_when_vulkan_unavailable_or_low_memory) {
             LaunchContextKind::Ns1Compat, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL, false);
         PlatformHooks hooks = default_platform_hooks();
         hooks.gpu_backend = unavail_backend;
+        wire_persist_hook(hooks);
 
         BenchmarkRunner runner;
         RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-no-vk", true};
@@ -289,6 +299,7 @@ KB_TEST(full_benchmark_persists_partial_when_vulkan_unavailable_or_low_memory) {
         PlatformHooks hooks = default_platform_hooks();
         hooks.gpu_backend = backend;
         hooks.safety_margin_bytes = 32ULL * 1024ULL * 1024ULL;
+        wire_persist_hook(hooks);
 
         BenchmarkRunner runner;
         RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-lowmem", true};
@@ -326,6 +337,7 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
 
     PlatformHooks hooks = default_platform_hooks();
     hooks.gpu_backend = backend;
+    wire_persist_hook(hooks);
 
     BenchmarkRunner runner;
     RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-cancel", true};

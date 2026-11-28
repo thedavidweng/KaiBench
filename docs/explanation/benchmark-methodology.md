@@ -42,4 +42,4 @@ Every run follows the deterministic runner state machine:
 
 - **CV Investigation Gates:** Across 3+ `Standard` runs in controlled conditions, target coefficient of variation is **`<= 3%`** for single-core CPU and **`<= 5%`** for multi-core CPU and GPU workloads.
 - **Comparability Keys:** Two subtests are comparable only when `test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count` all match. Mismatches are marked `INCOMPARABLE` with explicit reasons.
-- **Normalization Direction:** Latency (`ns`) uses lower-is-better ratios (`B / A`); throughput (`MiB/s`, `GFLOP/s`, `GOPS`, `FPS`) uses higher-is-better ratios (`A / B`).
+- **Normalization Direction:** Latency (`ns`) uses lower-is-better ratios (`B / A`); throughput (`MiB/s`, `GFLOP/s`, `GOPS`, `MTris/s`, `MPix/s`, `MTex/s`, `FPS`, `KDraws/s`) uses higher-is-better ratios (`A / B`).

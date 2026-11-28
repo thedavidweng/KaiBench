@@ -26,7 +26,7 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 
 ## Canonical Units & Missing Values
 
-- **Units:** `ns` (latency/durations), `MiB/s` (bandwidth), `GFLOP/s` (FP compute), `GOPS` (integer ops), `FPS` (offscreen graphics), `Hz` (clocks), `mC` (millicelsius temperature), `bytes` (memory/sizes).
+- **Units:** `ns` (latency/durations), `MiB/s` (bandwidth), `GFLOP/s` (FP compute), `GOPS` (integer ops), `MTris/s` / `MPix/s` / `MTex/s` / `FPS` / `KDraws/s` (offscreen graphics & draw submission), `Hz` (clocks), `mC` (millicelsius temperature), `bytes` (memory/sizes).
 - **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `UNSUPPORTED`, `FAILED`, `CANCELLED`).
 
 ## Comparability Keys (`results[]`)

@@ -155,31 +155,26 @@ public:
             };
         }
 
+        const std::uint64_t required_bytes =
+            (params.required_bytes > 0ULL) ? params.required_bytes : static_cast<std::uint64_t>(buf_size) * 3ULL;
+        std::uint64_t avail_bytes = 0ULL;
+        if (!check_vulkan_device_memory_budget(caps_, required_bytes, avail_bytes)) {
+            return make_compute_oom_result(
+                VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                "memoryBudget",
+                "Compute workload exceeds Vulkan device heap budget",
+                required_bytes,
+                avail_bytes,
+                fallback_method);
+        }
+
         if (const auto err = ensure_buffers(buf_size)) {
-            return GpuDispatchResult{
-                false,
-                err->vk_result,
-                err->vk_result == static_cast<std::int32_t>(VK_ERROR_DEVICE_LOST),
-                false,
-                false,
-                fallback_method,
-                0ULL,
-                err,
-            };
+            return make_compute_err_result(*err, fallback_method, required_bytes);
         }
 
         // Upload input bytes via staging -> buf_a outside timed window
         if (const auto err = upload_input(input_bytes, buf_size)) {
-            return GpuDispatchResult{
-                false,
-                err->vk_result,
-                err->vk_result == static_cast<std::int32_t>(VK_ERROR_DEVICE_LOST),
-                false,
-                false,
-                fallback_method,
-                0ULL,
-                err,
-            };
+            return make_compute_err_result(*err, fallback_method, required_bytes);
         }
 
         if (cancel_flag.load(std::memory_order_acquire)) {
@@ -428,24 +423,16 @@ public:
         }
 
         // Preflight check against VK_EXT_memory_budget device-local heap budget when reported
-        if (params.required_bytes > 0ULL) {
-            for (const auto& h : caps_.memory_heaps) {
-                if (h.is_device_local && h.budget_bytes.has_value()) {
-                    const std::uint64_t used = h.usage_bytes.value_or(0ULL);
-                    const std::uint64_t avail = (*h.budget_bytes > used) ? (*h.budget_bytes - used) : 0ULL;
-                    if (avail < params.required_bytes) {
-                        GpuGraphicsResult r = make_gfx_err(
-                            VK_ERROR_OUT_OF_DEVICE_MEMORY,
-                            "memoryBudget",
-                            "Fixed offscreen render target exceeds Vulkan device heap budget",
-                            false,
-                            true);
-                        r.available_bytes = avail;
-                        return r;
-                    }
-                    break;
-                }
-            }
+        std::uint64_t avail_bytes = 0ULL;
+        if (!check_vulkan_device_memory_budget(caps_, params.required_bytes, avail_bytes)) {
+            GpuGraphicsResult r = make_gfx_err(
+                VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                "memoryBudget",
+                "Fixed offscreen render target exceeds Vulkan device heap budget",
+                false,
+                true);
+            r.available_bytes = avail_bytes;
+            return r;
         }
 
         if (params.width == 0U || params.height == 0U) {
@@ -606,7 +593,7 @@ public:
                 }
             }
 
-            result.timing_method = frame_method;
+            result.timing_method = merge_gpu_timing_methods(result.timing_method, frame_method);
             result.frame_gpu_ns.push_back(gpu_ns);
             result.frame_cpu_submit_ns.push_back(cpu_submit_ns);
             result.total_gpu_ns += gpu_ns;
@@ -751,17 +738,27 @@ private:
         };
     }
 
-    GpuDispatchResult handle_vk_failure(VkResult rc,
-                                        const char* context,
-                                        const std::string& timing_method) {
-        if (rc == VK_ERROR_DEVICE_LOST) {
-            device_lost_.store(true, std::memory_order_release);
+    std::optional<std::uint64_t> reported_device_local_available() const noexcept {
+        for (const auto& h : caps_.memory_heaps) {
+            if (h.is_device_local && h.budget_bytes.has_value()) {
+                const std::uint64_t used = h.usage_bytes.value_or(0ULL);
+                return (*h.budget_bytes > used) ? (*h.budget_bytes - used) : 0ULL;
+            }
         }
+        return std::nullopt;
+    }
+
+    GpuDispatchResult make_compute_oom_result(VkResult rc,
+                                              const char* context,
+                                              const std::string& reason,
+                                              std::uint64_t required_bytes,
+                                              std::optional<std::uint64_t> avail_bytes,
+                                              const std::string& timing_method) const {
         return GpuDispatchResult{
             false,
             static_cast<std::int32_t>(rc),
-            rc == VK_ERROR_DEVICE_LOST,
-            rc == VK_TIMEOUT,
+            false,
+            false,
             false,
             timing_method,
             0ULL,
@@ -769,9 +766,60 @@ private:
                 "vulkan",
                 static_cast<std::int32_t>(rc),
                 format_vk_result(static_cast<std::int32_t>(rc)),
+                reason,
+                context,
+            },
+            true,
+            required_bytes,
+            avail_bytes,
+        };
+    }
+
+    GpuDispatchResult make_compute_err_result(const VulkanErrorRecord& err,
+                                              const std::string& timing_method,
+                                              std::uint64_t required_bytes) const {
+        const bool oom = is_vulkan_oom_result(err.vk_result);
+        return GpuDispatchResult{
+            false,
+            err.vk_result,
+            err.vk_result == static_cast<std::int32_t>(VK_ERROR_DEVICE_LOST),
+            false,
+            false,
+            timing_method,
+            0ULL,
+            err,
+            oom,
+            oom ? required_bytes : 0ULL,
+            oom ? reported_device_local_available() : std::nullopt,
+        };
+    }
+
+    GpuDispatchResult handle_vk_failure(VkResult rc,
+                                        const char* context,
+                                        const std::string& timing_method) {
+        if (rc == VK_ERROR_DEVICE_LOST) {
+            device_lost_.store(true, std::memory_order_release);
+        }
+        const std::int32_t code = static_cast<std::int32_t>(rc);
+        const bool oom = is_vulkan_oom_result(code);
+        return GpuDispatchResult{
+            false,
+            code,
+            rc == VK_ERROR_DEVICE_LOST,
+            rc == VK_TIMEOUT,
+            false,
+            timing_method,
+            0ULL,
+            VulkanErrorRecord{
+                "vulkan",
+                code,
+                format_vk_result(code),
                 std::string(context) + " failed",
                 context,
             },
+            oom,
+            0ULL,
+            oom ? reported_device_local_available() : std::nullopt,
         };
     }
 
@@ -2383,6 +2431,37 @@ private:
 #endif
 
 }  // namespace
+
+bool check_vulkan_device_memory_budget(const VulkanCapabilityReport& caps,
+                                       std::uint64_t required_bytes,
+                                       std::uint64_t& out_available_bytes) noexcept {
+    out_available_bytes = 0ULL;
+    if (required_bytes == 0ULL) {
+        return true;
+    }
+    for (const auto& h : caps.memory_heaps) {
+        if (h.is_device_local && h.budget_bytes.has_value()) {
+            const std::uint64_t used = h.usage_bytes.value_or(0ULL);
+            const std::uint64_t avail = (*h.budget_bytes > used) ? (*h.budget_bytes - used) : 0ULL;
+            out_available_bytes = avail;
+            return avail >= required_bytes;
+        }
+    }
+    return true;
+}
+
+bool is_vulkan_oom_result(std::int32_t vk_result) noexcept {
+    // VK_ERROR_OUT_OF_HOST_MEMORY (-1), VK_ERROR_OUT_OF_DEVICE_MEMORY (-2)
+    return vk_result == -1 || vk_result == -2;
+}
+
+std::string merge_gpu_timing_methods(const std::string& current_method,
+                                     const std::string& next_method) {
+    if (current_method == "wall_clock_fence" || next_method == "wall_clock_fence") {
+        return "wall_clock_fence";
+    }
+    return next_method.empty() ? current_method : next_method;
+}
 
 std::shared_ptr<IGpuBackend> create_default_gpu_backend(const VulkanCapabilityReport& caps) {
 #if defined(KAIBENCH_TARGET_NS2)

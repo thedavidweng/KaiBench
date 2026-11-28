@@ -69,6 +69,7 @@ public:
     bool inject_device_lost{false};
     int device_lost_on_call{1};
     bool corrupt_output{false};
+    bool alternate_fallback_timing{false};
     int sleep_ms_per_frame{0};
     int execute_count{0};
     std::vector<std::pair<std::uint32_t, std::uint32_t>> observed_resolutions{};
@@ -177,6 +178,10 @@ public:
 
         res.ok = true;
         res.vk_result = 0;
+        if (alternate_fallback_timing) {
+            // Simulate first slice falling back to wall_clock_fence while later slices return vk_timestamp
+            res.timing_method = ((execute_count % 2) == 1) ? "wall_clock_fence" : "vk_timestamp";
+        }
         return res;
     }
 
@@ -291,6 +296,20 @@ KB_TEST(graphics_vk_timestamp_vs_wall_clock_fence_are_not_comparable) {
         KB_EXPECT_EQ(wall_rep.results[i].timing_method, "wall_clock_fence");
         KB_EXPECT_FALSE(are_workloads_comparable(ts_rep.results[i], wall_rep.results[i]));
         KB_EXPECT_TRUE(are_workloads_comparable(ts_rep.results[i], ts_rep.results[i]));
+    }
+
+    // Any fallback frame/slice within a subtest must lock the entire subtest to wall_clock_fence
+    KB_EXPECT_EQ(merge_gpu_timing_methods("vk_timestamp", "wall_clock_fence"), "wall_clock_fence");
+    KB_EXPECT_EQ(merge_gpu_timing_methods("wall_clock_fence", "vk_timestamp"), "wall_clock_fence");
+    KB_EXPECT_EQ(merge_gpu_timing_methods("vk_timestamp", "vk_timestamp"), "vk_timestamp");
+
+    auto mixed_backend = std::make_shared<FakeGpuGraphicsBackend>(make_gfx_caps(true, true));
+    mixed_backend->alternate_fallback_timing = true;
+    const BenchmarkReport mixed_rep = run_gfx(mixed_backend, snap, RunProfile::Quick);
+    KB_EXPECT_EQ(mixed_rep.status, RunStatus::Completed);
+    for (std::size_t i = 0; i < 4U; ++i) {
+        KB_EXPECT_EQ(mixed_rep.results[i].timing_method, "wall_clock_fence");
+        KB_EXPECT_FALSE(are_workloads_comparable(ts_rep.results[i], mixed_rep.results[i]));
     }
 }
 

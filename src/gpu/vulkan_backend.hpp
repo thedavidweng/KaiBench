@@ -31,6 +31,7 @@ struct GpuDispatchParams {
     float bias{0.0f};
     std::uint32_t passes{1U};
     std::uint64_t fence_timeout_ns{500'000'000ULL};
+    std::uint64_t required_bytes{0ULL};
 };
 
 struct GpuDispatchResult {
@@ -42,6 +43,9 @@ struct GpuDispatchResult {
     std::string timing_method{"wall_clock_fence"};
     std::uint64_t duration_ns{0};
     std::optional<VulkanErrorRecord> error{};
+    bool insufficient_memory{false};
+    std::uint64_t required_bytes{0ULL};
+    std::optional<std::uint64_t> available_bytes{};
 };
 
 enum class GpuGraphicsWorkloadKind {
@@ -135,5 +139,18 @@ public:
 /// Probes default Vulkan capabilities and creates a GPU backend for the process lifetime.
 [[nodiscard]] std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(
     VulkanCapabilityReport& out_caps);
+
+/// Checks VK_EXT_memory_budget device-local heap budget (when reported) against required_bytes.
+/// Returns false and sets out_available_bytes when any reported device-local heap budget is insufficient.
+[[nodiscard]] bool check_vulkan_device_memory_budget(const VulkanCapabilityReport& caps,
+                                                     std::uint64_t required_bytes,
+                                                     std::uint64_t& out_available_bytes) noexcept;
+
+/// Returns true if vk_result is VK_ERROR_OUT_OF_HOST_MEMORY (-1) or VK_ERROR_OUT_OF_DEVICE_MEMORY (-2).
+[[nodiscard]] bool is_vulkan_oom_result(std::int32_t vk_result) noexcept;
+
+/// Merges GPU timing methods across frames or slices so any wall_clock_fence fallback taints the whole subtest.
+[[nodiscard]] std::string merge_gpu_timing_methods(const std::string& current_method,
+                                                   const std::string& next_method);
 
 }  // namespace kaibench::gpu

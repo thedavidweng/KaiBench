@@ -1,4 +1,8 @@
 #include "test_runner.hpp"
+#include "bench/cpu_workloads.hpp"
+#include "bench/gpu_workloads.hpp"
+#include "bench/memory_workloads.hpp"
+#include "gpu/vulkan_backend.hpp"
 #include "report/json_v1.hpp"
 #include "report/report_store.hpp"
 
@@ -6,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <set>
 #include <string>
 
 namespace {
@@ -299,6 +304,30 @@ KB_TEST(committed_sample_fixtures_parse_and_round_trip_cleanly) {
     KB_EXPECT_TRUE(count >= 2U);
 }
 #endif
+
+KB_TEST(all_p0_workloads_emit_canonical_units_accepted_by_schema) {
+    const std::set<std::string> canonical = {
+        "ns", "MiB/s", "GFLOP/s", "GOPS", "MTris/s", "MPix/s", "MTex/s", "FPS", "KDraws/s",
+    };
+    const std::vector<std::int32_t> cores = {0, 1, 2, 3};
+    auto gpu_backend = kaibench::gpu::create_default_gpu_backend(kaibench::gpu::VulkanCapabilityReport{});
+
+    for (RunProfile profile : {RunProfile::Quick, RunProfile::Standard}) {
+        const auto cpu = build_p0_cpu_suite(profile, cores);
+        const auto mem = build_p0_memory_suite(profile, cores);
+        const auto gpu = build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
+
+        for (const auto& w : cpu) {
+            KB_EXPECT_TRUE(canonical.count(w.spec.unit) == 1U);
+        }
+        for (const auto& w : mem) {
+            KB_EXPECT_TRUE(canonical.count(w.spec.unit) == 1U);
+        }
+        for (const auto& w : gpu) {
+            KB_EXPECT_TRUE(canonical.count(w.spec.unit) == 1U);
+        }
+    }
+}
 
 }  // namespace
 
