@@ -87,8 +87,9 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
                         std::string va,
                         std::string vb,
                         bool intentional,
-                        bool uncontrolled_if_diff) {
-        const bool differs = (va != vb);
+                        bool uncontrolled_if_diff,
+                        bool recorded_difference = false) {
+        const bool differs = recorded_difference || va != vb;
         EnvironmentDiffItem item{};
         item.label = label;
         item.value_a = std::move(va);
@@ -122,11 +123,15 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
              format_fw_summary(b.environment, b.probes),
              false,
              true);
+    const bool different_driver_version =
+        a.probes.gpu_capabilities && b.probes.gpu_capabilities &&
+        a.probes.gpu_capabilities->driver_version != b.probes.gpu_capabilities->driver_version;
     add_item("Driver / GPU",
              format_driver_summary(a.probes),
              format_driver_summary(b.probes),
              false,
-             true);
+             true,
+             different_driver_version);
     add_item("SDK / Build",
              format_sdk_summary(a.build_info),
              format_sdk_summary(b.build_info),

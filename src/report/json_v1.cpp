@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -763,16 +764,26 @@ std::optional<double> get_opt_double(const JsonObject& obj, const char* key) {
     return std::nullopt;
 }
 
+struct IntegerOutOfRange {
+    const char* field;
+};
+
+template <class Target, class Source>
+Target checked_integer(Source value, const char* field) {
+    if (!std::in_range<Target>(value)) throw IntegerOutOfRange{field};
+    return static_cast<Target>(value);
+}
+
 std::optional<std::int32_t> get_opt_i32(const JsonObject& obj, const char* key) {
     if (const auto* v = find_key(obj, key)) {
-        if (const auto i = v->as_i64()) return static_cast<std::int32_t>(*i);
+        if (const auto i = v->as_i64()) return checked_integer<std::int32_t>(*i, key);
     }
     return std::nullopt;
 }
 
 std::optional<std::uint32_t> get_opt_u32(const JsonObject& obj, const char* key) {
     if (const auto* v = find_key(obj, key)) {
-        if (const auto u = v->as_u64()) return static_cast<std::uint32_t>(*u);
+        if (const auto u = v->as_u64()) return checked_integer<std::uint32_t>(*u, key);
     }
     return std::nullopt;
 }
@@ -795,7 +806,7 @@ void parse_probe_field(const JsonObject& probes_obj, const char* key, ProbeValue
 
     out.status = parse_probe_status(get_str(*po, "status", "UNAVAILABLE"));
     out.source = get_str(*po, "source");
-    out.raw_result = static_cast<std::uint32_t>(get_u64(*po, "raw_result", 0ULL));
+    out.raw_result = get_opt_u32(*po, "raw_result").value_or(0U);
     if (const auto* err_v = find_key(*po, "error")) {
         if (const auto* err_o = err_v->as_obj()) {
             out.error_reason = get_str(*err_o, "reason");
@@ -808,9 +819,9 @@ void parse_probe_field(const JsonObject& probes_obj, const char* key, ProbeValue
             } else if constexpr (std::is_same_v<T, bool>) {
                 if (const auto b = val_v->as_bool()) out.value = *b;
             } else if constexpr (std::is_signed_v<T>) {
-                if (const auto i = val_v->as_i64()) out.value = static_cast<T>(*i);
+                if (const auto i = val_v->as_i64()) out.value = checked_integer<T>(*i, key);
             } else {
-                if (const auto u = val_v->as_u64()) out.value = static_cast<T>(*u);
+                if (const auto u = val_v->as_u64()) out.value = checked_integer<T>(*u, key);
             }
         }
     }
@@ -1219,7 +1230,7 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
 
 bool deserialize_report_json_v1(std::string_view json_text,
                                 BenchmarkReport& out,
-                                std::string& error_out) {
+                                std::string& error_out) try {
     JsonValue root;
     JsonParser parser(json_text);
     if (!parser.parse(root, error_out)) {
@@ -1299,7 +1310,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                 if (const auto* pc = pc_v->as_arr()) {
                     for (const auto& elem : *pc) {
                         if (const auto iv = elem.as_i64()) {
-                            rep.environment.permitted_cores.push_back(static_cast<std::int32_t>(*iv));
+                            rep.environment.permitted_cores.push_back(checked_integer<std::int32_t>(*iv, "permitted_cores"));
                         }
                     }
                 }
@@ -1339,14 +1350,14 @@ bool deserialize_report_json_v1(std::string_view json_text,
             parse_probe_field(*probes, "emc_clock_hz", rep.probes.emc_clock_hz);
             parse_probe_field(*probes, "soc_temp_mc", rep.probes.soc_temp_mc);
             parse_probe_field(*probes, "pcb_temp_mc", rep.probes.pcb_temp_mc);
-            rep.probes.hos_version_raw = static_cast<std::uint32_t>(get_u64(*probes, "hos_version_raw", 0ULL));
+            rep.probes.hos_version_raw = get_opt_u32(*probes, "hos_version_raw").value_or(0U);
             rep.probes.vulkan_available = get_bool(*probes, "vulkan_available", false);
             if (const auto* vkr = find_key(*probes, "vk_init_result")) {
                 if (const auto iv = vkr->as_i64()) {
-                    rep.probes.vk_init_result = static_cast<std::int32_t>(*iv);
+                    rep.probes.vk_init_result = checked_integer<std::int32_t>(*iv, "vk_init_result");
                 }
             }
-            rep.probes.vk_device_count = static_cast<std::uint32_t>(get_u64(*probes, "vk_device_count", 0ULL));
+            rep.probes.vk_device_count = get_opt_u32(*probes, "vk_device_count").value_or(0U);
             rep.probes.vk_device_name = get_str(*probes, "vk_device_name");
             if (const auto* vc_v = find_key(*probes, "vulkan_capabilities")) {
                 if (const auto* vc = vc_v->as_obj()) {
@@ -1368,22 +1379,22 @@ bool deserialize_report_json_v1(std::string_view json_text,
                             caps.fatal_error = parse_vk_err(*fe);
                         }
                     }
-                    caps.instance_api_version = static_cast<std::uint32_t>(get_u64(*vc, "instance_api_version", 0ULL));
-                    caps.device_count = static_cast<std::uint32_t>(get_u64(*vc, "device_count", 0ULL));
-                    caps.device_api_version = static_cast<std::uint32_t>(get_u64(*vc, "device_api_version", 0ULL));
-                    caps.driver_version = static_cast<std::uint32_t>(get_u64(*vc, "driver_version", 0ULL));
-                    caps.vendor_id = static_cast<std::uint32_t>(get_u64(*vc, "vendor_id", 0ULL));
-                    caps.device_id = static_cast<std::uint32_t>(get_u64(*vc, "device_id", 0ULL));
+                    caps.instance_api_version = get_opt_u32(*vc, "instance_api_version").value_or(0U);
+                    caps.device_count = get_opt_u32(*vc, "device_count").value_or(0U);
+                    caps.device_api_version = get_opt_u32(*vc, "device_api_version").value_or(0U);
+                    caps.driver_version = get_opt_u32(*vc, "driver_version").value_or(0U);
+                    caps.vendor_id = get_opt_u32(*vc, "vendor_id").value_or(0U);
+                    caps.device_id = get_opt_u32(*vc, "device_id").value_or(0U);
                     caps.device_type = parse_vk_device_type(get_str(*vc, "device_type"));
                     caps.device_name = get_str(*vc, "device_name");
-                    caps.driver_id = static_cast<std::uint32_t>(get_u64(*vc, "driver_id", 0ULL));
+                    caps.driver_id = get_opt_u32(*vc, "driver_id").value_or(0U);
                     caps.driver_name = get_str(*vc, "driver_name");
                     caps.driver_info = get_str(*vc, "driver_info");
                     caps.conformance_version = get_str(*vc, "conformance_version");
                     caps.is_unified_memory = get_bool(*vc, "is_unified_memory", false);
                     caps.memory_budget_ext_supported = get_bool(*vc, "memory_budget_ext_supported", false);
                     caps.selected_compute_queue_family = get_opt_u32(*vc, "selected_compute_queue_family");
-                    caps.timestamp_valid_bits = static_cast<std::uint32_t>(get_u64(*vc, "timestamp_valid_bits", 0ULL));
+                    caps.timestamp_valid_bits = get_opt_u32(*vc, "timestamp_valid_bits").value_or(0U);
                     if (const auto tp = get_opt_double(*vc, "timestamp_period_ns")) {
                         caps.timestamp_period_ns = static_cast<float>(*tp);
                     }
@@ -1391,7 +1402,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                     caps.recommended_timing_method = get_str(*vc, "recommended_timing_method", "wall_clock_fence");
                     caps.selected_graphics_queue_family = get_opt_u32(*vc, "selected_graphics_queue_family");
                     caps.graphics_timestamp_valid_bits =
-                        static_cast<std::uint32_t>(get_u64(*vc, "graphics_timestamp_valid_bits", 0ULL));
+                        get_opt_u32(*vc, "graphics_timestamp_valid_bits").value_or(0U);
                     caps.graphics_timestamps_supported =
                         get_bool(*vc, "graphics_timestamps_supported", false);
                     caps.graphics_recommended_timing_method =
@@ -1425,8 +1436,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
                             for (const auto& elem : *ha) {
                                 if (const auto* ho = elem.as_obj()) {
                                     gpu::VulkanMemoryHeapInfo hi{};
-                                    hi.heap_index = static_cast<std::uint32_t>(get_u64(*ho, "heap_index", 0ULL));
-                                    hi.flags = static_cast<std::uint32_t>(get_u64(*ho, "flags", 0ULL));
+                                    hi.heap_index = get_opt_u32(*ho, "heap_index").value_or(0U);
+                                    hi.flags = get_opt_u32(*ho, "flags").value_or(0U);
                                     hi.is_device_local = get_bool(*ho, "is_device_local", false);
                                     hi.capacity_bytes = get_u64(*ho, "capacity_bytes", 0ULL);
                                     hi.budget_bytes = get_opt_u64(*ho, "budget_bytes");
@@ -1441,10 +1452,10 @@ bool deserialize_report_json_v1(std::string_view json_text,
                             for (const auto& elem : *qa) {
                                 if (const auto* qo = elem.as_obj()) {
                                     gpu::VulkanQueueFamilyInfo qi{};
-                                    qi.family_index = static_cast<std::uint32_t>(get_u64(*qo, "family_index", 0ULL));
-                                    qi.queue_flags = static_cast<std::uint32_t>(get_u64(*qo, "queue_flags", 0ULL));
-                                    qi.queue_count = static_cast<std::uint32_t>(get_u64(*qo, "queue_count", 0ULL));
-                                    qi.timestamp_valid_bits = static_cast<std::uint32_t>(get_u64(*qo, "timestamp_valid_bits", 0ULL));
+                                    qi.family_index = get_opt_u32(*qo, "family_index").value_or(0U);
+                                    qi.queue_flags = get_opt_u32(*qo, "queue_flags").value_or(0U);
+                                    qi.queue_count = get_opt_u32(*qo, "queue_count").value_or(0U);
+                                    qi.timestamp_valid_bits = get_opt_u32(*qo, "timestamp_valid_bits").value_or(0U);
                                     qi.supports_compute = get_bool(*qo, "supports_compute", false);
                                     qi.supports_graphics = get_bool(*qo, "supports_graphics", false);
                                     qi.supports_transfer = get_bool(*qo, "supports_transfer", false);
@@ -1535,8 +1546,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
                         r.metrics.total_duration_ns = get_opt_u64(*mo, "total_duration_ns");
                         r.metrics.work_count = get_opt_u64(*mo, "work_count");
                         r.metrics.work_unit = get_str(*mo, "work_unit");
-                        r.metrics.warmup_count = static_cast<std::uint32_t>(get_u64(*mo, "warmup_count", 0ULL));
-                        r.metrics.sample_count = static_cast<std::uint32_t>(get_u64(*mo, "sample_count", 0ULL));
+                        r.metrics.warmup_count = get_opt_u32(*mo, "warmup_count").value_or(0U);
+                        r.metrics.sample_count = get_opt_u32(*mo, "sample_count").value_or(0U);
                     }
                 }
 
@@ -1586,7 +1597,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                             if (const auto* tc = tc_v->as_arr()) {
                                 for (const auto& c : *tc) {
                                     if (const auto iv = c.as_i64()) {
-                                        r.affinity.target_cores.push_back(static_cast<std::int32_t>(*iv));
+                                        r.affinity.target_cores.push_back(checked_integer<std::int32_t>(*iv, "target_cores"));
                                     }
                                 }
                             }
@@ -1595,7 +1606,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                             if (const auto* oc = oc_v->as_arr()) {
                                 for (const auto& c : *oc) {
                                     if (const auto uv = c.as_u64()) {
-                                        r.affinity.observed_cores.push_back(static_cast<std::uint32_t>(*uv));
+                                        r.affinity.observed_cores.push_back(checked_integer<std::uint32_t>(*uv, "observed_cores"));
                                     }
                                 }
                             }
@@ -1619,7 +1630,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                         MemoryWorkloadMeta mm{};
                         mm.working_set_bytes = get_u64(*mmo, "working_set_bytes", 0ULL);
                         mm.alignment_bytes =
-                            static_cast<std::uint32_t>(get_u64(*mmo, "alignment_bytes", 64ULL));
+                            get_opt_u32(*mmo, "alignment_bytes").value_or(64U);
                         mm.access_pattern = get_str(*mmo, "access_pattern");
                         mm.regime_hint = get_str(*mmo, "regime_hint");
                         mm.payload_bytes_per_sample = get_u64(*mmo, "payload_bytes_per_sample", 0ULL);
@@ -1637,10 +1648,10 @@ bool deserialize_report_json_v1(std::string_view json_text,
                 if (const auto* gmv = find_key(*ro, "graphics_meta")) {
                     if (const auto* gmo = gmv->as_obj()) {
                         GraphicsWorkloadMeta gm{};
-                        gm.width = static_cast<std::uint32_t>(get_u64(*gmo, "width", 0ULL));
-                        gm.height = static_cast<std::uint32_t>(get_u64(*gmo, "height", 0ULL));
+                        gm.width = get_opt_u32(*gmo, "width").value_or(0U);
+                        gm.height = get_opt_u32(*gmo, "height").value_or(0U);
                         gm.sample_count_msaa =
-                            static_cast<std::uint32_t>(get_u64(*gmo, "sample_count_msaa", 1ULL));
+                            get_opt_u32(*gmo, "sample_count_msaa").value_or(1U);
                         gm.color_format = get_str(*gmo, "color_format", "R8G8B8A8_UNORM");
                         gm.depth_format = get_str(*gmo, "depth_format", "D32_SFLOAT");
                         gm.triangles_per_frame = get_u64(*gmo, "triangles_per_frame", 0ULL);
@@ -1699,6 +1710,9 @@ bool deserialize_report_json_v1(std::string_view json_text,
 
     out = std::move(rep);
     return true;
+} catch (const IntegerOutOfRange& error) {
+    error_out = std::string("Report integer out of range: ") + error.field;
+    return false;
 }
 
 }  // namespace kaibench::report

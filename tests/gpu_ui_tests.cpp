@@ -183,7 +183,9 @@ KB_TEST(gpu_page_and_progress_view_render_cleanly_at_1280x720) {
     const auto snap = make_gpu_probe_snapshot(true, true);
 
     render_app_frame(canvas, state, snap, nullptr, nullptr);
-    KB_EXPECT_TRUE(state.max_content_scroll > 0U);
+    const auto gpu_rows = build_gpu_result_rows(snap, nullptr).size();
+    KB_EXPECT_TRUE(gpu_rows > 6U);
+    KB_EXPECT_EQ(state.max_content_scroll, gpu_rows - 6U);
     KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
 
     // Progress view for GPU suite

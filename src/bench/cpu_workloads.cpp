@@ -26,6 +26,8 @@ namespace kaibench::bench {
 
 namespace {
 
+using PinFn = std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>;
+
 class WorkerBarrier {
 public:
     explicit WorkerBarrier(std::size_t count) : remaining_(count) {}
@@ -464,8 +466,6 @@ ValidationReport validate_fp_tolerance(double expected_sum,
     rep.detail = rep.passed ? pass_detail : fail_detail;
     return rep;
 }
-
-using PinFn = std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>;
 
 }  // namespace
 
