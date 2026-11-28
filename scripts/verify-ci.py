@@ -101,9 +101,10 @@ def verify_provenance() -> None:
         )
         if not match:
             raise ValueError(f"Missing shader array for {spv_name} in compiled_shaders.hpp")
-        if not re.fullmatch(r"(?:\s*0x[0-9A-Fa-f]{8}U\s*,)+\s*", match[3]):
+        word_literal = r"0x[0-9A-Fa-f]{8}U"
+        if not re.fullmatch(rf"\s*{word_literal}(?:\s*,\s*{word_literal})*\s*,?\s*", match[3]):
             raise ValueError(f"Invalid embedded SPIR-V initializer for {spv_name}")
-        words = [int(word, 16) for word in re.findall(r"0x([0-9A-Fa-f]{8})U", match[3])]
+        words = [int(word[:-1], 16) for word in re.findall(word_literal, match[3])]
         if len(words) != int(match[2]) or struct.pack(f"<{len(words)}I", *words) != spv_path.read_bytes():
             raise ValueError(f"Embedded SPIR-V words do not match {spv_name}")
 
