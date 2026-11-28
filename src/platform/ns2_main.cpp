@@ -1,4 +1,6 @@
+#include "bench/runner.hpp"
 #include "platform/system_probes.hpp"
+#include "report/report_store.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 #include "ui/display_coexistence.hpp"
@@ -9,6 +11,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -137,6 +140,12 @@ int main(int argc, char* argv[]) {
     kaibench::platform::SystemProbeSnapshot probes = refresh_probes(vk_probe);
     kaibench::ui::AppState app_state{};
 
+    kaibench::bench::BenchmarkRunner runner;
+    std::optional<kaibench::bench::BenchmarkReport> last_report;
+    bool was_running = false;
+    std::uint32_t last_rendered_step = 0xFFFFFFFFU;
+    bool last_rendered_cancel = false;
+
     std::uint32_t prev_stick_mask = 0U;
     std::uint32_t frame_counter = 0U;
 
@@ -168,16 +177,76 @@ int main(int argc, char* argv[]) {
             app_state.apply_touch(kaibench::ui::TouchInput{false, 0, 0});
         }
 
-        if (app_state.should_exit) {
+        if (app_state.pending_cancel_request) {
+            app_state.pending_cancel_request = false;
+            runner.request_cancel();
+        }
+
+        if (app_state.pending_run_request.has_value() && !runner.is_running()) {
+            const auto profile = *app_state.pending_run_request;
+            app_state.pending_run_request.reset();
+            probes = refresh_probes(vk_probe);
+
+            kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
+            hooks.refresh_probes = [&vk_probe]() { return refresh_probes(vk_probe); };
+            kaibench::bench::RunConfig cfg{};
+            cfg.profile = profile;
+            cfg.suite = "cpu";
+            cfg.report_dir = kaibench::report::default_report_directory();
+            cfg.persist_to_disk = true;
+
+            if (runner.start(cfg, probes, std::move(hooks))) {
+                app_state.benchmark_running = true;
+                was_running = true;
+                last_rendered_step = 0xFFFFFFFFU;
+                last_rendered_cancel = false;
+            }
+        }
+
+        const bool is_running_now = runner.is_running();
+        if (was_running && !is_running_now) {
+            runner.wait();
+            last_report = runner.latest_report();
+            was_running = false;
+            app_state.benchmark_running = false;
+            probes = refresh_probes(vk_probe);
+            const auto prog_done = runner.snapshot_progress();
+            if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
+                app_state.cta_notice = "Cancelled (partial report saved)";
+            } else if (!prog_done.last_report_path.empty()) {
+                app_state.cta_notice = "Saved: " + prog_done.last_report_path;
+            } else {
+                app_state.cta_notice = "Benchmark finished";
+            }
+        }
+
+        if (app_state.should_exit && !is_running_now) {
             break;
         }
 
-        ++frame_counter;
-        if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
-            probes = refresh_probes(vk_probe);
+        const auto prog = runner.snapshot_progress();
+        const bool freeze_for_timing = is_running_now && runner.in_timed_slice();
+
+        if (!is_running_now) {
+            ++frame_counter;
+            if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
+                probes = refresh_probes(vk_probe);
+            }
         }
 
-        if (fb_open && coord.can_present_ui()) {
+        bool should_present = false;
+        if (fb_open && coord.can_present_ui() && !freeze_for_timing) {
+            if (!is_running_now) {
+                should_present = true;
+            } else if (prog.completed_steps != last_rendered_step ||
+                       prog.cancel_requested != last_rendered_cancel) {
+                last_rendered_step = prog.completed_steps;
+                last_rendered_cancel = prog.cancel_requested;
+                should_present = true;
+            }
+        }
+
+        if (should_present) {
             u32 stride_bytes = 0;
             void* fb_ptr = framebufferBegin(&fb, &stride_bytes);
             if (fb_ptr != nullptr && stride_bytes >= kFbWidth * sizeof(std::uint32_t)) {
@@ -187,11 +256,19 @@ int main(int argc, char* argv[]) {
                                             static_cast<std::int32_t>(kFbWidth),
                                             static_cast<std::int32_t>(kFbHeight),
                                             stride_pixels);
-                kaibench::ui::render_app_frame(canvas, app_state, probes);
+                kaibench::ui::render_app_frame(
+                    canvas,
+                    app_state,
+                    probes,
+                    is_running_now ? &prog : nullptr,
+                    last_report.has_value() ? &(*last_report) : nullptr);
             }
             framebufferEnd(&fb);
         }
     }
+
+    runner.request_cancel();
+    runner.wait();
 
     if (vk_probe.instance != VK_NULL_HANDLE) {
         vkDestroyInstance(vk_probe.instance, nullptr);

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "bench/types.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace kaibench::bench {
+
+struct WorkloadSpec {
+    std::string test_id{};
+    std::string display_name{};
+    std::string workload_version{"1.0"};
+    std::string dataset_digest{};
+    std::string precision{};
+    std::string backend{};
+    std::string workload_mode{"single_core"};
+    std::string unit{};
+    std::string work_unit{};
+    std::uint32_t thread_count{1};
+    std::uint32_t warmup_count{1};
+    std::uint32_t sample_count{3};
+    std::uint64_t required_bytes{0};
+    std::uint64_t work_count{0};
+    std::string scaling_group{};
+};
+
+/// Opaque prepared dataset/buffers allocated during preflight outside timed windows.
+struct PreparedWorkload {
+    virtual ~PreparedWorkload() = default;
+};
+
+struct SliceExecution {
+    bool ok{false};
+    std::uint64_t work_completed{0};
+    std::string actual_digest{};
+    std::string error_reason{};
+};
+
+struct CpuWorkloadOps {
+    WorkloadSpec spec{};
+    std::function<std::unique_ptr<PreparedWorkload>(std::string& error_out)> prepare{};
+    std::function<SliceExecution(PreparedWorkload& state,
+                                 const std::vector<std::int32_t>& target_cores,
+                                 const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>& worker_pin_fn,
+                                 const std::atomic<bool>& cancel_flag)> run_slice{};
+    std::function<ValidationReport(const PreparedWorkload& state, const SliceExecution& exec)> validate{};
+};
+
+/// Builds the P0 CPU workload suite for the requested profile and permitted core list.
+/// Never invents cores outside permitted_cores; falls back to {0} only when empty on host fallback.
+[[nodiscard]] std::vector<CpuWorkloadOps> build_p0_cpu_suite(
+    RunProfile profile,
+    const std::vector<std::int32_t>& permitted_cores);
+
+/// Returns compiled libzstd version string (e.g., "1.5.7").
+[[nodiscard]] std::string compiled_zstd_version();
+
+/// Reference FIPS 180-4 SHA-256 hex digest helper (used for workload validation & tests).
+[[nodiscard]] std::string sha256_hex(const std::uint8_t* data, std::size_t len);
+
+/// Exposes fault-injection test hook: corrupts prepared output digest before validation when enabled.
+[[nodiscard]] ValidationReport validate_digest_match(const std::string& expected,
+                                                     const std::string& actual,
+                                                     const std::string& detail);
+
+}  // namespace kaibench::bench

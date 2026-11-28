@@ -32,6 +32,13 @@ constexpr std::int32_t kContextStripY1 = 146;
 constexpr std::int32_t kCtaY0 = 246;
 constexpr std::int32_t kCtaY1 = 285;
 
+constexpr std::int32_t kCpuQuickX0 = 175;
+constexpr std::int32_t kCpuQuickX1 = 391;
+constexpr std::int32_t kCpuStandardX0 = 401;
+constexpr std::int32_t kCpuStandardX1 = 618;
+constexpr std::int32_t kCpuBtnY0 = 112;
+constexpr std::int32_t kCpuBtnY1 = 146;
+
 bool in_rect(std::int32_t x,
              std::int32_t y,
              std::int32_t x0,
@@ -74,6 +81,14 @@ std::uint32_t translate_left_stick(std::int32_t stick_x, std::int32_t stick_y) n
 }
 
 void AppState::apply_buttons(std::uint32_t buttons_pressed) {
+    if (benchmark_running) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            pending_cancel_request = true;
+            cta_notice = "Cancelling benchmark...";
+        }
+        return;
+    }
+
     if ((buttons_pressed & NavButton::Plus) != 0U) {
         should_exit = true;
         return;
@@ -98,6 +113,59 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
     }
 
     // FocusZone::Content
+    if (active_page == PageId::Cpu) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            focus_zone = FocusZone::Sidebar;
+            focused_nav_index = static_cast<std::size_t>(active_page);
+            return;
+        }
+        if ((buttons_pressed & NavButton::Left) != 0U) {
+            if (cpu_focus == CpuFocusItem::RunStandard) {
+                cpu_focus = CpuFocusItem::RunQuick;
+            } else {
+                focus_zone = FocusZone::Sidebar;
+                focused_nav_index = static_cast<std::size_t>(active_page);
+            }
+            return;
+        }
+        if ((buttons_pressed & NavButton::Right) != 0U) {
+            if (cpu_focus == CpuFocusItem::RunQuick) {
+                cpu_focus = CpuFocusItem::RunStandard;
+            }
+            return;
+        }
+        if ((buttons_pressed & NavButton::Down) != 0U) {
+            if (cpu_focus == CpuFocusItem::RunQuick || cpu_focus == CpuFocusItem::RunStandard) {
+                if (max_content_scroll > 0U) {
+                    cpu_focus = CpuFocusItem::ResultsList;
+                }
+            } else if (content_scroll < max_content_scroll) {
+                ++content_scroll;
+            }
+            return;
+        }
+        if ((buttons_pressed & NavButton::Up) != 0U) {
+            if (cpu_focus == CpuFocusItem::ResultsList) {
+                if (content_scroll > 0U) {
+                    --content_scroll;
+                } else {
+                    cpu_focus = CpuFocusItem::RunQuick;
+                }
+            }
+            return;
+        }
+        if ((buttons_pressed & NavButton::A) != 0U) {
+            if (cpu_focus == CpuFocusItem::RunQuick) {
+                pending_run_request = bench::RunProfile::Quick;
+                cta_notice = "Starting CPU Quick benchmark...";
+            } else if (cpu_focus == CpuFocusItem::RunStandard) {
+                pending_run_request = bench::RunProfile::Standard;
+                cta_notice = "Starting CPU Standard benchmark...";
+            }
+        }
+        return;
+    }
+
     if ((buttons_pressed & NavButton::Left) != 0U || (buttons_pressed & NavButton::B) != 0U) {
         focus_zone = FocusZone::Sidebar;
         focused_nav_index = static_cast<std::size_t>(active_page);
@@ -115,7 +183,8 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
             if (overview_focus == OverviewFocusItem::ContextStrip) {
                 activate_page(*this, PageId::SystemInfo);
             } else {
-                cta_notice = "Benchmark runner arrives in P0-03; live probes are in System Info";
+                pending_run_request = bench::RunProfile::Standard;
+                cta_notice = "Starting Standard CPU suite (GPU/Memory arrive in P0-04/05)";
             }
         }
         return;
@@ -134,6 +203,17 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
 void AppState::apply_touch(const TouchInput& touch) {
     if (!touch.active) {
         prev_touch_active = false;
+        return;
+    }
+
+    if (benchmark_running) {
+        if (!prev_touch_active) {
+            prev_touch_active = true;
+            if (in_rect(touch.x_logical, touch.y_logical, kContentX0, kCtaY0, kContentX1, kCtaY1)) {
+                pending_cancel_request = true;
+                cta_notice = "Cancelling benchmark...";
+            }
+        }
         return;
     }
 
@@ -186,13 +266,34 @@ void AppState::apply_touch(const TouchInput& touch) {
                     kCtaY1)) {
             focus_zone = FocusZone::Content;
             overview_focus = OverviewFocusItem::BenchmarkCta;
-            cta_notice = "Benchmark runner arrives in P0-03; live probes are in System Info";
+            pending_run_request = bench::RunProfile::Standard;
+            cta_notice = "Starting Standard CPU suite (GPU/Memory arrive in P0-04/05)";
+            return;
+        }
+    }
+
+    if (active_page == PageId::Cpu) {
+        if (in_rect(touch.x_logical, touch.y_logical, kCpuQuickX0, kCpuBtnY0, kCpuQuickX1, kCpuBtnY1)) {
+            focus_zone = FocusZone::Content;
+            cpu_focus = CpuFocusItem::RunQuick;
+            pending_run_request = bench::RunProfile::Quick;
+            cta_notice = "Starting CPU Quick benchmark...";
+            return;
+        }
+        if (in_rect(touch.x_logical, touch.y_logical, kCpuStandardX0, kCpuBtnY0, kCpuStandardX1, kCpuBtnY1)) {
+            focus_zone = FocusZone::Content;
+            cpu_focus = CpuFocusItem::RunStandard;
+            pending_run_request = bench::RunProfile::Standard;
+            cta_notice = "Starting CPU Standard benchmark...";
             return;
         }
     }
 }
 
 std::string footer_hints(const AppState& state) {
+    if (state.benchmark_running) {
+        return "(B) Cancel Benchmark";
+    }
     if (state.focus_zone == FocusZone::Sidebar) {
         if (state.focused_nav_index != static_cast<std::size_t>(state.active_page)) {
             return "(A) Open  (B) Back  (+) Exit";
@@ -208,6 +309,12 @@ std::string footer_hints(const AppState& state) {
             return "(A) System Info  (B) Sidebar  (+) Exit";
         }
         return "(A) Run  (B) Sidebar  (+) Exit";
+    }
+    if (state.active_page == PageId::Cpu) {
+        if (state.cpu_focus == CpuFocusItem::ResultsList) {
+            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run CPU  (Left/Right) Profile  (B) Sidebar";
     }
     if (state.max_content_scroll > 0U) {
         return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";

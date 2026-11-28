@@ -1,0 +1,226 @@
+#include "test_runner.hpp"
+#include "report/json_v1.hpp"
+#include "report/report_store.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <limits>
+#include <string>
+
+namespace {
+
+using namespace kaibench::bench;
+using namespace kaibench::platform;
+using namespace kaibench::report;
+
+BenchmarkReport make_sample_report() {
+    BenchmarkReport rep{};
+    rep.schema_version = "1.0";
+    rep.run_id = "kb-20261127-0001";
+    rep.suite = "cpu";
+    rep.profile = RunProfile::Standard;
+    rep.status = RunStatus::Cancelled;
+    rep.started_at_ns = 1000000000ULL;
+    rep.finished_at_ns = 2500000000ULL;
+
+    rep.build_info.target = "ns2";
+    rep.build_info.compiler = "GCC 15.2.0";
+    rep.build_info.isa_flags = "-mcpu=cortex-a78c+crypto";
+    rep.build_info.optimization_flags = "-O2";
+    rep.build_info.zstd_version = "1.5.7";
+
+    rep.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000010000ULL, "svcGetInfo");
+    rep.probes.hos_version_raw = (20U << 16U);
+    rep.probes.hos_is_kaihen = true;
+    rep.probes.firmware_version = ProbeValue<std::string>::ok("20.0.0", "setsysGetFirmwareVersion");
+    rep.probes.total_memory_bytes = ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.used_memory_bytes = ProbeValue<std::uint64_t>::ok(256ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.allowed_core_mask = ProbeValue<std::uint64_t>::ok(0x3FULL, "svcGetInfo");
+    rep.probes.observed_processor_id = ProbeValue<std::uint32_t>::ok(0U, "svcGetCurrentProcessorNumber");
+    rep.probes.tick_freq_hz = ProbeValue<std::uint64_t>::ok(31250000ULL, "armGetSystemTickFreq");
+    rep.probes.cpu_clock_hz = ProbeValue<std::uint32_t>::ok(1020000000U, "clkrst");
+    rep.probes.soc_temp_mc = ProbeValue<std::int32_t>::failed(
+        ProbeStatus::Unsupported, 0x4A01U, "tsSessionGetTemperature", "Unsupported sensor");
+    rep.probes.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Handheld, "appletGetOperationMode");
+    rep.probes.performance_mode = ProbeValue<PerformanceMode>::ok(PerformanceMode::Normal, "apmGetPerformanceMode");
+    rep.probes.launch_context = classify_launch_context(rep.probes);
+
+    rep.environment.operation_mode = OperationMode::Handheld;
+    rep.environment.performance_mode = PerformanceMode::Normal;
+    rep.environment.hos_version = "20.0.0";
+    rep.environment.firmware_version = "20.0.0";
+    rep.environment.allowed_core_mask = "0x000000000000003F";
+    rep.environment.permitted_cores = {0, 1, 2, 3, 4, 5};
+    rep.environment.environment_changed = false;
+
+    // 1. Completed subtest
+    WorkloadResult completed{};
+    completed.test_id = "cpu.fp32.single";
+    completed.display_name = "Scalar FP32 FMA (1T)";
+    completed.workload_version = "1.0";
+    completed.dataset_digest = "deadbeef";
+    completed.precision = "fp32";
+    completed.backend = "scalar";
+    completed.timing_method = "arm_cntpct";
+    completed.profile = RunProfile::Standard;
+    completed.workload_mode = "single_core";
+    completed.thread_count = 1U;
+    completed.target_core = 0;
+    completed.comparable = true;
+    completed.status = SubtestStatus::Completed;
+    completed.required_bytes = 4096ULL;
+    completed.available_bytes = 512ULL * 1024ULL * 1024ULL;
+    completed.metrics.unit = "GFLOP/s";
+    completed.metrics.median_value = 3.5;
+    completed.metrics.mean_value = 3.5;
+    completed.metrics.stddev_value = 0.1;
+    completed.metrics.cv_percent = 2.857;
+    completed.metrics.min_value = 3.4;
+    completed.metrics.max_value = 3.6;
+    completed.metrics.median_duration_ns = 10000000ULL;
+    completed.metrics.total_duration_ns = 30000000ULL;
+    completed.metrics.work_count = 35000000ULL;
+    completed.metrics.work_unit = "flops";
+    completed.metrics.warmup_count = 2U;
+    completed.metrics.sample_count = 3U;
+    completed.raw_samples = {
+        {10294118ULL, 3.4, 0, 0},
+        {10000000ULL, 3.5, 0, 0},
+        {9722222ULL, 3.6, 0, 0},
+    };
+    completed.validation = ValidationReport{true, true, "0x1234", "0x1234", "within tolerance"};
+    completed.affinity = AffinityReport{true, true, {0}, {0}, false, std::nullopt};
+    rep.results.push_back(completed);
+
+    // 2. Low-memory skipped subtest + ensure NaN is never emitted
+    WorkloadResult skipped{};
+    skipped.test_id = "cpu.zstd.compress.single";
+    skipped.display_name = "Zstd Compress (1T)";
+    skipped.workload_version = "1.0";
+    skipped.dataset_digest = "cafebabe";
+    skipped.precision = "bytes";
+    skipped.backend = "libzstd";
+    skipped.timing_method = "arm_cntpct";
+    skipped.profile = RunProfile::Standard;
+    skipped.workload_mode = "single_core";
+    skipped.thread_count = 1U;
+    skipped.comparable = false;
+    skipped.status = SubtestStatus::SkippedInsufficientMemory;
+    skipped.required_bytes = 64ULL * 1024ULL * 1024ULL;
+    skipped.available_bytes = 16ULL * 1024ULL * 1024ULL;
+    skipped.metrics.unit = "MiB/s";
+    skipped.metrics.median_value = std::numeric_limits<double>::quiet_NaN();
+    skipped.metrics.cv_percent = std::numeric_limits<double>::infinity();
+    skipped.error = StructuredError{"runner", "SKIPPED_INSUFFICIENT_MEMORY", "Low memory ceiling exceeded", skipped.test_id};
+    rep.results.push_back(skipped);
+
+    // 3. Cancelled subtest
+    WorkloadResult cancelled{};
+    cancelled.test_id = "cpu.matmul.single";
+    cancelled.display_name = "Blocked Matmul FP32 (1T)";
+    cancelled.workload_version = "1.0";
+    cancelled.dataset_digest = "feedface";
+    cancelled.precision = "fp32";
+    cancelled.backend = "scalar";
+    cancelled.timing_method = "arm_cntpct";
+    cancelled.profile = RunProfile::Standard;
+    cancelled.workload_mode = "single_core";
+    cancelled.thread_count = 1U;
+    cancelled.comparable = false;
+    cancelled.status = SubtestStatus::Cancelled;
+    cancelled.metrics.unit = "GFLOP/s";
+    cancelled.error = StructuredError{"runner", "CANCELLED", "Cancelled by user", cancelled.test_id};
+    rep.results.push_back(cancelled);
+
+    rep.errors.push_back(StructuredError{"horizon_svc", "0x00004A01", "Unsupported sensor", "soc_temp_mc"});
+    rep.errors.push_back(*skipped.error);
+    rep.errors.push_back(*cancelled.error);
+    return rep;
+}
+
+KB_TEST(json_v1_contains_required_top_level_fields_and_never_emits_nan_or_inf) {
+    const BenchmarkReport rep = make_sample_report();
+    const std::string json = serialize_report_json_v1(rep);
+
+    KB_EXPECT_TRUE(json.find("\"schema_version\":\"1.0\"") != std::string::npos ||
+                   json.find("\"schema_version\": \"1.0\"") != std::string::npos);
+    for (const char* key : {"\"run_id\"",
+                            "\"profile\"",
+                            "\"status\"",
+                            "\"build_info\"",
+                            "\"environment\"",
+                            "\"launch_context\"",
+                            "\"probes\"",
+                            "\"results\"",
+                            "\"errors\""}) {
+        KB_EXPECT_TRUE(json.find(key) != std::string::npos);
+    }
+
+    // Must never emit NaN or Infinity
+    KB_EXPECT_TRUE(json.find("NaN") == std::string::npos);
+    KB_EXPECT_TRUE(json.find("nan") == std::string::npos);
+    KB_EXPECT_TRUE(json.find("Infinity") == std::string::npos);
+    KB_EXPECT_TRUE(json.find("inf") == std::string::npos ||
+                   json.find("\"build_info\"") != std::string::npos);  // avoid false positive on build_info
+    KB_EXPECT_TRUE(json.find(":inf") == std::string::npos);
+    KB_EXPECT_TRUE(json.find(": inf") == std::string::npos);
+
+    // Canonical units and explicit skipped/cancelled status
+    KB_EXPECT_TRUE(json.find("\"GFLOP/s\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"MiB/s\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"SKIPPED_INSUFFICIENT_MEMORY\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"CANCELLED\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"mC\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"Hz\"") != std::string::npos);
+    KB_EXPECT_TRUE(json.find("\"bytes\"") != std::string::npos);
+}
+
+KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
+    const BenchmarkReport orig = make_sample_report();
+    const std::string json = serialize_report_json_v1(orig);
+
+    BenchmarkReport parsed{};
+    std::string parse_err;
+    KB_EXPECT_TRUE(deserialize_report_json_v1(json, parsed, parse_err));
+    KB_EXPECT_EQ(parsed.schema_version, "1.0");
+    KB_EXPECT_EQ(parsed.run_id, orig.run_id);
+    KB_EXPECT_EQ(parsed.profile, orig.profile);
+    KB_EXPECT_EQ(parsed.status, RunStatus::Cancelled);
+    KB_EXPECT_EQ(parsed.build_info.zstd_version, "1.5.7");
+    KB_EXPECT_EQ(parsed.probes.launch_context.kind, LaunchContextKind::Ns2Native);
+    KB_EXPECT_FALSE(parsed.probes.soc_temp_mc.ok());
+    KB_EXPECT_EQ(parsed.probes.soc_temp_mc.raw_result, 0x4A01U);
+    KB_EXPECT_EQ(parsed.results.size(), 3U);
+    KB_EXPECT_TRUE(parsed.results[0].comparable);
+    KB_EXPECT_EQ(parsed.results[0].raw_samples.size(), 3U);
+    KB_EXPECT_TRUE(std::abs(*parsed.results[0].metrics.median_value - 3.5) < 1e-6);
+    KB_EXPECT_EQ(parsed.results[1].status, SubtestStatus::SkippedInsufficientMemory);
+    KB_EXPECT_FALSE(parsed.results[1].metrics.median_value.has_value());
+    KB_EXPECT_EQ(parsed.results[1].required_bytes, 64ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_EQ(*parsed.results[1].available_bytes, 16ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_EQ(parsed.results[2].status, SubtestStatus::Cancelled);
+    KB_EXPECT_EQ(parsed.errors.size(), 3U);
+
+    // Atomic file write + read back
+    const auto temp_dir = std::filesystem::temp_directory_path() / "kaibench_json_v1_test";
+    std::filesystem::remove_all(temp_dir);
+
+    const WriteReportResult wr = write_report_atomic(temp_dir.string(), orig);
+    KB_EXPECT_TRUE(wr.ok);
+    KB_EXPECT_TRUE(std::filesystem::exists(wr.final_path));
+    KB_EXPECT_FALSE(std::filesystem::exists(wr.final_path + ".tmp"));
+
+    BenchmarkReport disk_parsed{};
+    KB_EXPECT_TRUE(read_report_file(wr.final_path, disk_parsed, parse_err));
+    KB_EXPECT_EQ(disk_parsed.run_id, orig.run_id);
+    KB_EXPECT_EQ(disk_parsed.results.size(), 3U);
+
+    std::filesystem::remove_all(temp_dir);
+}
+
+}  // namespace
+
+int main() {
+    return kaibench::test::run_all();
+}
