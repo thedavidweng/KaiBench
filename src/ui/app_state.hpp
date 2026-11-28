@@ -39,6 +39,7 @@ enum class SuiteFocusItem {
 };
 
 using CpuFocusItem = SuiteFocusItem;
+using GpuFocusItem = SuiteFocusItem;
 using MemoryFocusItem = SuiteFocusItem;
 
 namespace NavButton {
@@ -63,6 +64,7 @@ struct AppState {
     std::size_t focused_nav_index{0U};
     OverviewFocusItem overview_focus{OverviewFocusItem::BenchmarkCta};
     CpuFocusItem cpu_focus{CpuFocusItem::RunQuick};
+    GpuFocusItem gpu_focus{GpuFocusItem::RunQuick};
     MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
     std::size_t content_scroll{0U};
     std::size_t max_content_scroll{0U};

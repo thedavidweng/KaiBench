@@ -7,6 +7,7 @@ DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-ounce-devkit:latest}"
 
 if [[ -n "${DEVKITPRO:-}" && -f "${DEVKITPRO}/libounce/cmake/Switch2.cmake" ]]; then
     echo "Building KaiBench.nro using local DEVKITPRO=${DEVKITPRO}"
+    "${ROOT_DIR}/scripts/compile-shaders.sh" --check
     cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/${BUILD_DIR}" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="${DEVKITPRO}/libounce/cmake/Switch2.cmake" \
         -DKAIBENCH_BUILD_TESTS=OFF
@@ -25,6 +26,7 @@ else
         "${DOCKER_IMAGE}" \
         bash -lc "set -euo pipefail
             . /opt/devkitpro/switch2vars.sh
+            /work/scripts/compile-shaders.sh --check
             cmake -S /work -B /work/${BUILD_DIR} -G Ninja \
                 -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
                 -DKAIBENCH_BUILD_TESTS=OFF

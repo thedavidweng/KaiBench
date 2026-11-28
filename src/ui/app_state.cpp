@@ -199,6 +199,10 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         handle_suite_buttons(*this, cpu_focus, "cpu", "CPU", buttons_pressed);
         return;
     }
+    if (active_page == PageId::Gpu) {
+        handle_suite_buttons(*this, gpu_focus, "gpu", "GPU", buttons_pressed);
+        return;
+    }
     if (active_page == PageId::Memory) {
         handle_suite_buttons(*this, memory_focus, "memory", "Memory", buttons_pressed);
         return;
@@ -223,7 +227,7 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
             } else {
                 pending_run_suite = "full";
                 pending_run_request = bench::RunProfile::Standard;
-                cta_notice = "Starting Standard CPU + Memory suites (GPU arrives in P0-05)";
+                cta_notice = "Starting Standard CPU + Memory + GPU suites";
             }
         }
         return;
@@ -307,13 +311,18 @@ void AppState::apply_touch(const TouchInput& touch) {
             overview_focus = OverviewFocusItem::BenchmarkCta;
             pending_run_suite = "full";
             pending_run_request = bench::RunProfile::Standard;
-            cta_notice = "Starting Standard CPU + Memory suites (GPU arrives in P0-05)";
+            cta_notice = "Starting Standard CPU + Memory + GPU suites";
             return;
         }
     }
 
     if (active_page == PageId::Cpu) {
         if (handle_suite_touch(*this, cpu_focus, "cpu", "CPU", touch)) {
+            return;
+        }
+    }
+    if (active_page == PageId::Gpu) {
+        if (handle_suite_touch(*this, gpu_focus, "gpu", "GPU", touch)) {
             return;
         }
     }
@@ -349,6 +358,12 @@ std::string footer_hints(const AppState& state) {
             return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
         }
         return "(A) Run CPU  (Left/Right) Profile  (B) Sidebar";
+    }
+    if (state.active_page == PageId::Gpu) {
+        if (state.gpu_focus == GpuFocusItem::ResultsList) {
+            return "(Up/Down) Scroll  (B) Sidebar  (+) Exit";
+        }
+        return "(A) Run GPU  (Left/Right) Profile  (B) Sidebar";
     }
     if (state.active_page == PageId::Memory) {
         if (state.memory_focus == MemoryFocusItem::ResultsList) {

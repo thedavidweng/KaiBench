@@ -450,7 +450,8 @@ const char* vulkan_device_type_label(VulkanDeviceType type) noexcept {
     return "Unknown";
 }
 
-VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver) {
+VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
+                                                 bool retain_instance) {
     VulkanCapabilityReport rep{};
 
     const std::int32_t inst_rc = driver.create_instance(rep.instance_api_version);
@@ -581,7 +582,9 @@ VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver) {
                                 (saw_device_local_type && all_device_local_host_visible);
     }
 
-    driver.destroy_instance();
+    if (!retain_instance) {
+        driver.destroy_instance();
+    }
     rep.available = true;
     rep.init_result = 0;
     return rep;

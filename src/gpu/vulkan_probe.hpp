@@ -167,7 +167,8 @@ public:
 [[nodiscard]] const char* vulkan_device_type_label(VulkanDeviceType type) noexcept;
 
 /// Runs a read-only offscreen Vulkan capability probe through the supplied driver seam.
-[[nodiscard]] VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver);
+[[nodiscard]] VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
+                                                             bool retain_instance = false);
 
 /// Runs the platform default Vulkan probe (OunceVK on Switch 2; explicit unavailable on host without Vulkan).
 [[nodiscard]] VulkanCapabilityReport probe_default_vulkan_capabilities();

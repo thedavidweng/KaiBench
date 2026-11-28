@@ -48,6 +48,22 @@
       "reuse_decision": "Linked statically via devkitPro switch-libzstd portlib (elected BSD-3-Clause license) for P0 CPU compression/decompression workloads with lossless round-trip verification."
     },
     {
+      "name": "glslang-tools",
+      "upstream": "https://github.com/KhronosGroup/glslang",
+      "package_version": "11:12.0.0",
+      "compiler_flags": "-V --target-env vulkan1.2",
+      "license": "BSD-3-Clause AND Apache-2.0 AND MIT",
+      "phase": "P0",
+      "status": "active_build_tool",
+      "reuse_decision": "Offline GLSL-to-SPIR-V compiler inside ounce-devkit:latest; precompiled SPIR-V binaries embedded in shaders/generated/compiled_shaders.hpp.",
+      "shader_digests": {
+        "fma_fp32.spv": "65f3136a04085925c51d5411162a9e15f04b877acdf6566dcdd37789d639d92e",
+        "fma_fp16.spv": "d69103cdc66b9b5439a8dcdae98f6149d26aad16d81254863328c69205f89d2b",
+        "buffer_bw.spv": "d46ef26c8c8d13f4a699d0057a5007bd615e1d5f5ae23992762137dcb90a71ed",
+        "catalog_sha256": "bd71160db8857ae44f9e01b629399341167fec81d97dc4c7e8156348df1003f1"
+      }
+    },
+    {
       "name": "nxdiag",
       "upstream": "https://github.com/GGLinnk/nxdiag",
       "pinned_commit": "0d49333d010314084d6f68f72c878a839a26ead8",

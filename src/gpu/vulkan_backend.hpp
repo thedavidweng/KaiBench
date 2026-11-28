@@ -64,4 +64,8 @@ public:
 [[nodiscard]] std::shared_ptr<IGpuComputeBackend> create_default_gpu_backend(
     const VulkanCapabilityReport& caps);
 
+/// Probes default Vulkan capabilities and creates a GPU compute backend for the process lifetime.
+[[nodiscard]] std::shared_ptr<IGpuComputeBackend> probe_and_create_default_gpu_backend(
+    VulkanCapabilityReport& out_caps);
+
 }  // namespace kaibench::gpu

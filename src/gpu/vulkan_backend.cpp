@@ -1027,4 +1027,10 @@ std::shared_ptr<IGpuComputeBackend> create_default_gpu_backend(const VulkanCapab
 #endif
 }
 
+std::shared_ptr<IGpuComputeBackend> probe_and_create_default_gpu_backend(
+    VulkanCapabilityReport& out_caps) {
+    out_caps = probe_default_vulkan_capabilities();
+    return create_default_gpu_backend(out_caps);
+}
+
 }  // namespace kaibench::gpu

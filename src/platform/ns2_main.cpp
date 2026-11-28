@@ -1,4 +1,8 @@
+#include "bench/gpu_workloads.hpp"
+#include "bench/memory_workloads.hpp"
 #include "bench/runner.hpp"
+#include "gpu/vulkan_backend.hpp"
+#include "gpu/vulkan_probe.hpp"
 #include "platform/system_probes.hpp"
 #include "report/report_store.hpp"
 #include "ui/app_state.hpp"
@@ -7,10 +11,10 @@
 #include "ui/renderer.hpp"
 
 #include <switch.h>
-#include <vulkan/vulkan.h>
 
 #include <cstdint>
-#include <cstring>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,47 +24,6 @@ namespace {
 constexpr std::uint32_t kFbWidth = 1280;
 constexpr std::uint32_t kFbHeight = 720;
 constexpr std::uint32_t kProbeRefreshIntervalFrames = 60U;
-
-struct VulkanSpikeProbe {
-    VkInstance instance{VK_NULL_HANDLE};
-    VkResult init_result{VK_ERROR_INITIALIZATION_FAILED};
-    std::uint32_t device_count{0};
-    VkPhysicalDeviceProperties primary_props{};
-    bool has_device_props{false};
-};
-
-VulkanSpikeProbe run_offscreen_ouncevk_probe(kaibench::ui::CoexistenceCoordinator& coord) {
-    VulkanSpikeProbe probe{};
-
-    VkApplicationInfo app_info{};
-    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app_info.pApplicationName = "KaiBench";
-    app_info.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
-    app_info.pEngineName = "KaiBenchEngine";
-    app_info.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-    app_info.apiVersion = VK_API_VERSION_1_0;
-
-    VkInstanceCreateInfo create_info{};
-    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    create_info.pApplicationInfo = &app_info;
-
-    // P0 coexistence contract: offscreen-only VkInstance without VK_NN_vi_surface.
-    probe.init_result = vkCreateInstance(&create_info, nullptr, &probe.instance);
-    coord.begin_vulkan_offscreen(static_cast<std::int32_t>(probe.init_result));
-
-    if (probe.init_result == VK_SUCCESS && probe.instance != VK_NULL_HANDLE) {
-        if (vkEnumeratePhysicalDevices(probe.instance, &probe.device_count, nullptr) == VK_SUCCESS &&
-            probe.device_count > 0) {
-            std::vector<VkPhysicalDevice> devices(probe.device_count);
-            if (vkEnumeratePhysicalDevices(probe.instance, &probe.device_count, devices.data()) == VK_SUCCESS &&
-                !devices.empty()) {
-                vkGetPhysicalDeviceProperties(devices[0], &probe.primary_props);
-                probe.has_device_props = true;
-            }
-        }
-    }
-    return probe;
-}
 
 std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
                                      const HidAnalogStickState& left_stick,
@@ -96,16 +59,17 @@ std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
     return nav;
 }
 
-kaibench::platform::SystemProbeSnapshot refresh_probes(const VulkanSpikeProbe& vk_probe) {
-    const std::string dev_name =
-        vk_probe.has_device_props ? std::string(vk_probe.primary_props.deviceName) : std::string{};
-    return kaibench::platform::collect_system_probes(
-        vk_probe.init_result == VK_SUCCESS,
-        static_cast<std::int32_t>(vk_probe.init_result),
-        vk_probe.device_count,
-        vk_probe.has_device_props ? vk_probe.primary_props.apiVersion : 0U,
-        vk_probe.has_device_props ? vk_probe.primary_props.driverVersion : 0U,
-        dev_name);
+kaibench::platform::SystemProbeSnapshot refresh_probes(
+    const kaibench::gpu::VulkanCapabilityReport& gpu_caps) {
+    auto snap = kaibench::platform::collect_system_probes(
+        gpu_caps.available,
+        gpu_caps.init_result,
+        gpu_caps.device_count,
+        gpu_caps.device_api_version,
+        gpu_caps.driver_version,
+        gpu_caps.device_name);
+    snap.gpu_capabilities = gpu_caps;
+    return snap;
 }
 
 }  // namespace
@@ -125,6 +89,11 @@ int main(int argc, char* argv[]) {
                                                   kaibench::ui::Canvas::kLogicalHeight));
     hidInitializeTouchScreen();
 
+    // Probe Vulkan capabilities before opening Framebuffer so temporary probe teardown
+    // never leaves Vi2Layer/GSV1 in a dirty state before GPU benchmarks open VkDevice.
+    kaibench::gpu::VulkanCapabilityReport gpu_caps{};
+    auto gpu_backend = kaibench::gpu::probe_and_create_default_gpu_backend(gpu_caps);
+
     kaibench::ui::CoexistenceCoordinator coord;
     NWindow* win = nwindowGetDefault();
 
@@ -136,8 +105,8 @@ int main(int argc, char* argv[]) {
         fb_open = (coord.acquire_ui_framebuffer() == kaibench::ui::CoexistenceStatus::Ok);
     }
 
-    VulkanSpikeProbe vk_probe = run_offscreen_ouncevk_probe(coord);
-    kaibench::platform::SystemProbeSnapshot probes = refresh_probes(vk_probe);
+    coord.begin_vulkan_offscreen(gpu_caps.init_result);
+    kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
     kaibench::ui::AppState app_state{};
 
     kaibench::bench::BenchmarkRunner runner;
@@ -185,16 +154,37 @@ int main(int argc, char* argv[]) {
         if (app_state.pending_run_request.has_value() && !runner.is_running()) {
             const auto profile = *app_state.pending_run_request;
             app_state.pending_run_request.reset();
-            probes = refresh_probes(vk_probe);
+            probes = refresh_probes(gpu_caps);
 
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
-            hooks.refresh_probes = [&vk_probe]() { return refresh_probes(vk_probe); };
+            hooks.refresh_probes = [&gpu_caps]() { return refresh_probes(gpu_caps); };
+
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
             cfg.suite = app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
             app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();
             cfg.persist_to_disk = true;
+
+            if (cfg.suite == "gpu" || cfg.suite == "full") {
+                hooks.build_suite = [suite_name = cfg.suite, gpu_backend](
+                                        kaibench::bench::RunProfile p,
+                                        const std::vector<std::int32_t>& cores) {
+                    if (suite_name == "gpu") {
+                        return kaibench::bench::build_p0_gpu_suite(p, gpu_backend);
+                    }
+                    auto cpu = kaibench::bench::build_p0_cpu_suite(p, cores);
+                    auto mem = kaibench::bench::build_p0_memory_suite(p, cores);
+                    auto gpu = kaibench::bench::build_p0_gpu_suite(p, gpu_backend);
+                    cpu.insert(cpu.end(),
+                               std::make_move_iterator(mem.begin()),
+                               std::make_move_iterator(mem.end()));
+                    cpu.insert(cpu.end(),
+                               std::make_move_iterator(gpu.begin()),
+                               std::make_move_iterator(gpu.end()));
+                    return cpu;
+                };
+            }
 
             if (runner.start(cfg, probes, std::move(hooks))) {
                 app_state.benchmark_running = true;
@@ -210,7 +200,7 @@ int main(int argc, char* argv[]) {
             last_report = runner.latest_report();
             was_running = false;
             app_state.benchmark_running = false;
-            probes = refresh_probes(vk_probe);
+            probes = refresh_probes(gpu_caps);
             const auto prog_done = runner.snapshot_progress();
             if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
                 app_state.cta_notice = "Cancelled (partial report saved)";
@@ -230,7 +220,7 @@ int main(int argc, char* argv[]) {
         if (!is_running_now) {
             ++frame_counter;
             if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
-                probes = refresh_probes(vk_probe);
+                probes = refresh_probes(gpu_caps);
             }
         }
 
@@ -277,9 +267,8 @@ int main(int argc, char* argv[]) {
     runner.request_cancel();
     runner.wait();
 
-    if (vk_probe.instance != VK_NULL_HANDLE) {
-        vkDestroyInstance(vk_probe.instance, nullptr);
-        vk_probe.instance = VK_NULL_HANDLE;
+    gpu_backend.reset();
+    if (gpu_caps.available) {
         coord.shutdown_vulkan();
     }
 

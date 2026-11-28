@@ -266,5 +266,17 @@ else()
             -Werror=return-type
         )
         add_test(NAME gpu_json_tests COMMAND kaibench_gpu_json_tests)
+
+        add_executable(kaibench_gpu_ui_tests
+            tests/gpu_ui_tests.cpp
+        )
+        target_link_libraries(kaibench_gpu_ui_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_gpu_ui_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME gpu_ui_tests COMMAND kaibench_gpu_ui_tests)
     endif()
 endif()
