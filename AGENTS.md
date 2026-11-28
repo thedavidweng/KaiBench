@@ -18,7 +18,7 @@ Single-context layout: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `
 - **Measurement integrity:** Never fabricate hardware results, never serialize `NaN`/`Infinity`, never emit scores without a real baseline (`—` / `Not tested` or `Measured` with `Score pending`), and never silently substitute CPU or another graphics API when Vulkan fails.
 - **Low-memory & cancellation contracts:** Skip oversized fixed datasets/render targets with `SKIPPED_INSUFFICIENT_MEMORY` (never downsize). Keep timed slices `<= 500 ms` so `(B) Cancel` unwinds within `<= 1 s` and persists partial JSON.
 - **Isolation rules:** Isolate `vk_timestamp` from `wall_clock_fence` comparability groups; store `inferences` separately from raw `results`; pause UI redraw/telemetry during timed slices; keep `640×360` dark two-pane layout faithful to `design/overview.png`.
-- **Licensing:** Do not statically link GPL-2.0 (`libkaihen.a`) or LGPL-2.1 (`vkmark`) sources into `KaiBench.nro`.
+- **Licensing:** Do not statically link GPL-2.0-only `kaihen` components (`bootstrap/`, `hen/`, `ro/`) or LGPL-2.1 (`vkmark`) sources into `KaiBench.nro` (only ISC `libkaihen/` headers `kaihen.h` + `kaihen/protocol.h` are used).
 
 ## Build, Test & CI Commands
 
