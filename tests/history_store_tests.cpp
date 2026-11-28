@@ -2,8 +2,11 @@
 #include "report/json_v1.hpp"
 #include "report/report_store.hpp"
 
+#include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -137,11 +140,254 @@ KB_TEST(report_store_preserves_existing_entries_and_encodes_distinct_ids) {
     KB_EXPECT_TRUE(second.final_path != original.final_path);
 
     first.status = RunStatus::Cancelled;
-    KB_EXPECT_FALSE(write_report_atomic(dir.string(), first).ok);
+    const auto dup_wr = write_report_atomic(dir.string(), first);
+    KB_EXPECT_FALSE(dup_wr.ok);
+    KB_EXPECT_EQ(dup_wr.error.domain, "storage");
+    KB_EXPECT_FALSE(dup_wr.error.code.empty());
+    KB_EXPECT_FALSE(dup_wr.error.reason.empty());
+    KB_EXPECT_FALSE(std::filesystem::exists(original.final_path + ".tmp"));
+
     BenchmarkReport saved{};
     std::string error;
     KB_EXPECT_TRUE(read_report_file(original.final_path, saved, error));
     KB_EXPECT_EQ(saved.status, RunStatus::Completed);
+    std::filesystem::remove_all(dir);
+}
+
+KB_TEST(report_store_handles_truncated_malformed_and_duplicate_run_ids_on_disk) {
+    const auto dir = std::filesystem::temp_directory_path() / "kaibench_dup_trunc_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    const auto r1 = make_history_report("kb-20261127-100000-0001",
+                                        "2026-11-27T10:00:00Z",
+                                        1795773600ULL,
+                                        RunProfile::Quick,
+                                        RunStatus::Completed,
+                                        LaunchContextKind::Ns2Native,
+                                        OperationMode::Handheld);
+    const auto wr1 = write_report_atomic(dir.string(), r1);
+    KB_EXPECT_TRUE(wr1.ok);
+
+    // Copy the same run_id into another filename -> list_saved_reports must deduplicate deterministically
+    {
+        std::ifstream ifs(wr1.final_path, std::ios::binary);
+        std::ofstream ofs(dir / "aa-duplicate-copy.json", std::ios::binary);
+        ofs << ifs.rdbuf();
+    }
+    // Write a truncated report and a malformed JSON file
+    {
+        std::ofstream ofs(dir / "truncated.json", std::ios::binary);
+        ofs << "{\"schema_version\":\"1.0\",\"run_id\":\"kb-trunc";
+    }
+    {
+        std::ofstream ofs(dir / "malformed.json", std::ios::binary);
+        ofs << "{bad json";
+    }
+
+    const HistoryLoadResult loaded = list_saved_reports(dir.string());
+    KB_EXPECT_EQ(loaded.entries.size(), 1U);
+    KB_EXPECT_EQ(loaded.entries[0].file_name, "kb-20261127-100000-0001.json");
+    KB_EXPECT_EQ(loaded.skipped_files.size(), 3U);  // aa-duplicate-copy.json, malformed.json, truncated.json
+    KB_EXPECT_FALSE(loaded.errors.empty());
+    KB_EXPECT_EQ(loaded.errors[0].code, "DUPLICATE_RUN_ID");
+
+    // Pre-existing .tmp file blocks O_EXCL temp creation without touching existing reports
+    {
+        std::ofstream ofs(dir / "kb-20261127-120000-0002.json.tmp", std::ios::binary);
+        ofs << "leftover";
+    }
+    const auto r2 = make_history_report("kb-20261127-120000-0002",
+                                        "2026-11-27T12:00:00Z",
+                                        1795780800ULL,
+                                        RunProfile::Quick,
+                                        RunStatus::Completed,
+                                        LaunchContextKind::Ns2Native,
+                                        OperationMode::Handheld);
+    const auto excl_fail = write_report_atomic(dir.string(), r2);
+    KB_EXPECT_FALSE(excl_fail.ok);
+    KB_EXPECT_EQ(excl_fail.error.domain, "storage");
+    KB_EXPECT_FALSE(std::filesystem::exists(dir / "kb-20261127-120000-0002.json"));
+    KB_EXPECT_TRUE(std::filesystem::exists(dir / "kb-20261127-120000-0002.json.tmp"));
+
+    std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+struct FaultInjectState {
+    int open_count{0};
+    int write_calls{0};
+    int fail_write_after_calls{-1};
+    int fail_write_errno{EIO};
+    bool inject_eintr_once{false};
+    int fsync_errno{0};
+    int close_calls{0};
+    int rename_errno{0};
+    int remove_calls{0};
+    bool closed{false};
+    std::string written_bytes{};
+    std::string removed_path{};
+};
+
+FaultInjectState* g_fault_state = nullptr;
+
+int fault_open_excl(const char*) {
+    ++g_fault_state->open_count;
+    return 42;
+}
+
+long fault_write_fd(int, const void* buf, std::size_t count) {
+    ++g_fault_state->write_calls;
+    if (g_fault_state->inject_eintr_once) {
+        g_fault_state->inject_eintr_once = false;
+        errno = EINTR;
+        return -1;
+    }
+    if (g_fault_state->fail_write_after_calls >= 0 &&
+        g_fault_state->write_calls > g_fault_state->fail_write_after_calls) {
+        errno = g_fault_state->fail_write_errno;
+        return -1;
+    }
+    const std::size_t chunk = (count > 128U) ? 128U : count;
+    g_fault_state->written_bytes.append(static_cast<const char*>(buf), chunk);
+    return static_cast<long>(chunk);
+}
+
+int fault_fsync_fd(int) {
+    if (g_fault_state->fsync_errno != 0) {
+        errno = g_fault_state->fsync_errno;
+        return -1;
+    }
+    return 0;
+}
+
+int fault_close_fd(int) {
+    ++g_fault_state->close_calls;
+    g_fault_state->closed = true;
+    return 0;
+}
+
+int fault_rename_excl(const char*, const char*) {
+    if (g_fault_state->rename_errno != 0) {
+        errno = g_fault_state->rename_errno;
+        return -1;
+    }
+    return 0;
+}
+
+int fault_remove_path(const char* path) {
+    ++g_fault_state->remove_calls;
+    g_fault_state->removed_path = path ? path : "";
+    return 0;
+}
+
+}  // namespace
+
+KB_TEST(report_store_propagates_interrupted_write_fsync_rename_and_path_errors) {
+    const auto dir = std::filesystem::temp_directory_path() / "kaibench_fault_inject_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    const auto existing = make_history_report("kb-existing-0001",
+                                              "2026-11-27T10:00:00Z",
+                                              1795773600ULL,
+                                              RunProfile::Quick,
+                                              RunStatus::Completed,
+                                              LaunchContextKind::Ns2Native,
+                                              OperationMode::Handheld);
+    KB_EXPECT_TRUE(write_report_atomic(dir.string(), existing).ok);
+
+    const auto candidate = make_history_report("kb-candidate-0002",
+                                               "2026-11-27T11:00:00Z",
+                                               1795777200ULL,
+                                               RunProfile::Quick,
+                                               RunStatus::Completed,
+                                               LaunchContextKind::Ns2Native,
+                                               OperationMode::Handheld);
+
+    const kaibench::report::detail::AtomicWriteOps ops{
+        &fault_open_excl,
+        &fault_write_fd,
+        &fault_fsync_fd,
+        &fault_close_fd,
+        &fault_rename_excl,
+        &fault_remove_path,
+    };
+
+    // 1. Interrupted partial write (fails with EIO after 1 chunk) -> closes fd, removes tmp, returns explicit error
+    {
+        FaultInjectState st{};
+        st.fail_write_after_calls = 1;
+        st.fail_write_errno = EIO;
+        g_fault_state = &st;
+
+        const auto res = kaibench::report::detail::write_report_atomic_with_ops(dir.string(), candidate, ops);
+        KB_EXPECT_FALSE(res.ok);
+        KB_EXPECT_EQ(res.error.domain, "storage");
+        KB_EXPECT_EQ(res.error.code, std::to_string(EIO));
+        KB_EXPECT_TRUE(res.error.reason.find("write") != std::string::npos);
+        KB_EXPECT_TRUE(st.closed);
+        KB_EXPECT_EQ(st.remove_calls, 1);
+    }
+
+    // 2. fsync failure (ENOSPC) -> closes fd, removes tmp, returns explicit error
+    {
+        FaultInjectState st{};
+        st.fsync_errno = ENOSPC;
+        g_fault_state = &st;
+
+        const auto res = kaibench::report::detail::write_report_atomic_with_ops(dir.string(), candidate, ops);
+        KB_EXPECT_FALSE(res.ok);
+        KB_EXPECT_EQ(res.error.code, std::to_string(ENOSPC));
+        KB_EXPECT_TRUE(res.error.reason.find("fsync") != std::string::npos);
+        KB_EXPECT_TRUE(st.closed);
+        KB_EXPECT_EQ(st.remove_calls, 1);
+    }
+
+    // 3. rename failure (EACCES) -> removes tmp, returns explicit error
+    {
+        FaultInjectState st{};
+        st.rename_errno = EACCES;
+        g_fault_state = &st;
+
+        const auto res = kaibench::report::detail::write_report_atomic_with_ops(dir.string(), candidate, ops);
+        KB_EXPECT_FALSE(res.ok);
+        KB_EXPECT_EQ(res.error.code, std::to_string(EACCES));
+        KB_EXPECT_TRUE(res.error.reason.find("rename") != std::string::npos);
+        KB_EXPECT_EQ(st.remove_calls, 1);
+    }
+
+    // 4. EINTR during write retries cleanly and succeeds
+    {
+        FaultInjectState st{};
+        st.inject_eintr_once = true;
+        g_fault_state = &st;
+
+        const auto res = kaibench::report::detail::write_report_atomic_with_ops(dir.string(), candidate, ops);
+        KB_EXPECT_TRUE(res.ok);
+        KB_EXPECT_EQ(st.remove_calls, 0);
+        KB_EXPECT_TRUE(st.closed);
+        KB_EXPECT_EQ(st.written_bytes, serialize_report_json_v1(candidate));
+    }
+
+    // 5. Overlong run_id and non-directory path fail cleanly
+    {
+        auto long_rep = candidate;
+        long_rep.run_id = std::string(260, 'a');
+        const auto res = write_report_atomic(dir.string(), long_rep);
+        KB_EXPECT_FALSE(res.ok);
+        KB_EXPECT_EQ(res.error.code, "RUN_ID_TOO_LONG");
+
+        const auto bad_dir_res = write_report_atomic((dir / "kb-existing-0001.json").string(), candidate);
+        KB_EXPECT_FALSE(bad_dir_res.ok);
+        KB_EXPECT_EQ(bad_dir_res.error.domain, "storage");
+    }
+
+    // Verify existing report is completely intact
+    const auto loaded = list_saved_reports(dir.string());
+    KB_EXPECT_EQ(loaded.entries.size(), 1U);
+    KB_EXPECT_EQ(loaded.entries[0].report.run_id, "kb-existing-0001");
     std::filesystem::remove_all(dir);
 }
 

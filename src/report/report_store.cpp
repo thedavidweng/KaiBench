@@ -7,14 +7,13 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
-#if !defined(KAIBENCH_TARGET_NS2)
-#include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace kaibench::report {
 
@@ -163,33 +162,63 @@ bool is_valid_kaibench_report(const bench::BenchmarkReport& rep) noexcept {
     return rep.schema_version == "1.0" && !rep.run_id.empty();
 }
 
-}  // namespace
+int default_open_excl(const char* path) {
+    int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_BINARY
+    flags |= O_BINARY;
+#endif
+    return ::open(path, flags, 0644);
+}
 
-std::string default_report_directory() {
-#if defined(KAIBENCH_TARGET_NS2)
-    return "sdmc:/config/KaiBench";
+long default_write_fd(int fd, const void* buf, std::size_t count) {
+    return static_cast<long>(::write(fd, buf, count));
+}
+
+int default_fsync_fd(int fd) {
+    return ::fsync(fd);
+}
+
+int default_close_fd(int fd) {
+    return ::close(fd);
+}
+
+int default_rename_excl(const char* from, const char* to) {
+#if defined(__APPLE__)
+    return ::renamex_np(from, to, RENAME_EXCL);
+#elif defined(__linux__)
+    return ::renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
 #else
-    return "./kaibench-reports";
+    // libounce fsdev_rename calls fsFsRenameFile, which rejects an existing destination (EEXIST).
+    return std::rename(from, to);
 #endif
 }
 
-WriteReportResult write_report_atomic(const std::string& directory,
-                                        const bench::BenchmarkReport& report) {
+int default_remove_path(const char* path) {
+    return std::remove(path);
+}
+
+detail::AtomicWriteOps default_atomic_write_ops() noexcept {
+    return detail::AtomicWriteOps{
+        &default_open_excl,
+        &default_write_fd,
+        &default_fsync_fd,
+        &default_close_fd,
+        &default_rename_excl,
+        &default_remove_path,
+    };
+}
+
+}  // namespace
+
+namespace detail {
+
+WriteReportResult write_report_atomic_with_ops(const std::string& directory,
+                                               const bench::BenchmarkReport& report,
+                                               const AtomicWriteOps& ops) {
     WriteReportResult result{};
     if (directory.empty()) {
         result.error = bench::StructuredError{
             "storage", "INVALID_DIRECTORY", "Report directory path is empty", "write_report_atomic"};
-        return result;
-    }
-
-    std::error_code ec;
-    std::filesystem::create_directories(directory, ec);
-    if (ec) {
-        result.error = bench::StructuredError{
-            "storage",
-            std::to_string(ec.value()),
-            "Failed to create report directory: " + ec.message(),
-            directory};
         return result;
     }
 
@@ -198,86 +227,128 @@ WriteReportResult write_report_atomic(const std::string& directory,
         return result;
     }
     const std::string stem = encode_report_id(report.run_id);
+    if (stem.empty() || stem.size() + 9U > 255U) {
+        result.error = bench::StructuredError{
+            "storage",
+            "RUN_ID_TOO_LONG",
+            "Encoded report filename exceeds 255-byte filesystem component limit",
+            directory};
+        return result;
+    }
+
     std::string dir_norm = directory;
     while (dir_norm.size() > 1 && dir_norm.back() == '/') {
         dir_norm.pop_back();
     }
     const std::string final_path = dir_norm + "/" + stem + ".json";
     const std::string tmp_path = final_path + ".tmp";
-
-    const std::string payload = serialize_report_json_v1(report);
-#if !defined(KAIBENCH_TARGET_NS2)
-    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) {
+    const bool is_sdmc = (dir_norm.rfind("sdmc:", 0) == 0);
+    if (tmp_path.size() >= 1024U || (is_sdmc && (tmp_path.size() - 5U) >= 769U)) {
         result.error = bench::StructuredError{
             "storage",
-            std::to_string(errno),
-            std::string("Failed to open temp report file: ") + std::strerror(errno),
+            "PATH_TOO_LONG",
+            "Report path exceeds Switch filesystem path limit",
+            tmp_path};
+        return result;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(dir_norm, ec);
+    if (ec) {
+        result.error = bench::StructuredError{
+            "storage",
+            std::to_string(ec.value()),
+            "Failed to create report directory: " + ec.message(),
+            dir_norm};
+        return result;
+    }
+    std::error_code dir_ec;
+    if (!std::filesystem::is_directory(dir_norm, dir_ec)) {
+        result.error = bench::StructuredError{
+            "storage",
+            dir_ec ? std::to_string(dir_ec.value()) : "NOT_A_DIRECTORY",
+            dir_ec ? ("Report path is not a directory: " + dir_ec.message())
+                   : "Report path is not a directory",
+            dir_norm};
+        return result;
+    }
+
+    std::error_code exist_ec;
+    if (std::filesystem::exists(final_path, exist_ec)) {
+        result.error = bench::StructuredError{
+            "storage",
+            std::to_string(EEXIST),
+            "Atomic rename target already exists (refusing to overwrite existing report)",
+            final_path};
+        return result;
+    }
+    if (exist_ec) {
+        result.error = bench::StructuredError{
+            "storage",
+            std::to_string(exist_ec.value()),
+            "Failed to inspect destination report path: " + exist_ec.message(),
+            final_path};
+        return result;
+    }
+
+    const std::string payload = serialize_report_json_v1(report);
+    errno = 0;
+    const int fd = ops.open_excl(tmp_path.c_str());
+    if (fd < 0) {
+        const int open_errno = errno ? errno : EIO;
+        result.error = bench::StructuredError{
+            "storage",
+            std::to_string(open_errno),
+            std::string("Failed to open temp report file: ") + std::strerror(open_errno),
             tmp_path};
         return result;
     }
 
     std::size_t total_written = 0U;
     int write_errno = 0;
+    const char* fail_phase = nullptr;
     while (total_written < payload.size()) {
-        const ssize_t n =
-            ::write(fd, payload.data() + total_written, payload.size() - total_written);
-        if (n < 0 && errno == EINTR) continue;
+        errno = 0;
+        const long n =
+            ops.write_fd(fd, payload.data() + total_written, payload.size() - total_written);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
         if (n <= 0) {
-            write_errno = n == 0 ? EIO : errno;
+            write_errno = (n == 0) ? EIO : (errno ? errno : EIO);
+            fail_phase = "write";
             break;
         }
         total_written += static_cast<std::size_t>(n);
     }
-    if (write_errno == 0 && ::fsync(fd) != 0) write_errno = errno;
-    if (::close(fd) != 0 && write_errno == 0) write_errno = errno;
+    if (write_errno == 0) {
+        errno = 0;
+        if (ops.fsync_fd(fd) != 0) {
+            write_errno = errno ? errno : EIO;
+            fail_phase = "fsync";
+        }
+    }
+    errno = 0;
+    if (ops.close_fd(fd) != 0 && write_errno == 0) {
+        write_errno = errno ? errno : EIO;
+        fail_phase = "close";
+    }
 
     if (write_errno != 0) {
-        std::remove(tmp_path.c_str());
+        ops.remove_path(tmp_path.c_str());
         result.error = bench::StructuredError{
             "storage",
             std::to_string(write_errno),
-            "Incomplete write to temp report file",
-            tmp_path};
-        return result;
-    }
-#else
-    std::FILE* fp = std::fopen(tmp_path.c_str(), "wbx");
-    if (fp == nullptr) {
-        result.error = bench::StructuredError{
-            "storage",
-            std::to_string(errno),
-            std::string("Failed to open temp report file: ") + std::strerror(errno),
+            std::string("Temp report ") + (fail_phase ? fail_phase : "write") +
+                " failed: " + std::strerror(write_errno),
             tmp_path};
         return result;
     }
 
-    const std::size_t written = std::fwrite(payload.data(), 1U, payload.size(), fp);
-    int write_errno = written == payload.size() ? 0 : (errno ? errno : EIO);
-    if (std::fflush(fp) != 0 && write_errno == 0) write_errno = errno;
-    if (std::fclose(fp) != 0 && write_errno == 0) write_errno = errno;
-    if (write_errno != 0) {
-        std::remove(tmp_path.c_str());
-        result.error = bench::StructuredError{
-            "storage",
-            std::to_string(write_errno),
-            "Incomplete write to temp report file",
-            tmp_path};
-        return result;
-    }
-#endif
-
-#if defined(__APPLE__)
-    const int rename_result = ::renamex_np(tmp_path.c_str(), final_path.c_str(), RENAME_EXCL);
-#elif defined(__linux__)
-    const int rename_result = ::renameat2(AT_FDCWD, tmp_path.c_str(), AT_FDCWD, final_path.c_str(), RENAME_NOREPLACE);
-#else
-    // The Switch filesystem rename operation rejects an existing destination.
-    const int rename_result = std::rename(tmp_path.c_str(), final_path.c_str());
-#endif
-    if (rename_result != 0) {
-        const int rename_errno = errno;
-        std::remove(tmp_path.c_str());
+    errno = 0;
+    if (ops.rename_excl(tmp_path.c_str(), final_path.c_str()) != 0) {
+        const int rename_errno = errno ? errno : EIO;
+        ops.remove_path(tmp_path.c_str());
         result.error = bench::StructuredError{
             "storage",
             std::to_string(rename_errno),
@@ -289,6 +360,21 @@ WriteReportResult write_report_atomic(const std::string& directory,
     result.ok = true;
     result.final_path = final_path;
     return result;
+}
+
+}  // namespace detail
+
+std::string default_report_directory() {
+#if defined(KAIBENCH_TARGET_NS2)
+    return "sdmc:/config/KaiBench";
+#else
+    return "./kaibench-reports";
+#endif
+}
+
+WriteReportResult write_report_atomic(const std::string& directory,
+                                        const bench::BenchmarkReport& report) {
+    return detail::write_report_atomic_with_ops(directory, report, default_atomic_write_ops());
 }
 
 bool read_report_file(const std::string& path,
@@ -324,6 +410,7 @@ HistoryLoadResult list_saved_reports(const std::string& directory) {
         return out;
     }
 
+    std::vector<std::filesystem::path> json_files;
     const std::filesystem::directory_iterator end;
     for (std::filesystem::directory_iterator it(directory, ec); !ec && it != end; it.increment(ec)) {
         const auto& dir_ent = *it;
@@ -332,14 +419,54 @@ HistoryLoadResult list_saved_reports(const std::string& directory) {
             continue;
         }
         const std::filesystem::path p = dir_ent.path();
-        if (p.extension() != ".json") {
-            continue;
+        if (p.extension() == ".json") {
+            json_files.push_back(p);
         }
+    }
 
+    if (ec) {
+        out.errors.push_back(bench::StructuredError{"storage", std::to_string(ec.value()), ec.message(), directory});
+    }
+
+    std::sort(json_files.begin(), json_files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        return a.filename().string() < b.filename().string();
+    });
+
+    std::map<std::string, std::size_t> seen_run_ids;
+    for (const auto& p : json_files) {
         bench::BenchmarkReport rep{};
         std::string parse_err;
         if (!read_report_file(p.string(), rep, parse_err) || !is_valid_kaibench_report(rep)) {
             out.skipped_files.push_back(p.filename().string());
+            continue;
+        }
+
+        const std::string canonical_name = encode_report_id(rep.run_id) + ".json";
+        const auto existing = seen_run_ids.find(rep.run_id);
+        if (existing != seen_run_ids.end()) {
+            // Prefer the canonical `<encoded_run_id>.json` filename if encountered second.
+            if (p.filename().string() == canonical_name &&
+                out.entries[existing->second].file_name != canonical_name) {
+                out.skipped_files.push_back(out.entries[existing->second].file_name);
+                out.errors.push_back(bench::StructuredError{
+                    "storage",
+                    "DUPLICATE_RUN_ID",
+                    "Duplicate run_id ignored in favor of canonical report file",
+                    out.entries[existing->second].file_path});
+                SavedReportEntry entry{};
+                entry.file_path = p.string();
+                entry.file_name = p.filename().string();
+                entry.report = std::move(rep);
+                populate_sort_metadata(entry);
+                out.entries[existing->second] = std::move(entry);
+            } else {
+                out.skipped_files.push_back(p.filename().string());
+                out.errors.push_back(bench::StructuredError{
+                    "storage",
+                    "DUPLICATE_RUN_ID",
+                    "Duplicate run_id ignored; existing report preserved",
+                    p.string()});
+            }
             continue;
         }
 
@@ -348,11 +475,8 @@ HistoryLoadResult list_saved_reports(const std::string& directory) {
         entry.file_name = p.filename().string();
         entry.report = std::move(rep);
         populate_sort_metadata(entry);
+        seen_run_ids.emplace(entry.report.run_id, out.entries.size());
         out.entries.push_back(std::move(entry));
-    }
-
-    if (ec) {
-        out.errors.push_back(bench::StructuredError{"storage", std::to_string(ec.value()), ec.message(), directory});
     }
 
     std::sort(out.entries.begin(), out.entries.end(), [](const SavedReportEntry& a, const SavedReportEntry& b) {
