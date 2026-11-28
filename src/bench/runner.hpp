@@ -102,6 +102,11 @@ public:
         return running_.load(std::memory_order_acquire);
     }
 
+    /// Holds the timing gate through a UI frame. An empty lock means a slice owns it.
+    [[nodiscard]] std::unique_lock<std::mutex> try_lock_presentation() {
+        return std::unique_lock(presentation_mutex_, std::try_to_lock);
+    }
+
     [[nodiscard]] RunnerProgress snapshot_progress() const;
 
     /// Waits for the background run thread to finish.
@@ -115,6 +120,7 @@ private:
                      platform::SystemProbeSnapshot initial_probes,
                      PlatformHooks hooks);
 
+    std::mutex presentation_mutex_{};
     mutable std::mutex mtx_{};
     std::thread worker_{};
     std::atomic<bool> running_{false};

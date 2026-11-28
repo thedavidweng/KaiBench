@@ -8,6 +8,7 @@ import json
 import math
 import pathlib
 import re
+import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -93,8 +94,16 @@ def verify_provenance() -> None:
         actual_sha = hashlib.sha256(spv_path.read_bytes()).hexdigest()
         if actual_sha != expected_sha:
             raise ValueError(f"Shader digest mismatch for {spv_name}: {actual_sha} != {expected_sha}")
-        if expected_sha not in hpp_text:
-            raise ValueError(f"Shader digest {expected_sha} for {spv_name} missing from compiled_shaders.hpp")
+        match = re.search(
+            rf'\b(k\w+)Sha256\s*=\s*"{expected_sha}";\s*'
+            r'inline constexpr std::array<std::uint32_t, (\d+)> \1Words = \{([^}]+)\};',
+            hpp_text,
+        )
+        if not match:
+            raise ValueError(f"Missing shader array for {spv_name} in compiled_shaders.hpp")
+        words = [int(word, 16) for word in re.findall(r"0x([0-9A-Fa-f]{8})U", match[3])]
+        if len(words) != int(match[2]) or struct.pack(f"<{len(words)}I", *words) != spv_path.read_bytes():
+            raise ValueError(f"Embedded SPIR-V words do not match {spv_name}")
 
     if status.get("schema_version") != "1.0":
         raise ValueError("provenance/release-status.json schema_version must be '1.0'")

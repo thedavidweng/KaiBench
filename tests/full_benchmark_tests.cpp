@@ -12,6 +12,7 @@
 #include <memory>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 namespace {
 
@@ -94,6 +95,7 @@ public:
     explicit FakeFullGpuBackend(VulkanCapabilityReport caps) : caps_(std::move(caps)) {}
 
     int sleep_ms_per_exec{0};
+    std::atomic<bool> compute_entered{false};
 
     const VulkanCapabilityReport& capabilities() const noexcept override { return caps_; }
     bool is_device_lost() const noexcept override { return false; }
@@ -105,6 +107,7 @@ public:
         if (!caps_.available) {
             return GpuDispatchResult{false, caps_.init_result, false, false, true, "wall_clock_fence", 0ULL, caps_.fatal_error};
         }
+        compute_entered.store(true, std::memory_order_release);
         if (sleep_ms_per_exec > 0) {
             for (int ms = 0; ms < sleep_ms_per_exec; ms += 10) {
                 if (cancel_flag.load(std::memory_order_relaxed)) {
@@ -194,9 +197,16 @@ private:
     std::map<std::string, std::vector<std::uint8_t>> frame_cache_{};
 };
 
+std::filesystem::path create_report_directory() {
+    auto pattern = (std::filesystem::temp_directory_path() / "kaibench-full-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        throw std::runtime_error("Failed to create a full benchmark report directory");
+    }
+    return pattern;
+}
+
 KB_TEST(full_benchmark_executes_cpu_memory_and_gpu_and_persists_distinct_reports) {
-    const auto temp_dir = std::filesystem::temp_directory_path() / "kaibench_full_bench_test_1";
-    std::filesystem::remove_all(temp_dir);
+    const auto temp_dir = create_report_directory();
 
     auto backend = std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
     auto snap = make_full_probe_snapshot(
@@ -247,8 +257,7 @@ KB_TEST(full_benchmark_executes_cpu_memory_and_gpu_and_persists_distinct_reports
 }
 
 KB_TEST(full_benchmark_persists_partial_when_vulkan_unavailable_or_low_memory) {
-    const auto temp_dir = std::filesystem::temp_directory_path() / "kaibench_full_bench_partial";
-    std::filesystem::remove_all(temp_dir);
+    const auto temp_dir = create_report_directory();
 
     // 1. Unavailable Vulkan: CPU + Memory complete, GPU marked UNSUPPORTED, report is partial
     {
@@ -321,14 +330,22 @@ KB_TEST(full_benchmark_persists_partial_when_vulkan_unavailable_or_low_memory) {
         }
         KB_EXPECT_TRUE(saw_mem_skip);
         KB_EXPECT_TRUE(saw_gpu_skip);
+        BenchmarkReport saved{};
+        std::string error;
+        KB_EXPECT_TRUE(read_report_file((temp_dir / "full-lowmem.json").string(), saved, error));
+        KB_EXPECT_EQ(saved.status, RunStatus::Partial);
+        KB_EXPECT_EQ(saved.results.size(), rep.results.size());
+        for (std::size_t index = 0; index < rep.results.size(); ++index) {
+            KB_EXPECT_EQ(saved.results[index].status, rep.results[index].status);
+            KB_EXPECT_EQ(saved.results[index].required_bytes, rep.results[index].required_bytes);
+        }
     }
 
     std::filesystem::remove_all(temp_dir);
 }
 
 KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_report) {
-    const auto temp_dir = std::filesystem::temp_directory_path() / "kaibench_full_bench_cancel";
-    std::filesystem::remove_all(temp_dir);
+    const auto temp_dir = create_report_directory();
 
     auto backend = std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
     backend->sleep_ms_per_exec = 120;
@@ -343,8 +360,9 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
     RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-cancel", true};
     KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
 
-    // Wait until a couple of steps progress, then cancel
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    KB_EXPECT_TRUE(kaibench::test::wait_until([&] {
+        return backend->compute_entered.load(std::memory_order_acquire);
+    }, std::chrono::seconds(90)));
     const auto t0 = std::chrono::steady_clock::now();
     runner.request_cancel();
     runner.wait();
@@ -354,7 +372,11 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
     KB_EXPECT_TRUE(elapsed_ms <= 1000);
     const BenchmarkReport rep = runner.latest_report();
     KB_EXPECT_EQ(rep.status, RunStatus::Cancelled);
-    KB_EXPECT_TRUE(std::filesystem::exists(temp_dir / "full-cancel.json"));
+    BenchmarkReport saved{};
+    std::string error;
+    KB_EXPECT_TRUE(read_report_file((temp_dir / "full-cancel.json").string(), saved, error));
+    KB_EXPECT_EQ(saved.status, RunStatus::Cancelled);
+    KB_EXPECT_EQ(saved.results.size(), rep.results.size());
 
     bool saw_completed = false;
     bool saw_cancelled = false;
@@ -367,7 +389,7 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
             KB_EXPECT_FALSE(r.comparable);
         }
     }
-    KB_EXPECT_TRUE(saw_completed || saw_cancelled);
+    KB_EXPECT_TRUE(saw_completed);
     KB_EXPECT_TRUE(saw_cancelled);
 
     std::filesystem::remove_all(temp_dir);

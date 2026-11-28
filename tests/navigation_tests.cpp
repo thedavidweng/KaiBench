@@ -74,6 +74,8 @@ KB_TEST(overview_cta_and_plus_exit_behave_honestly) {
     // Pressing A on Overview CTA displays honest pre-P0-03 notice
     state.apply_buttons(NavButton::A);
     KB_EXPECT_FALSE(state.cta_notice.empty());
+    KB_EXPECT_EQ(state.pending_run_suite, "full");
+    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
     KB_EXPECT_FALSE(state.should_exit);
 
     // Up moves focus to Launch Context strip; A jumps to System Info
@@ -111,6 +113,8 @@ KB_TEST(touch_navigation_activates_tabs_and_cta_without_double_trigger) {
     KB_EXPECT_EQ(state.focus_zone, FocusZone::Content);
     KB_EXPECT_EQ(state.overview_focus, OverviewFocusItem::BenchmarkCta);
     KB_EXPECT_FALSE(state.cta_notice.empty());
+    KB_EXPECT_EQ(state.pending_run_suite, "full");
+    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
 }
 
 KB_TEST(left_stick_deadzone_maps_cleanly_to_directions) {

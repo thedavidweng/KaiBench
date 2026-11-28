@@ -149,7 +149,7 @@ KB_TEST(runner_skips_oversized_subtest_with_explicit_bytes_and_handles_validatio
         KB_EXPECT_EQ(rep.results[0].target_core, std::optional<std::int32_t>(1));
         KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::SkippedInsufficientMemory);
         KB_EXPECT_EQ(rep.results[1].required_bytes, 16ULL * 1024ULL * 1024ULL);
-        KB_EXPECT_EQ(*rep.results[1].available_bytes, 40ULL * 1024ULL * 1024ULL);
+        KB_EXPECT_EQ(rep.results[1].available_bytes, std::optional<std::uint64_t>(40ULL * 1024ULL * 1024ULL));
         KB_EXPECT_FALSE(rep.results[1].comparable);
         KB_EXPECT_TRUE(std::filesystem::exists(temp_dir / "run-lowmem.json"));
     }
@@ -225,15 +225,25 @@ KB_TEST(runner_cancels_within_one_second_and_persists_partial_results) {
     wire_persist_hook(hooks);
     hooks.pin_current_thread = [](std::int32_t) { return PinResult{true, true, 0U, ""}; };
     hooks.current_processor_id = []() { return 0U; };
-    hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
-        // 150ms slices so workload 1 completes or cancel triggers quickly
-        return make_fake_suite(4096ULL, 4096ULL, false, 80);
+    std::atomic<bool> second_entered{false};
+    hooks.build_suite = [&](RunProfile, const std::vector<std::int32_t>&) {
+        auto suite = make_fake_suite(4096ULL, 4096ULL, false, 0);
+        auto second = std::move(suite[1].run_slice);
+        suite[1].run_slice = [&, second](auto& prepared, const auto& cores, const auto& pin, const auto& cancel) {
+            second_entered.store(true, std::memory_order_release);
+            kaibench::test::wait_until([&] { return cancel.load(std::memory_order_acquire); },
+                                       std::chrono::seconds(5));
+            return second(prepared, cores, pin, cancel);
+        };
+        return suite;
     };
 
     RunConfig cfg{RunProfile::Quick, "cpu", temp_dir.string(), "run-cancel", true};
     KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    KB_EXPECT_TRUE(kaibench::test::wait_until([&] {
+        return second_entered.load(std::memory_order_acquire);
+    }, std::chrono::seconds(5)));
     const auto t_cancel = std::chrono::steady_clock::now();
     runner.request_cancel();
     runner.wait();
@@ -252,6 +262,10 @@ KB_TEST(runner_cancels_within_one_second_and_persists_partial_results) {
     std::string err;
     KB_EXPECT_TRUE(read_report_file((temp_dir / "run-cancel.json").string(), disk, err));
     KB_EXPECT_EQ(disk.status, RunStatus::Cancelled);
+    KB_EXPECT_EQ(disk.results.size(), 2U);
+    KB_EXPECT_EQ(disk.results[0].status, SubtestStatus::Completed);
+    KB_EXPECT_EQ(disk.results[0].test_id, "cpu.fake.one");
+    KB_EXPECT_EQ(disk.results[1].status, SubtestStatus::Cancelled);
 
     std::filesystem::remove_all(temp_dir);
 }
@@ -577,6 +591,8 @@ KB_TEST(runner_multithreaded_pin_succeeded_reflects_actual_pin_outcome_and_abort
         const BenchmarkReport rep = runner.latest_report();
         KB_EXPECT_EQ(rep.results.size(), 2U);
         KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::Failed);
+        KB_EXPECT_TRUE(rep.results[1].error.has_value());
+        KB_EXPECT_EQ(rep.results[1].error->code, "VK_ERROR_DEVICE_LOST");
         KB_EXPECT_TRUE(rep.results[1].memory_meta.has_value());
         KB_EXPECT_EQ(rep.results[1].memory_meta->working_set_bytes, 64ULL * 1024ULL);
     }
@@ -608,6 +624,40 @@ KB_TEST(runner_multithreaded_pin_succeeded_reflects_actual_pin_outcome_and_abort
         KB_EXPECT_EQ(captured_run_id, "hook-run-1");
         KB_EXPECT_EQ(runner.snapshot_progress().last_report_path, "/virtual/reports/hook-run-1.json");
     }
+}
+
+KB_TEST(runner_does_not_aggregate_an_invalid_first_sample_or_lose_previous_results) {
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+        auto suite = make_fake_suite(4096, 4096, false, 0);
+        auto run_first = std::move(suite[0].run_slice);
+        suite[0].run_slice = [run_first, calls = 0](auto& prepared, const auto& cores,
+                                                    const auto& pin, const auto& cancel) mutable {
+            auto result = run_first(prepared, cores, pin, cancel);
+            if (++calls == 2) result.actual_digest = "invalid first sample";
+            return result;
+        };
+        auto completed = suite[1];
+        suite[1].prepare = [](std::string&) -> std::unique_ptr<PreparedWorkload> {
+            throw std::runtime_error("injected preparation failure");
+        };
+        suite.insert(suite.begin(), std::move(completed));
+        return suite;
+    };
+    BenchmarkRunner runner;
+    RunConfig config{RunProfile::Quick, "cpu", "", "invalid-first", false};
+    const auto probes = make_ns2_probe_snapshot(0x3F, 1ULL << 32U, 1ULL << 28U);
+    KB_EXPECT_TRUE(runner.start(config, probes, hooks));
+    runner.wait();
+    const auto report = runner.latest_report();
+    KB_EXPECT_EQ(report.results.size(), 3U);
+    KB_EXPECT_EQ(report.results[0].status, SubtestStatus::Completed);
+    KB_EXPECT_EQ(report.results[1].status, SubtestStatus::Failed);
+    KB_EXPECT_FALSE(report.results[1].comparable);
+    KB_EXPECT_TRUE(report.results[1].raw_samples.empty());
+    KB_EXPECT_EQ(report.results[2].status, SubtestStatus::Failed);
+    KB_EXPECT_TRUE(report.results[2].error.has_value());
+    KB_EXPECT_EQ(report.results[2].error->reason, "injected preparation failure");
 }
 
 }  // namespace

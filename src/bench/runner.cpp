@@ -342,7 +342,6 @@ bool BenchmarkRunner::start(const RunConfig& config,
 
     cancel_requested_.store(false, std::memory_order_release);
     in_timed_slice_.store(false, std::memory_order_release);
-    running_.store(true, std::memory_order_release);
 
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -352,14 +351,38 @@ bool BenchmarkRunner::start(const RunConfig& config,
         progress_.status_detail = "Initializing preflight...";
     }
 
-    worker_ = std::thread(&BenchmarkRunner::execute_run, this, config, initial_probes, std::move(hooks));
+    running_.store(true, std::memory_order_release);
+    try {
+        worker_ = std::thread([this, config, initial_probes, hooks = std::move(hooks)]() mutable {
+            try {
+                execute_run(std::move(config), std::move(initial_probes), std::move(hooks));
+            } catch (const std::exception& error) {
+                std::lock_guard lock(mtx_);
+                latest_report_ = {};
+                latest_report_.status = RunStatus::Failed;
+                progress_.state = RunnerState::Error;
+                progress_.status_detail = error.what();
+                running_.store(false, std::memory_order_release);
+            } catch (...) {
+                std::lock_guard lock(mtx_);
+                latest_report_ = {};
+                latest_report_.status = RunStatus::Failed;
+                progress_.state = RunnerState::Error;
+                running_.store(false, std::memory_order_release);
+            }
+        });
+    } catch (const std::exception& error) {
+        std::lock_guard lock(mtx_);
+        progress_.state = RunnerState::Error;
+        progress_.status_detail = error.what();
+        running_.store(false, std::memory_order_release);
+        return false;
+    }
     return true;
 }
 
 void BenchmarkRunner::request_cancel() noexcept {
     cancel_requested_.store(true, std::memory_order_release);
-    std::lock_guard<std::mutex> lk(mtx_);
-    progress_.cancel_requested = true;
 }
 
 RunnerProgress BenchmarkRunner::snapshot_progress() const {
@@ -527,7 +550,12 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
         // Prepare deterministic dataset outside timed windows
         std::string prep_err;
-        std::unique_ptr<PreparedWorkload> prepared = w.prepare ? w.prepare(prep_err) : nullptr;
+        std::unique_ptr<PreparedWorkload> prepared;
+        try {
+            if (w.prepare) prepared = w.prepare(prep_err);
+        } catch (const std::exception& error) {
+            prep_err = error.what();
+        }
         if (!prepared) {
             res.status = SubtestStatus::Failed;
             res.comparable = false;
@@ -631,11 +659,9 @@ void BenchmarkRunner::execute_run(RunConfig config,
                          "Warmup " + std::to_string(wu + 1U) + "/" + std::to_string(spec.warmup_count));
             SliceExecution wu_exec{};
             {
+                std::lock_guard presentation_lock(presentation_mutex_);
                 TimedSliceGuard slice_guard(in_timed_slice_);
                 wu_exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
-            }
-            if (!wu_exec.timing_method.empty()) {
-                res.timing_method = gpu::merge_gpu_timing_methods(res.timing_method, wu_exec.timing_method);
             }
             if (!wu_exec.ok) {
                 if (cancel_requested_.load(std::memory_order_acquire)) {
@@ -710,6 +736,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
                 std::uint64_t tc0 = 0ULL;
                 std::uint64_t tc1 = 0ULL;
                 {
+                    std::lock_guard presentation_lock(presentation_mutex_);
                     TimedSliceGuard slice_guard(in_timed_slice_);
                     tc0 = hooks.now_ns();
                     (void)w.run_control_slice(*prepared);
@@ -755,6 +782,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
             std::uint64_t t1 = 0ULL;
             SliceExecution exec{};
             {
+                std::lock_guard presentation_lock(presentation_mutex_);
                 TimedSliceGuard slice_guard(in_timed_slice_);
                 t0 = hooks.now_ns();
                 exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
@@ -763,10 +791,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
             const std::uint32_t cpu_a =
                 (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
-
-            if (!exec.timing_method.empty()) {
-                res.timing_method = gpu::merge_gpu_timing_methods(res.timing_method, exec.timing_method);
-            }
 
             if (subtest_suite == "cpu" && spec.thread_count == 1U) {
                 push_unique_u32(res.affinity.observed_cores, cpu_b);
@@ -809,14 +833,31 @@ void BenchmarkRunner::execute_run(RunConfig config,
                     suite_aborted = true;
                     suite_abort_error = slice_err;
                 }
-                last_exec = std::move(exec);
                 break;
             }
 
             const std::uint64_t raw_dt_ns =
                 exec.measured_duration_ns.has_value()
-                    ? ((*exec.measured_duration_ns > 0ULL) ? *exec.measured_duration_ns : 1ULL)
-                    : ((t1 > t0) ? (t1 - t0) : 1ULL);
+                    ? *exec.measured_duration_ns
+                    : ((t1 > t0) ? (t1 - t0) : 0ULL);
+            if (raw_dt_ns == 0ULL) {
+                slice_failed = true;
+                slice_err = {"runner", "INVALID_DURATION", "No positive measured duration", spec.test_id};
+                break;
+            }
+            if (!exec.timing_method.empty()) {
+                if (!res.raw_samples.empty() && res.timing_method != exec.timing_method) {
+                    slice_failed = true;
+                    slice_err = {"runner", "TIMING_METHOD_CHANGED", "Timing method changed between samples", spec.test_id};
+                    break;
+                }
+                res.timing_method = exec.timing_method;
+            }
+            // Validate while the prepared output still belongs to this sample.
+            set_progress(RunnerState::Validate, &spec, completed_steps, s + 1U, "Validating " + spec.display_name);
+            res.validation = w.validate ? w.validate(*prepared, exec)
+                                        : ValidationReport{true, true, "", "", "No validator"};
+            if (!res.validation.passed) break;
             if (has_control_calibration) {
                 const std::uint64_t net_dt_ns =
                     (raw_dt_ns > control_loop_ns) ? (raw_dt_ns - control_loop_ns) : 0ULL;
@@ -857,10 +898,6 @@ void BenchmarkRunner::execute_run(RunConfig config,
             continue;
         }
 
-        // Validate deterministic outputs outside timed window
-        set_progress(RunnerState::Validate, &spec, completed_steps, spec.sample_count, "Validating " + spec.display_name);
-        res.validation = w.validate ? w.validate(*prepared, last_exec)
-                                    : ValidationReport{true, true, "", "", "No validator"};
         res.metrics = aggregate_samples(
             res.raw_samples, spec.work_count, spec.work_unit, spec.unit, spec.warmup_count);
 
@@ -1014,7 +1051,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
     rep.finished_at_ns = hooks.now_ns();
 
-    if (cancelled) {
+    if (cancelled || cancel_requested_.load(std::memory_order_acquire)) {
         rep.status = RunStatus::Cancelled;
     } else if (completed_subtests > 0U && failed_or_skipped_subtests == 0U) {
         rep.status = RunStatus::Completed;
@@ -1051,7 +1088,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         progress_.last_report_path = report_path;
         progress_.status_detail =
             (final_state == RunnerState::Cancelled)
-                ? "Cancelled (partial report saved)"
+                ? (report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)")
                 : (final_state == RunnerState::Error ? "Failed" : "Completed");
     }
 

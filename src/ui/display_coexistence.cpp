@@ -9,6 +9,9 @@ CoexistenceStatus CoexistenceCoordinator::acquire_ui_framebuffer() {
     if (layer_owner_ == LayerOwner::UiFramebuffer) {
         return CoexistenceStatus::InvalidTransition;
     }
+    if (needs_vi2_layer_release_) {
+        return CoexistenceStatus::RequiresVi2LayerRelease;
+    }
     layer_owner_ = LayerOwner::UiFramebuffer;
     vi2_layer_opened_ = true;
     return CoexistenceStatus::Ok;
@@ -25,6 +28,9 @@ CoexistenceStatus CoexistenceCoordinator::release_ui_framebuffer() {
 CoexistenceStatus CoexistenceCoordinator::begin_vulkan_offscreen(std::int32_t vk_result) {
     if (needs_vi2_layer_release_) {
         return CoexistenceStatus::RequiresVi2LayerRelease;
+    }
+    if (layer_owner_ == LayerOwner::VulkanSwapchain) {
+        return CoexistenceStatus::ProducerConflict;
     }
     if (vk_result != 0) {
         vulkan_state_ = VulkanContextState::Unavailable;

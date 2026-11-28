@@ -140,8 +140,8 @@ public:
 [[nodiscard]] std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(
     VulkanCapabilityReport& out_caps);
 
-/// Checks VK_EXT_memory_budget device-local heap budget (when reported) against required_bytes.
-/// Returns false and sets out_available_bytes when any reported device-local heap budget is insufficient.
+/// Sums available bytes across device-local heaps with reported budgets.
+/// Returns false only when a budget was reported and the total is below required_bytes.
 [[nodiscard]] bool check_vulkan_device_memory_budget(const VulkanCapabilityReport& caps,
                                                      std::uint64_t required_bytes,
                                                      std::uint64_t& out_available_bytes) noexcept;

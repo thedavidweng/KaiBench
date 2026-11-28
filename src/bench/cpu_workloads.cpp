@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -24,30 +26,65 @@ namespace kaibench::bench {
 
 namespace {
 
-// Reusable C++20 thread barrier compatible with both AppleClang and devkitA64 GCC 15.2.0.
-class ReusableBarrier {
+class WorkerBarrier {
 public:
-    explicit ReusableBarrier(std::size_t count) noexcept : threshold_(count), count_(count) {}
+    explicit WorkerBarrier(std::size_t count) : remaining_(count) {}
 
-    void arrive_and_wait() {
-        std::unique_lock<std::mutex> lock(mtx_);
-        const std::size_t gen = generation_;
-        if (--count_ == 0U) {
-            ++generation_;
-            count_ = threshold_;
-            cv_.notify_all();
+    bool wait() {
+        std::unique_lock lock(mutex_);
+        if (--remaining_ == 0U) {
+            ready_.notify_all();
         } else {
-            cv_.wait(lock, [this, gen] { return gen != generation_; });
+            ready_.wait(lock, [this] { return aborted_ || remaining_ == 0U; });
         }
+        return !aborted_;
     }
 
+    void abort() {
+        std::lock_guard lock(mutex_);
+        aborted_ = true;
+        ready_.notify_all();
+    }
+
+    bool aborted() const { return aborted_; }  // Read after joining all workers.
+
 private:
-    std::mutex mtx_{};
-    std::condition_variable cv_{};
-    std::size_t threshold_{1};
-    std::size_t count_{1};
-    std::size_t generation_{0};
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::size_t remaining_;
+    bool aborted_{false};
 };
+
+template <class Work>
+bool run_cpu_workers(std::uint32_t thread_count, const std::vector<std::int32_t>& target_cores,
+                     const PinFn& pin_fn, const std::atomic<bool>& cancel, Work work) {
+    WorkerBarrier barrier(thread_count);
+    std::vector<std::thread> workers;
+    workers.reserve(thread_count);
+    try {
+        for (std::uint32_t index = 0; index < thread_count; ++index) {
+            const auto core = target_cores.empty() ? static_cast<std::int32_t>(index)
+                                                   : target_cores[index % target_cores.size()];
+            workers.emplace_back([&, index, core] {
+                try {
+                    if (!cancel.load(std::memory_order_relaxed) && pin_fn) {
+                        std::uint32_t before = 0, after = 0;
+                        bool pinned = false;
+                        StructuredError error{};
+                        pin_fn(core, before, after, pinned, error);
+                    }
+                    if (barrier.wait()) work(index);
+                } catch (...) {
+                    barrier.abort();
+                }
+            });
+        }
+    } catch (const std::system_error&) {
+        barrier.abort();
+    }
+    for (auto& worker : workers) worker.join();
+    return !barrier.aborted();
+}
 
 // --- FIPS 180-4 SHA-256 implementation ---
 constexpr std::array<std::uint32_t, 64> kSha256K = {
@@ -65,10 +102,6 @@ constexpr std::array<std::uint32_t, 64> kSha256K = {
 
 inline std::uint32_t rotr32(std::uint32_t x, unsigned n) noexcept {
     return (x >> n) | (x << (32U - n));
-}
-
-inline std::uint64_t rotl64(std::uint64_t x, unsigned n) noexcept {
-    return (x << n) | (x >> (64U - n));
 }
 
 std::array<std::uint8_t, 32> sha256_raw(const std::uint8_t* data, std::size_t len) {
@@ -160,6 +193,8 @@ std::string bytes_to_hex(const std::uint8_t* data, std::size_t len) {
     return out;
 }
 
+constexpr std::uint64_t kIntegerOpsPerIteration = 14ULL;
+
 // --- Workload kernels (noinline to preserve loop structure & defeat DCE) ---
 
 [[gnu::noinline]] std::uint64_t kernel_integer_alu(std::uint64_t seed,
@@ -170,10 +205,10 @@ std::string bytes_to_hex(const std::uint8_t* data, std::size_t len) {
     std::uint64_t d = seed ^ 0x2545f4914f6cdd1dULL;
 
     for (std::uint32_t i = 0; i < iterations; ++i) {
-        a = rotl64(a + 0x9e3779b97f4a7c15ULL, 13U) * 0xbf58476d1ce4e5b9ULL;
-        b = rotl64(b ^ a, 27U) + 0x94d049bb133111ebULL;
-        c = (c * 0x2545f4914f6cdd1dULL) ^ rotl64(b, 19U);
-        d = rotl64(d + c, 31U) ^ (a >> 7U);
+        a = std::rotl(a + 0x9e3779b97f4a7c15ULL, 13) * 0xbf58476d1ce4e5b9ULL;
+        b = std::rotl(b ^ a, 27) + 0x94d049bb133111ebULL;
+        c = (c * 0x2545f4914f6cdd1dULL) ^ std::rotl(b, 19);
+        d = std::rotl(d + c, 31) ^ (a >> 7U);
         a ^= d;
     }
     return a ^ b ^ c ^ d;
@@ -468,13 +503,13 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
     {
         constexpr std::uint32_t kRounds = 4U;
         const std::uint32_t inner = 250000U * scale;
-        const std::uint64_t ops = static_cast<std::uint64_t>(kRounds) * inner * 12ULL;
+        const std::uint64_t ops = static_cast<std::uint64_t>(kRounds) * inner * kIntegerOpsPerIteration;
 
         CpuWorkloadOps w{};
         w.spec = WorkloadSpec{
             "cpu.int.single",
             "Integer ALU (1T)",
-            "1.0",
+            "1.1",
             "seed:0x10203040",
             "int64",
             "scalar",
@@ -514,7 +549,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                 acc ^= kernel_integer_alu(0x10203040ULL + r, p.inner_iters);
             }
             ex.ok = true;
-            ex.work_completed = static_cast<std::uint64_t>(p.rounds) * p.inner_iters * 12ULL;
+            ex.work_completed = static_cast<std::uint64_t>(p.rounds) * p.inner_iters * kIntegerOpsPerIteration;
             ex.actual_digest = format_u64_hex_lower(acc);
             return ex;
         };
@@ -761,6 +796,8 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                     ex.error_reason = "Cancelled";
                     return ex;
                 }
+                // The compiler must reload the input for each credited hash.
+                asm volatile("" : : "r"(p.payload.data()) : "memory");
                 const std::string d = sha256_hex(p.payload.data(), p.payload.size());
                 if (r == 0) {
                     last = d;
@@ -1116,37 +1153,23 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                          const std::atomic<bool>& cancel) -> SliceExecution {
             auto& p = static_cast<MultiCorePrepared&>(base);
             SliceExecution ex{};
-            std::vector<double> worker_out(p.threads, 0.0);
-            ReusableBarrier barrier(p.threads);
-            std::vector<std::thread> workers;
-            workers.reserve(p.threads);
-
-            for (std::uint32_t t = 0; t < p.threads; ++t) {
-                const std::int32_t core = target_cores.empty()
-                                              ? static_cast<std::int32_t>(t)
-                                              : target_cores[t % target_cores.size()];
-                workers.emplace_back([&, t, core]() {
-                    std::uint32_t cpu_b = 0, cpu_a = 0;
-                    bool pin_ok = false;
-                    StructuredError err{};
-                    if (pin_fn) {
-                        pin_fn(core, cpu_b, cpu_a, pin_ok, err);
-                    }
-                    barrier.arrive_and_wait();
-                    double ws = 0.0;
-                    for (std::uint32_t r = 0; r < p.rounds; ++r) {
-                        if (cancel.load(std::memory_order_relaxed)) {
-                            break;
-                        }
-                        ws += kernel_neon_fp32(p.inner_iters,
-                                               static_cast<float>(t * p.rounds + r) * 0.01f);
-                    }
-                    worker_out[t] = ws;
-                    barrier.arrive_and_wait();
-                });
+            if (cancel.load(std::memory_order_relaxed)) {
+                ex.error_reason = "Cancelled";
+                return ex;
             }
-            for (auto& th : workers) {
-                th.join();
+            std::vector<double> worker_out(p.threads, 0.0);
+            const bool ran = run_cpu_workers(p.threads, target_cores, pin_fn, cancel, [&](std::uint32_t index) {
+                double sum = 0.0;
+                for (std::uint32_t round = 0; round < p.rounds; ++round) {
+                    if (cancel.load(std::memory_order_relaxed)) break;
+                    sum += kernel_neon_fp32(p.inner_iters,
+                                            static_cast<float>(index * p.rounds + round) * 0.01f);
+                }
+                worker_out[index] = sum;
+            });
+            if (!ran) {
+                ex.error_reason = "Failed to run benchmark workers";
+                return ex;
             }
             if (cancel.load(std::memory_order_relaxed)) {
                 ex.error_reason = "Cancelled";
@@ -1175,13 +1198,13 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
         const std::uint32_t tc = static_cast<std::uint32_t>(max_cores);
         constexpr std::uint32_t kRounds = 2U;
         const std::uint32_t inner = 200000U * scale;
-        const std::uint64_t ops = static_cast<std::uint64_t>(tc) * kRounds * inner * 12ULL;
+        const std::uint64_t ops = static_cast<std::uint64_t>(tc) * kRounds * inner * kIntegerOpsPerIteration;
 
         CpuWorkloadOps w{};
         w.spec = WorkloadSpec{
             "cpu.int.mt.max",
             "Integer ALU (" + std::to_string(tc) + "T Max)",
-            "1.0",
+            "1.1",
             "int-mt-v1",
             "int64",
             "scalar",
@@ -1206,7 +1229,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                 for (std::uint32_t r = 0; r < kRounds; ++r) {
                     wacc ^= kernel_integer_alu(0x55AA0000ULL + t * 100ULL + r, inner);
                 }
-                red ^= rotl64(wacc, t & 63U);
+                red ^= std::rotl(wacc, static_cast<int>(t & 63U));
             }
             p->expected_worker_int.push_back(red);
             return p;
@@ -1217,42 +1240,33 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                          const std::atomic<bool>& cancel) -> SliceExecution {
             auto& p = static_cast<MultiCorePrepared&>(base);
             SliceExecution ex{};
-            std::vector<std::uint64_t> out(p.threads, 0ULL);
-            ReusableBarrier barrier(p.threads);
-            std::vector<std::thread> workers;
-            workers.reserve(p.threads);
-            for (std::uint32_t t = 0; t < p.threads; ++t) {
-                const std::int32_t core = target_cores.empty()
-                                              ? static_cast<std::int32_t>(t)
-                                              : target_cores[t % target_cores.size()];
-                workers.emplace_back([&, t, core]() {
-                    std::uint32_t b = 0, a = 0;
-                    bool ok = false;
-                    StructuredError err{};
-                    if (pin_fn) pin_fn(core, b, a, ok, err);
-                    barrier.arrive_and_wait();
-                    std::uint64_t wacc = 0ULL;
-                    for (std::uint32_t r = 0; r < p.rounds; ++r) {
-                        if (cancel.load(std::memory_order_relaxed)) {
-                            break;
-                        }
-                        wacc ^= kernel_integer_alu(0x55AA0000ULL + t * 100ULL + r, p.inner_iters);
-                    }
-                    out[t] = wacc;
-                    barrier.arrive_and_wait();
-                });
+            if (cancel.load(std::memory_order_relaxed)) {
+                ex.error_reason = "Cancelled";
+                return ex;
             }
-            for (auto& th : workers) th.join();
+            std::vector<std::uint64_t> out(p.threads, 0ULL);
+            const bool ran = run_cpu_workers(p.threads, target_cores, pin_fn, cancel, [&](std::uint32_t index) {
+                std::uint64_t sum = 0ULL;
+                for (std::uint32_t round = 0; round < p.rounds; ++round) {
+                    if (cancel.load(std::memory_order_relaxed)) break;
+                    sum ^= kernel_integer_alu(0x55AA0000ULL + index * 100ULL + round, p.inner_iters);
+                }
+                out[index] = sum;
+            });
+            if (!ran) {
+                ex.error_reason = "Failed to run benchmark workers";
+                return ex;
+            }
             if (cancel.load(std::memory_order_relaxed)) {
                 ex.error_reason = "Cancelled";
                 return ex;
             }
             std::uint64_t red = 0ULL;
             for (std::uint32_t t = 0; t < p.threads; ++t) {
-                red ^= rotl64(out[t], t & 63U);
+                red ^= std::rotl(out[t], static_cast<int>(t & 63U));
             }
             ex.ok = true;
-            ex.work_completed = static_cast<std::uint64_t>(p.threads) * p.rounds * p.inner_iters * 12ULL;
+            ex.work_completed = static_cast<std::uint64_t>(p.threads) * p.rounds * p.inner_iters * kIntegerOpsPerIteration;
             ex.actual_digest = format_u64_hex_lower(red);
             return ex;
         };

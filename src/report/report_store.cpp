@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #if !defined(KAIBENCH_TARGET_NS2)
 #include <fcntl.h>
@@ -19,19 +20,17 @@ namespace kaibench::report {
 
 namespace {
 
-std::string sanitize_filename_component(const std::string& s) {
+std::string encode_report_id(const std::string& id) {
+    constexpr char hex[] = "0123456789abcdef";
     std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_') {
+    for (unsigned char c : id) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
             out.push_back(static_cast<char>(c));
         } else {
-            out.push_back('_');
+            out += '%';
+            out += hex[c >> 4U];
+            out += hex[c & 0xFU];
         }
-    }
-    if (out.empty()) {
-        return "kaibench_run";
     }
     return out;
 }
@@ -119,7 +118,10 @@ std::string format_epoch_utc(std::uint64_t epoch_s) {
     }
     const std::time_t t = static_cast<std::time_t>(epoch_s);
     std::tm tm_utc{};
-    gmtime_r(&t, &tm_utc);
+    if (epoch_s > static_cast<std::uint64_t>(std::numeric_limits<std::time_t>::max()) ||
+        gmtime_r(&t, &tm_utc) == nullptr) {
+        return "Unknown time";
+    }
     char buf[80];
     std::snprintf(buf,
                   sizeof(buf),
@@ -191,7 +193,11 @@ WriteReportResult write_report_atomic(const std::string& directory,
         return result;
     }
 
-    const std::string stem = sanitize_filename_component(report.run_id);
+    if (report.run_id.empty()) {
+        result.error = {"storage", "INVALID_RUN_ID", "Report ID is empty", directory};
+        return result;
+    }
+    const std::string stem = encode_report_id(report.run_id);
     std::string dir_norm = directory;
     while (dir_norm.size() > 1 && dir_norm.back() == '/') {
         dir_norm.pop_back();
@@ -201,7 +207,7 @@ WriteReportResult write_report_atomic(const std::string& directory,
 
     const std::string payload = serialize_report_json_v1(report);
 #if !defined(KAIBENCH_TARGET_NS2)
-    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) {
         result.error = bench::StructuredError{
             "storage",
@@ -212,30 +218,31 @@ WriteReportResult write_report_atomic(const std::string& directory,
     }
 
     std::size_t total_written = 0U;
-    bool write_ok = true;
+    int write_errno = 0;
     while (total_written < payload.size()) {
         const ssize_t n =
             ::write(fd, payload.data() + total_written, payload.size() - total_written);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
-            write_ok = false;
+            write_errno = n == 0 ? EIO : errno;
             break;
         }
         total_written += static_cast<std::size_t>(n);
     }
-    const bool sync_ok = write_ok && (::fsync(fd) == 0);
-    const bool close_ok = (::close(fd) == 0);
+    if (write_errno == 0 && ::fsync(fd) != 0) write_errno = errno;
+    if (::close(fd) != 0 && write_errno == 0) write_errno = errno;
 
-    if (!write_ok || !sync_ok || !close_ok) {
+    if (write_errno != 0) {
         std::remove(tmp_path.c_str());
         result.error = bench::StructuredError{
             "storage",
-            std::to_string(errno),
+            std::to_string(write_errno),
             "Incomplete write to temp report file",
             tmp_path};
         return result;
     }
 #else
-    std::FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+    std::FILE* fp = std::fopen(tmp_path.c_str(), "wbx");
     if (fp == nullptr) {
         result.error = bench::StructuredError{
             "storage",
@@ -246,21 +253,29 @@ WriteReportResult write_report_atomic(const std::string& directory,
     }
 
     const std::size_t written = std::fwrite(payload.data(), 1U, payload.size(), fp);
-    const bool flush_ok = (std::fflush(fp) == 0);
-    const bool close_ok = (std::fclose(fp) == 0);
-
-    if (written != payload.size() || !flush_ok || !close_ok) {
+    int write_errno = written == payload.size() ? 0 : (errno ? errno : EIO);
+    if (std::fflush(fp) != 0 && write_errno == 0) write_errno = errno;
+    if (std::fclose(fp) != 0 && write_errno == 0) write_errno = errno;
+    if (write_errno != 0) {
         std::remove(tmp_path.c_str());
         result.error = bench::StructuredError{
             "storage",
-            std::to_string(errno),
+            std::to_string(write_errno),
             "Incomplete write to temp report file",
             tmp_path};
         return result;
     }
 #endif
 
-    if (std::rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+#if defined(__APPLE__)
+    const int rename_result = ::renamex_np(tmp_path.c_str(), final_path.c_str(), RENAME_EXCL);
+#elif defined(__linux__)
+    const int rename_result = ::renameat2(AT_FDCWD, tmp_path.c_str(), AT_FDCWD, final_path.c_str(), RENAME_NOREPLACE);
+#else
+    // The Switch filesystem rename operation rejects an existing destination.
+    const int rename_result = std::rename(tmp_path.c_str(), final_path.c_str());
+#endif
+    if (rename_result != 0) {
         const int rename_errno = errno;
         std::remove(tmp_path.c_str());
         result.error = bench::StructuredError{
@@ -309,12 +324,9 @@ HistoryLoadResult list_saved_reports(const std::string& directory) {
         return out;
     }
 
-    for (const auto& dir_ent : std::filesystem::directory_iterator(directory, ec)) {
-        if (ec) {
-            out.errors.push_back(bench::StructuredError{
-                "storage", std::to_string(ec.value()), ec.message(), directory});
-            break;
-        }
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator it(directory, ec); !ec && it != end; it.increment(ec)) {
+        const auto& dir_ent = *it;
         std::error_code file_ec;
         if (!dir_ent.is_regular_file(file_ec)) {
             continue;
@@ -337,6 +349,10 @@ HistoryLoadResult list_saved_reports(const std::string& directory) {
         entry.report = std::move(rep);
         populate_sort_metadata(entry);
         out.entries.push_back(std::move(entry));
+    }
+
+    if (ec) {
+        out.errors.push_back(bench::StructuredError{"storage", std::to_string(ec.value()), ec.message(), directory});
     }
 
     std::sort(out.entries.begin(), out.entries.end(), [](const SavedReportEntry& a, const SavedReportEntry& b) {

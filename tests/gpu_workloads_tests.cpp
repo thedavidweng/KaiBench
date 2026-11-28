@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -327,6 +328,7 @@ KB_TEST(corrupt_gpu_output_fails_validation_and_low_memory_skips_subtest) {
         backend->corrupt_output = true;
         const BenchmarkReport rep = run_gpu_with_backend(backend, snap);
         KB_EXPECT_EQ(rep.status, RunStatus::Failed);
+        KB_EXPECT_EQ(rep.results.size(), 3U);
         for (const auto& r : rep.results) {
             KB_EXPECT_EQ(r.status, SubtestStatus::Failed);
             KB_EXPECT_FALSE(r.validation.passed);
@@ -341,6 +343,7 @@ KB_TEST(corrupt_gpu_output_fails_validation_and_low_memory_skips_subtest) {
         auto backend = std::make_shared<FakeGpuComputeBackend>(make_gpu_caps(true, true, true));
         const BenchmarkReport rep = run_gpu_with_backend(backend, snap);
         KB_EXPECT_EQ(rep.status, RunStatus::Partial);
+        KB_EXPECT_EQ(rep.results.size(), 3U);
         KB_EXPECT_EQ(rep.results[2].test_id, "gpu.bandwidth.buffer");
         KB_EXPECT_EQ(rep.results[2].status, SubtestStatus::SkippedInsufficientMemory);
         KB_EXPECT_FALSE(rep.results[2].comparable);
@@ -376,6 +379,39 @@ KB_TEST(comparability_group_key_includes_thread_count_and_mode_distinction) {
     KB_EXPECT_FALSE(are_workloads_comparable(fixed_4t, max_4t));
     KB_EXPECT_TRUE(comparability_group_key(max_4t) == comparability_group_key(max_6t));
     KB_EXPECT_TRUE(are_workloads_comparable(max_4t, max_6t));
+}
+
+KB_TEST(device_memory_budget_sums_all_reported_local_heaps) {
+    VulkanCapabilityReport caps{};
+    caps.memory_heaps.resize(4);
+    auto& first = caps.memory_heaps[0];
+    first.is_device_local = true;
+    first.budget_bytes = 100ULL;
+    first.usage_bytes = 25ULL;
+    auto& second = caps.memory_heaps[1];
+    second.is_device_local = true;
+    second.budget_bytes = 200ULL;
+    second.usage_bytes = 50ULL;
+    auto& over_budget = caps.memory_heaps[2];
+    over_budget.is_device_local = true;
+    over_budget.budget_bytes = 10ULL;
+    over_budget.usage_bytes = 15ULL;
+    caps.memory_heaps[3].budget_bytes = 1000ULL;  // Non-device-local
+
+    std::uint64_t avail = 0ULL;
+    KB_EXPECT_TRUE(check_vulkan_device_memory_budget(caps, 225ULL, avail));
+    KB_EXPECT_EQ(avail, 225ULL);
+    KB_EXPECT_FALSE(check_vulkan_device_memory_budget(caps, 226ULL, avail));
+    KB_EXPECT_EQ(avail, 225ULL);
+
+    constexpr auto max_bytes = std::numeric_limits<std::uint64_t>::max();
+    second.budget_bytes = max_bytes;
+    KB_EXPECT_TRUE(check_vulkan_device_memory_budget(caps, max_bytes, avail));
+    KB_EXPECT_EQ(avail, max_bytes);
+
+    caps.memory_heaps.clear();
+    KB_EXPECT_TRUE(check_vulkan_device_memory_budget(caps, 226ULL, avail));
+    KB_EXPECT_EQ(avail, 0ULL);
 }
 
 KB_TEST(compute_oom_maps_to_skipped_insufficient_memory_with_vk_result) {

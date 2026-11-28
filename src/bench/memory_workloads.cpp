@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,7 @@ namespace kaibench::bench {
 namespace {
 
 constexpr std::uint32_t kCacheLineBytes = 64U;
+constexpr std::uint32_t kChasePollIntervalIters = 1024U;
 constexpr std::size_t kSeqBufferBytes = 32ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kSeqWordCount = kSeqBufferBytes / sizeof(std::uint64_t);
 constexpr std::uint64_t kPreflightOverheadBytes = 64ULL * 1024ULL;
@@ -604,10 +606,13 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         const std::uint64_t ws_bytes = ws_begin[idx];
         const std::size_t node_count = static_cast<std::size_t>(ws_bytes / kCacheLineBytes);
 
-        // Odd sub_batches & odd outer_iters ensure steps_per_sample % node_count != 0 for all N >= 256.
-        const std::uint32_t sub_batches =
-            (ws_bytes <= 256ULL * 1024ULL) ? 5U : ((ws_bytes <= 4ULL * 1024ULL * 1024ULL) ? 3U : 1U);
+        // Use enough batches to cover the full cycle and finish away from node zero.
         constexpr std::uint32_t kOuterIters = 16385U;
+        const std::uint32_t minimum_batches =
+            (ws_bytes <= 256ULL * 1024ULL) ? 5U : ((ws_bytes <= 4ULL * 1024ULL * 1024ULL) ? 3U : 1U);
+        const auto full_cycle_batches = static_cast<std::uint32_t>((node_count + 16U * kOuterIters - 1U) /
+                                                                  (16U * kOuterIters));
+        const std::uint32_t sub_batches = std::max(minimum_batches, full_cycle_batches);
         const std::uint64_t total_steps =
             static_cast<std::uint64_t>(sub_batches) * kOuterIters * 16ULL;
 
@@ -629,7 +634,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         w.spec = WorkloadSpec{
             "mem.latency." + suffix,
             "Pointer Chase " + ws_label,
-            "1.0",
+            "1.1",
             "sattolo-64b-" + suffix + "-v1",
             "latency_ns",
             "pointer_chase_batched",
@@ -681,12 +686,25 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             auto& p = static_cast<ChasePrepared&>(base);
             SliceExecution ex{};
             const ChaseNode* cur = &p.nodes[0];
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(495);
             for (std::uint32_t b = 0; b < p.sub_batches; ++b) {
-                if (cancel.load(std::memory_order_relaxed)) {
-                    ex.error_reason = "Cancelled";
-                    return ex;
+                for (std::uint32_t left = p.outer_iters; left > 0U;) {
+                    if (cancel.load(std::memory_order_relaxed)) {
+                        ex.error_reason = "Cancelled";
+                        return ex;
+                    }
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        ex.error_reason = "Pointer chase exceeded the slice time budget";
+                        return ex;
+                    }
+                    const auto chunk = std::min(left, kChasePollIntervalIters);
+                    cur = kernel_chase_batch(cur, chunk);
+                    left -= chunk;
                 }
-                cur = kernel_chase_batch(cur, p.outer_iters);
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                ex.error_reason = "Pointer chase exceeded the slice time budget";
+                return ex;
             }
             const std::ptrdiff_t idx_diff = cur - p.nodes.get();
             ex.ok = (idx_diff >= 0 && static_cast<std::size_t>(idx_diff) < p.node_count);
@@ -698,7 +716,11 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             auto& p = static_cast<ChasePrepared&>(base);
             std::uintptr_t v = 1U;
             for (std::uint32_t b = 0; b < p.sub_batches; ++b) {
-                v = kernel_chase_control(v, p.outer_iters);
+                for (std::uint32_t left = p.outer_iters; left > 0U;) {
+                    const auto chunk = std::min(left, kChasePollIntervalIters);
+                    v = kernel_chase_control(v, chunk);
+                    left -= chunk;
+                }
             }
             p.control_sink = v;
             return p.total_steps;

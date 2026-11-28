@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 #include <functional>
 #include <stdexcept>
@@ -24,6 +26,16 @@ struct Registrar {
         registry().push_back(TestCase{name, std::move(fn)});
     }
 };
+
+template <class Predicate>
+bool wait_until(Predicate ready, std::chrono::seconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
 
 inline int run_all() {
     int failures = 0;

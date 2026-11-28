@@ -322,6 +322,19 @@ void draw_glyph_px(Canvas& canvas,
     }
 }
 
+std::int32_t measure_text_pixels(std::string_view text, std::int32_t height_px, bool bold) noexcept {
+    std::int32_t width = 0;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        width += glyph_advance_px(lookup_glyph(next_utf8(text, pos)), height_px, bold);
+    }
+    return width;
+}
+
+std::int32_t text_height_pixels(const Canvas& canvas, std::int32_t y, std::int32_t height) noexcept {
+    return std::max(10, canvas.scale_y(y + height) - canvas.scale_y(y));
+}
+
 }  // namespace
 
 std::int32_t measure_text_width(std::string_view text,
@@ -331,14 +344,7 @@ std::int32_t measure_text_width(std::string_view text,
         return 0;
     }
     // Compute in reference 2x (720p) pixels then convert back to logical units so measurement matches draw.
-    const std::int32_t ref_h_px = font_height_logical * 2;
-    std::int32_t width_px = 0;
-    std::size_t pos = 0U;
-    while (pos < text.size()) {
-        const std::uint32_t cp = next_utf8(text, pos);
-        width_px += glyph_advance_px(lookup_glyph(cp), ref_h_px, bold);
-    }
-    return (width_px + 1) / 2;
+    return (measure_text_pixels(text, std::max(10, font_height_logical * 2), bold) + 1) / 2;
 }
 
 void draw_text(Canvas& canvas,
@@ -356,7 +362,7 @@ void draw_text(Canvas& canvas,
     std::int32_t cursor_x = canvas.scale_x(logical_x);
     const std::int32_t py0 = canvas.scale_y(logical_y);
     const std::int32_t target_h_px =
-        std::max<std::int32_t>(10, canvas.scale_y(logical_y + font_height_logical) - py0);
+        text_height_pixels(canvas, logical_y, font_height_logical);
 
     std::size_t pos = 0U;
     while (pos < text.size()) {
@@ -375,33 +381,30 @@ void draw_text_clipped(Canvas& canvas,
                        std::int32_t font_height_logical,
                        Color color,
                        bool bold) {
-    if (max_width_logical <= 0 || text.empty()) {
+    if (max_width_logical <= 0 || font_height_logical <= 0 || text.empty()) {
         return;
     }
-    if (measure_text_width(text, font_height_logical, bold) <= max_width_logical) {
+    const auto available_px = canvas.scale_x(logical_x + max_width_logical) - canvas.scale_x(logical_x);
+    const auto height_px = text_height_pixels(canvas, logical_y, font_height_logical);
+    if (measure_text_pixels(text, height_px, bold) <= available_px) {
         draw_text(canvas, logical_x, logical_y, text, font_height_logical, color, bold);
         return;
     }
 
-    const std::int32_t ellipsis_w = measure_text_width("...", font_height_logical, bold);
-    if (ellipsis_w >= max_width_logical) {
+    const std::int32_t ellipsis_w = measure_text_pixels("...", height_px, bold);
+    if (ellipsis_w >= available_px) {
         return;
     }
 
-    std::string truncated;
-    truncated.reserve(text.size());
     std::size_t pos = 0U;
+    std::size_t fitting_bytes = 0U;
+    auto width = ellipsis_w;
     while (pos < text.size()) {
-        const std::size_t prev = pos;
-        (void)next_utf8(text, pos);
-        const std::string candidate = truncated + std::string(text.substr(prev, pos - prev));
-        if (measure_text_width(candidate, font_height_logical, bold) + ellipsis_w >
-            max_width_logical) {
-            break;
-        }
-        truncated = candidate;
+        width += glyph_advance_px(lookup_glyph(next_utf8(text, pos)), height_px, bold);
+        if (width > available_px) break;
+        fitting_bytes = pos;
     }
-    truncated += "...";
+    const std::string truncated = std::string(text.substr(0, fitting_bytes)) + "...";
     draw_text(canvas, logical_x, logical_y, truncated, font_height_logical, color, bold);
 }
 
@@ -413,9 +416,19 @@ void draw_text_centered(Canvas& canvas,
                         std::int32_t font_height_logical,
                         Color color,
                         bool bold) noexcept {
-    const std::int32_t tw = measure_text_width(text, font_height_logical, bold);
-    const std::int32_t x = logical_x + std::max<std::int32_t>(0, (width_logical - tw) / 2);
-    draw_text(canvas, x, logical_y, text, font_height_logical, color, bold);
+    if (font_height_logical <= 0 || canvas.width_px() <= 0 || canvas.height_px() <= 0) return;
+    const auto left_px = canvas.scale_x(logical_x);
+    const auto width_px = canvas.scale_x(logical_x + width_logical) - left_px;
+    const auto height_px = text_height_pixels(canvas, logical_y, font_height_logical);
+    const auto text_px = measure_text_pixels(text, height_px, bold);
+    auto cursor_x = left_px + std::max(0, (width_px - text_px) / 2);
+    const auto y_px = canvas.scale_y(logical_y);
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const auto& glyph = lookup_glyph(next_utf8(text, pos));
+        draw_glyph_px(canvas, cursor_x, y_px, height_px, glyph, color, bold);
+        cursor_x += glyph_advance_px(glyph, height_px, bold);
+    }
 }
 
 }  // namespace kaibench::ui

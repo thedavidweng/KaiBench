@@ -10,6 +10,14 @@ namespace {
 
 using namespace kaibench::gpu;
 
+KB_TEST(vulkan_result_formats_newer_error_codes) {
+    KB_EXPECT_EQ(format_vk_result(-1000069000), "VK_ERROR_OUT_OF_POOL_MEMORY (-1000069000)");
+    KB_EXPECT_EQ(format_vk_result(-1000072003), "VK_ERROR_INVALID_EXTERNAL_HANDLE (-1000072003)");
+    KB_EXPECT_EQ(format_vk_result(-1000161000), "VK_ERROR_FRAGMENTATION (-1000161000)");
+    KB_EXPECT_EQ(format_vk_result(-1000255000), "VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT (-1000255000)");
+    KB_EXPECT_EQ(format_vk_result(-1000257000), "VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS (-1000257000)");
+}
+
 class FakeVulkanProbeDriver final : public IVulkanProbeDriver {
 public:
     std::int32_t instance_rc{0};

@@ -10,12 +10,13 @@ option(KAIBENCH_BUILD_TESTS "Build host unit tests" ON)
 option(KAIBENCH_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on host builds" OFF)
 option(KAIBENCH_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
-find_path(KAIBENCH_ZSTD_INCLUDE_DIR zstd.h
-    HINTS /opt/devkitpro/portlibs/switch/include /opt/homebrew/opt/zstd/include /usr/local/include /usr/include
-)
-find_library(KAIBENCH_ZSTD_LIBRARY NAMES zstd libzstd
-    HINTS /opt/devkitpro/portlibs/switch/lib /opt/homebrew/opt/zstd/lib /usr/local/lib /usr/lib
-)
+if(NINTENDO_SWITCH2)
+    find_path(KAIBENCH_ZSTD_INCLUDE_DIR zstd.h HINTS /opt/devkitpro/portlibs/switch/include)
+    find_library(KAIBENCH_ZSTD_LIBRARY NAMES zstd libzstd HINTS /opt/devkitpro/portlibs/switch/lib)
+else()
+    find_path(KAIBENCH_ZSTD_INCLUDE_DIR zstd.h HINTS /opt/homebrew/opt/zstd/include)
+    find_library(KAIBENCH_ZSTD_LIBRARY NAMES zstd libzstd HINTS /opt/homebrew/opt/zstd/lib)
+endif()
 if(NOT KAIBENCH_ZSTD_INCLUDE_DIR OR NOT KAIBENCH_ZSTD_LIBRARY)
     message(FATAL_ERROR "libzstd (zstd.h + libzstd) is required for KaiBench CPU compression workloads")
 endif()

@@ -170,7 +170,7 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
     // Resource limit (only call privileged SVC 0x30 when hinted)
     if (envIsSyscallHinted(0x30U)) {
         const auto reslimit =
-            probe_svc_u64(InfoType_ResourceLimit, CUR_PROCESS_HANDLE, 0, "InfoType_ResourceLimit");
+            probe_svc_u64(InfoType_ResourceLimit, INVALID_HANDLE, 0, "InfoType_ResourceLimit");
         if (reslimit.ok()) {
             s64 mem_limit = 0;
             const Result rc = svcGetResourceLimitLimitValue(

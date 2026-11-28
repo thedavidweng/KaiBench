@@ -1,9 +1,11 @@
 #include "report/json_v1.hpp"
 
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -374,7 +376,7 @@ void append_vulkan_capabilities(std::string& out, const gpu::VulkanCapabilityRep
     }
     out += "]";
 
-    out += ",\"extensions_count\":" + std::to_string(caps.extensions.size());
+    out += ",\"extensions_count\":" + std::to_string(caps.extensions.empty() ? caps.recorded_extension_count : caps.extensions.size());
     out += ",\"sub_errors\":[";
     for (std::size_t i = 0; i < caps.sub_errors.size(); ++i) {
         if (i > 0) out.push_back(',');
@@ -424,7 +426,10 @@ struct JsonValue {
     }
     [[nodiscard]] std::optional<std::int64_t> as_i64() const noexcept {
         if (const auto* i = std::get_if<std::int64_t>(&data)) return *i;
-        if (const auto* u = std::get_if<std::uint64_t>(&data)) return static_cast<std::int64_t>(*u);
+        if (const auto* u = std::get_if<std::uint64_t>(&data);
+            u && *u <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return static_cast<std::int64_t>(*u);
+        }
         return std::nullopt;
     }
 };
@@ -466,15 +471,19 @@ private:
         return false;
     }
 
-    bool parse_value(JsonValue& out, std::string& err) {
+    bool parse_value(JsonValue& out, std::string& err, unsigned depth = 0) {
         skip_ws();
         if (pos_ >= s_.size()) {
             err = "Unexpected end of JSON";
             return false;
         }
         const char ch = s_[pos_];
-        if (ch == '{') return parse_object(out, err);
-        if (ch == '[') return parse_array(out, err);
+        if (depth >= 64 && (ch == '{' || ch == '[')) {
+            err = "JSON exceeds the nesting limit";
+            return false;
+        }
+        if (ch == '{') return parse_object(out, err, depth + 1);
+        if (ch == '[') return parse_array(out, err, depth + 1);
         if (ch == '"') {
             std::string str;
             if (!parse_string(str, err)) return false;
@@ -531,23 +540,29 @@ private:
                     case 'r': out.push_back('\r'); break;
                     case 't': out.push_back('\t'); break;
                     case 'u': {
-                        if (pos_ + 4 > s_.size()) {
-                            err = "Invalid \\u escape";
-                            return false;
-                        }
-                        unsigned code = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            const char h = s_[pos_++];
-                            code <<= 4U;
-                            if (h >= '0' && h <= '9') code |= static_cast<unsigned>(h - '0');
-                            else if (h >= 'a' && h <= 'f') code |= static_cast<unsigned>(h - 'a' + 10);
-                            else if (h >= 'A' && h <= 'F') code |= static_cast<unsigned>(h - 'A' + 10);
-                            else {
-                                err = "Invalid hex digit in \\u escape";
-                                return false;
+                        auto code = parse_hex_quad();
+                        if (code && *code >= 0xD800U && *code <= 0xDBFFU &&
+                            s_.substr(pos_, 2) == "\\u") {
+                            pos_ += 2;
+                            const auto low = parse_hex_quad();
+                            if (low && *low >= 0xDC00U && *low <= 0xDFFFU) {
+                                *code = 0x10000U + ((*code - 0xD800U) << 10U) + (*low - 0xDC00U);
                             }
                         }
-                        out.push_back(static_cast<char>(code & 0xFFU));
+                        if (!code || (*code >= 0xD800U && *code <= 0xDFFFU)) {
+                            err = "Invalid JSON Unicode escape";
+                            return false;
+                        }
+                        if (*code <= 0x7FU) {
+                            out.push_back(static_cast<char>(*code));
+                        } else {
+                            const unsigned tail = *code <= 0x7FFU ? 1U : (*code <= 0xFFFFU ? 2U : 3U);
+                            const unsigned lead = tail == 1U ? 0xC0U : (tail == 2U ? 0xE0U : 0xF0U);
+                            out.push_back(static_cast<char>(lead | (*code >> (6U * tail))));
+                            for (unsigned i = tail; i > 0U; --i) {
+                                out.push_back(static_cast<char>(0x80U | ((*code >> (6U * (i - 1U))) & 0x3FU)));
+                            }
+                        }
                         break;
                     }
                     default:
@@ -555,6 +570,10 @@ private:
                         return false;
                 }
             } else {
+                if (static_cast<unsigned char>(c) < 0x20U) {
+                    err = "Unescaped control character in JSON string";
+                    return false;
+                }
                 out.push_back(c);
             }
         }
@@ -562,39 +581,53 @@ private:
         return false;
     }
 
+    std::optional<unsigned> parse_hex_quad() {
+        if (s_.size() - pos_ < 4U) return std::nullopt;
+        unsigned code = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char digit = s_[pos_++];
+            code <<= 4U;
+            if (digit >= '0' && digit <= '9') code |= static_cast<unsigned>(digit - '0');
+            else if (digit >= 'a' && digit <= 'f') code |= static_cast<unsigned>(digit - 'a' + 10);
+            else if (digit >= 'A' && digit <= 'F') code |= static_cast<unsigned>(digit - 'A' + 10);
+            else return std::nullopt;
+        }
+        return code;
+    }
+
     bool parse_number(JsonValue& out, std::string& err) {
+        const auto digit = [&] { return pos_ < s_.size() && s_[pos_] >= '0' && s_[pos_] <= '9'; };
+        const auto digits = [&] {
+            const auto start = pos_;
+            while (digit()) ++pos_;
+            return pos_ != start;
+        };
+        const auto invalid_number = [&] { err = "Invalid JSON number"; return false; };
         const std::size_t start = pos_;
-        bool is_neg = false;
+        const bool is_neg = s_[pos_] == '-';
+        if (is_neg) ++pos_;
+        if (!digit()) return invalid_number();
+        if (s_[pos_] == '0') {
+            ++pos_;
+            if (digit()) return invalid_number();
+        } else {
+            digits();
+        }
+
         bool is_float = false;
-        if (s_[pos_] == '-') {
-            is_neg = true;
-            ++pos_;
-        }
-        while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
-            ++pos_;
-        }
         if (pos_ < s_.size() && s_[pos_] == '.') {
             is_float = true;
             ++pos_;
-            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
-                ++pos_;
-            }
+            if (!digits()) return invalid_number();
         }
         if (pos_ < s_.size() && (s_[pos_] == 'e' || s_[pos_] == 'E')) {
             is_float = true;
             ++pos_;
-            if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) {
-                ++pos_;
-            }
-            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
-                ++pos_;
-            }
+            if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) ++pos_;
+            if (!digits()) return invalid_number();
         }
         const std::string token(s_.substr(start, pos_ - start));
-        if (token.empty() || token == "-") {
-            err = "Invalid JSON number";
-            return false;
-        }
+        errno = 0;
         char* end_ptr = nullptr;
         if (is_float) {
             const double val = std::strtod(token.c_str(), &end_ptr);
@@ -605,14 +638,14 @@ private:
             out.data = val;
         } else if (is_neg) {
             const long long val = std::strtoll(token.c_str(), &end_ptr, 10);
-            if (end_ptr != token.c_str() + token.size()) {
+            if (errno == ERANGE || end_ptr != token.c_str() + token.size()) {
                 err = "Invalid signed integer JSON number";
                 return false;
             }
             out.data = static_cast<std::int64_t>(val);
         } else {
             const unsigned long long val = std::strtoull(token.c_str(), &end_ptr, 10);
-            if (end_ptr != token.c_str() + token.size()) {
+            if (errno == ERANGE || end_ptr != token.c_str() + token.size()) {
                 err = "Invalid unsigned integer JSON number";
                 return false;
             }
@@ -621,7 +654,7 @@ private:
         return true;
     }
 
-    bool parse_array(JsonValue& out, std::string& err) {
+    bool parse_array(JsonValue& out, std::string& err, unsigned depth) {
         if (!consume('[')) {
             err = "Expected '['";
             return false;
@@ -635,7 +668,7 @@ private:
         }
         while (true) {
             JsonValue elem;
-            if (!parse_value(elem, err)) return false;
+            if (!parse_value(elem, err, depth)) return false;
             arr.push_back(std::move(elem));
             if (consume(']')) {
                 out.data = std::move(arr);
@@ -648,7 +681,7 @@ private:
         }
     }
 
-    bool parse_object(JsonValue& out, std::string& err) {
+    bool parse_object(JsonValue& out, std::string& err, unsigned depth) {
         if (!consume('{')) {
             err = "Expected '{'";
             return false;
@@ -669,7 +702,7 @@ private:
                 return false;
             }
             JsonValue val;
-            if (!parse_value(val, err)) return false;
+            if (!parse_value(val, err, depth)) return false;
             obj.insert_or_assign(std::move(key), std::move(val));
             if (consume('}')) {
                 out.data = std::move(obj);
@@ -1204,6 +1237,28 @@ bool deserialize_report_json_v1(std::string_view json_text,
         return false;
     }
 
+    const auto required = [&](const char* key, auto accessor) {
+        const auto* value = find_key(*obj, key);
+        if (value && (value->*accessor)()) return true;
+        error_out = std::string("Missing or invalid report field: ") + key;
+        return false;
+    };
+    for (const char* key : {"run_id", "suite", "profile", "status", "created_at_utc"}) {
+        if (!required(key, &JsonValue::as_str)) return false;
+    }
+    for (const char* key : {"created_at_epoch_s", "started_at_ns", "finished_at_ns"}) {
+        if (!required(key, &JsonValue::as_u64)) return false;
+    }
+    for (const char* key : {"build_info", "environment", "launch_context", "probes"}) {
+        if (!required(key, &JsonValue::as_obj)) return false;
+    }
+    for (const char* key : {"results", "inferences", "errors"}) {
+        if (!required(key, &JsonValue::as_arr)) return false;
+    }
+    if (get_str(*obj, "run_id").empty()) {
+        error_out = "Report run_id cannot be empty";
+        return false;
+    }
     BenchmarkReport rep{};
     rep.schema_version = ver;
     rep.run_id = get_str(*obj, "run_id");
@@ -1306,6 +1361,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
                     };
                     gpu::VulkanCapabilityReport caps{};
                     caps.available = get_bool(*vc, "available", false);
+                    caps.recorded_extension_count = get_u64(*vc, "extensions_count");
                     caps.init_result = get_opt_i32(*vc, "init_result").value_or(0);
                     if (const auto* fe_v = find_key(*vc, "fatal_error")) {
                         if (const auto* fe = fe_v->as_obj()) {
@@ -1451,7 +1507,14 @@ bool deserialize_report_json_v1(std::string_view json_text,
                 r.timing_method = get_str(*ro, "timing_method");
                 r.profile = parse_profile(get_str(*ro, "profile", "quick"));
                 r.workload_mode = get_str(*ro, "workload_mode");
-                r.thread_count = static_cast<std::uint32_t>(get_u64(*ro, "thread_count", 1ULL));
+                if (const auto* thread_count = find_key(*ro, "thread_count")) {
+                    const auto count = thread_count->as_u64();
+                    if (!count || *count == 0 || *count > std::numeric_limits<std::uint32_t>::max()) {
+                        error_out = "Result thread_count exceeds its range or has the wrong type";
+                        return false;
+                    }
+                    r.thread_count = static_cast<std::uint32_t>(*count);
+                }
                 r.target_core = get_opt_i32(*ro, "target_core");
                 r.comparable = get_bool(*ro, "comparable", false);
                 r.status = parse_subtest_status(get_str(*ro, "status", "FAILED"));
@@ -1610,9 +1673,13 @@ bool deserialize_report_json_v1(std::string_view json_text,
                     inf.label = get_str(*io, "label");
                     inf.from_working_set_bytes = get_u64(*io, "from_working_set_bytes", 0ULL);
                     inf.to_working_set_bytes = get_u64(*io, "to_working_set_bytes", 0ULL);
-                    inf.from_latency_ns = get_opt_double(*io, "from_latency_ns").value_or(0.0);
-                    inf.to_latency_ns = get_opt_double(*io, "to_latency_ns").value_or(0.0);
-                    inf.jump_ratio = get_opt_double(*io, "jump_ratio").value_or(0.0);
+                    const auto from = get_opt_double(*io, "from_latency_ns");
+                    const auto to = get_opt_double(*io, "to_latency_ns");
+                    const auto jump = get_opt_double(*io, "jump_ratio");
+                    if (!from || !to || !jump) continue;
+                    inf.from_latency_ns = *from;
+                    inf.to_latency_ns = *to;
+                    inf.jump_ratio = *jump;
                     inf.summary = get_str(*io, "summary");
                     rep.inferences.push_back(std::move(inf));
                 }

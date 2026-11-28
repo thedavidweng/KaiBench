@@ -110,6 +110,10 @@ int main(int argc, char* argv[]) {
         R_SUCCEEDED(framebufferMakeLinear(&fb))) {
         fb_open = (coord.acquire_ui_framebuffer() == kaibench::ui::CoexistenceStatus::Ok);
     }
+    if (!fb_open) {
+        if (win != nullptr) framebufferClose(&fb);
+        return 1;
+    }
 
     coord.begin_vulkan_offscreen(gpu_caps.init_result);
     kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
@@ -227,7 +231,7 @@ int main(int argc, char* argv[]) {
             reload_history(history_entries);
             const auto prog_done = runner.snapshot_progress();
             if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
-                app_state.cta_notice = "Cancelled (partial report saved)";
+                app_state.cta_notice = prog_done.last_report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)";
             } else if (!prog_done.last_report_path.empty()) {
                 app_state.cta_notice = "Saved: " + prog_done.last_report_path;
             } else {
@@ -239,8 +243,6 @@ int main(int argc, char* argv[]) {
             break;
         }
 
-        const bool freeze_for_timing = is_running_now && runner.in_timed_slice();
-
         if (!is_running_now) {
             ++frame_counter;
             if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
@@ -250,7 +252,8 @@ int main(int argc, char* argv[]) {
 
         kaibench::bench::RunnerProgress prog{};
         bool should_present = false;
-        if (fb_open && coord.can_present_ui() && !freeze_for_timing) {
+        auto presentation = runner.try_lock_presentation();
+        if (presentation && fb_open && coord.can_present_ui()) {
             if (!is_running_now) {
                 should_present = true;
             } else {
@@ -284,6 +287,7 @@ int main(int argc, char* argv[]) {
             }
             framebufferEnd(&fb);
         } else if (is_running_now) {
+            if (presentation) presentation.unlock();
             // Yield 10 ms instead of spinning at 100% CPU while VSync presentation is paused.
             svcSleepThread(10'000'000ULL);
         }

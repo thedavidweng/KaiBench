@@ -45,6 +45,7 @@ std::string format_driver_summary(const SystemProbeSnapshot& p) {
         if (!c.driver_info.empty()) {
             s += " " + c.driver_info;
         }
+        s += " v" + std::to_string(c.driver_version);
         if (!c.device_name.empty()) {
             s += " (" + c.device_name + ")";
         }
@@ -360,6 +361,16 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         const double ratio = (item.direction == MetricDirection::LowerIsBetter) ? (vb / va) : (va / vb);
         const double raw_pct = ((va - vb) / vb) * 100.0;
         const double gain_pct = (ratio - 1.0) * 100.0;
+
+        if (!std::isfinite(delta) || !std::isfinite(ratio) ||
+            !std::isfinite(raw_pct) || !std::isfinite(gain_pct)) {
+            item.status = ComparisonStatus::Incomparable;
+            item.mismatch_reasons.push_back("Non-finite comparison");
+            item.summary_line = "INCOMPARABLE (Non-finite comparison)";
+            ++cmp.incomparable_count;
+            cmp.items.push_back(std::move(item));
+            continue;
+        }
 
         item.status = ComparisonStatus::Comparable;
         item.signed_delta = delta;

@@ -415,6 +415,11 @@ std::string format_vk_result(std::int32_t vk_result) {
         case -11: name = "VK_ERROR_FORMAT_NOT_SUPPORTED"; break;
         case -12: name = "VK_ERROR_FRAGMENTED_POOL"; break;
         case -13: name = "VK_ERROR_UNKNOWN"; break;
+        case -1000069000: name = "VK_ERROR_OUT_OF_POOL_MEMORY"; break;
+        case -1000072003: name = "VK_ERROR_INVALID_EXTERNAL_HANDLE"; break;
+        case -1000161000: name = "VK_ERROR_FRAGMENTATION"; break;
+        case -1000255000: name = "VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT"; break;
+        case -1000257000: name = "VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS"; break;
         default: break;
     }
     if (name != nullptr) {

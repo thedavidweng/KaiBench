@@ -121,6 +121,30 @@ KB_TEST(report_store_handles_missing_directory_cleanly) {
     KB_EXPECT_EQ(cleared.removed_count, 0U);
 }
 
+KB_TEST(report_store_preserves_existing_entries_and_encodes_distinct_ids) {
+    const auto dir = std::filesystem::temp_directory_path() / "kaibench-report-commit-test";
+    std::filesystem::remove_all(dir);
+    BenchmarkReport first{};
+    first.run_id = "fixture-a.b";
+    first.status = RunStatus::Completed;
+    const auto original = write_report_atomic(dir.string(), first);
+    KB_EXPECT_TRUE(original.ok);
+
+    BenchmarkReport other = first;
+    other.run_id = "fixture-a_b";
+    const auto second = write_report_atomic(dir.string(), other);
+    KB_EXPECT_TRUE(second.ok);
+    KB_EXPECT_TRUE(second.final_path != original.final_path);
+
+    first.status = RunStatus::Cancelled;
+    KB_EXPECT_FALSE(write_report_atomic(dir.string(), first).ok);
+    BenchmarkReport saved{};
+    std::string error;
+    KB_EXPECT_TRUE(read_report_file(original.final_path, saved, error));
+    KB_EXPECT_EQ(saved.status, RunStatus::Completed);
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {

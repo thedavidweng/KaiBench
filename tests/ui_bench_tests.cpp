@@ -334,18 +334,10 @@ KB_TEST(memory_detail_rows_and_chart_render_bandwidth_latency_and_skip) {
     state.focus_zone = FocusZone::Content;
     render_app_frame(canvas, state, snap, nullptr, &rep);
 
-    bool found_green_bar = false;
-    bool found_warn_skip_bar = false;
-    // Chart logical region x=180..610, y=155..214 -> physical x=360..1220, y=310..428
-    for (int py = 310; py < 428; ++py) {
-        for (int px = 360; px < 1220; ++px) {
-            const std::uint32_t c = pixels[static_cast<std::size_t>(py) * kW + px];
-            if (c == pal::kContextDotGreen.to_abgr8888()) found_green_bar = true;
-            if (c == pal::kContextDotWarn.to_abgr8888()) found_warn_skip_bar = true;
-        }
-    }
-    KB_EXPECT_TRUE(found_green_bar);
-    KB_EXPECT_TRUE(found_warn_skip_bar);
+    // Interior pixels near the baseline, below the labels for the measured and skipped bars.
+    const auto pixel_at = [&](int x, int y) { return pixels[static_cast<std::size_t>(2 * y) * kW + 2 * x]; };
+    KB_EXPECT_EQ(pixel_at(256, 198), pal::kContextDotGreen.to_abgr8888());
+    KB_EXPECT_EQ(pixel_at(536, 198), pal::kContextDotWarn.to_abgr8888());
 }
 
 }  // namespace

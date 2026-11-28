@@ -587,6 +587,12 @@ void AppState::apply_touch(const TouchInput& touch) {
                 touch_drag_last_y = touch.y_logical;
             }
         }
+        if (active_page == PageId::History && history_view_mode == HistoryViewMode::List &&
+            content_scroll < history_run_ids.size()) {
+            const auto last_visible = std::min(history_run_ids.size() - 1U,
+                                               content_scroll + kMaxVisibleHistoryRows - 1U);
+            history_cursor = std::clamp(history_cursor, content_scroll, last_visible);
+        }
         return;
     }
 

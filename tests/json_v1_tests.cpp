@@ -329,6 +329,30 @@ KB_TEST(all_p0_workloads_emit_canonical_units_accepted_by_schema) {
     }
 }
 
+KB_TEST(json_checks_required_fields_number_grammar_and_unicode) {
+    BenchmarkReport parsed{};
+    std::string error;
+    KB_EXPECT_FALSE(deserialize_report_json_v1(R"({"schema_version":"1.0","run_id":"fixture"})", parsed, error));
+    BenchmarkReport fixture{};
+    fixture.run_id = "fixture";
+    auto json = serialize_report_json_v1(fixture);
+    const auto replace = [&](std::string_view from, std::string_view to) {
+        auto mutated = json;
+        const auto pos = mutated.find(from);
+        KB_EXPECT_TRUE(pos != std::string::npos);
+        mutated.replace(pos, from.size(), to);
+        return mutated;
+    };
+    for (const std::string_view number : {"01", "0.", "1e+", "18446744073709551616", "-9223372036854775809"}) {
+        const auto invalid = replace(R"("started_at_ns": 0)", std::string(R"("started_at_ns": )") + std::string(number));
+        KB_EXPECT_FALSE(deserialize_report_json_v1(invalid, parsed, error));
+    }
+    const auto escaped = replace(R"("fixture")", R"("\u03a9\ud83d\ude00")");
+    KB_EXPECT_TRUE(deserialize_report_json_v1(escaped, parsed, error));
+    KB_EXPECT_EQ(parsed.run_id, "\xCE\xA9\xF0\x9F\x98\x80");
+    KB_EXPECT_FALSE(deserialize_report_json_v1(std::string(65, '[') + std::string(65, ']'), parsed, error));
+}
+
 }  // namespace
 
 int main() {

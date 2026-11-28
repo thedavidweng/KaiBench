@@ -51,14 +51,25 @@ if len(nro_bytes) < 0x18 or nro_bytes[0x10:0x14] != b"NRO0":
     raise SystemExit(f"Invalid NRO magic in {nro}: expected NRO0 at offset 0x10")
 
 sums_path = root / "SHA256SUMS"
+required_payloads = {
+    "sdmc/switch/KaiBench/KaiBench.nro", "README.md", "THIRD_PARTY_LICENSES.md",
+    "provenance/dependencies.json", "provenance/release-status.json",
+}
+verified = set()
 for line in sums_path.read_text(encoding="utf-8").splitlines():
     if not line.strip():
         continue
     expected_hash, rel_path = line.split(None, 1)
     rel_path = rel_path.lstrip("./")
+    if rel_path not in required_payloads or rel_path in verified:
+        raise SystemExit(f"Unexpected or duplicate checksum entry: {rel_path}")
+    verified.add(rel_path)
     actual_hash = hashlib.sha256((root / rel_path).read_bytes()).hexdigest()
     if actual_hash != expected_hash:
         raise SystemExit(f"SHA256 mismatch for {rel_path}: {actual_hash} != {expected_hash}")
+
+if verified != required_payloads:
+    raise SystemExit(f"Missing checksums: {sorted(required_payloads - verified)}")
 
 json.loads((root / "provenance" / "dependencies.json").read_text(encoding="utf-8"))
 rel_status = json.loads((root / "provenance" / "release-status.json").read_text(encoding="utf-8"))

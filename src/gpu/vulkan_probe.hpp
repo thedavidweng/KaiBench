@@ -106,6 +106,7 @@ struct VulkanCapabilityReport {
     std::vector<VulkanMemoryHeapInfo> memory_heaps{};
     std::vector<VulkanMemoryTypeInfo> memory_types{};
     std::vector<std::string> extensions{};
+    std::uint64_t recorded_extension_count{0};
     std::vector<VulkanErrorRecord> sub_errors{};
 };
 

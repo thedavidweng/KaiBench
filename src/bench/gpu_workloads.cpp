@@ -231,7 +231,7 @@ SliceExecution run_gpu_graphics_slice(PreparedWorkload& base,
     exec.ok = true;
     exec.work_completed = st.work_count;
     exec.actual_digest = "gpu_gfx_ok";
-    exec.measured_duration_ns = (measured_ns > 0ULL) ? measured_ns : 1ULL;
+    exec.measured_duration_ns = measured_ns;
     exec.timing_method = timing_method;
     exec.cpu_submit_ns = cpu_sub_med;
     exec.frame_durations_ns = gres.frame_gpu_ns;
@@ -1393,10 +1393,15 @@ std::uint16_t float32_to_fp16_bits(float v) noexcept {
         }
         return static_cast<std::uint16_t>(res);
     }
-    if (exp >= -24) {  // Subnormal binary16
+    if (exp >= -25) {  // Subnormal binary16 and its rounding boundary
         mant |= 0x800000U;
         const std::uint32_t shift = static_cast<std::uint32_t>(-14 - exp + 13);
-        const std::uint32_t sub = mant >> shift;
+        std::uint32_t sub = mant >> shift;
+        const std::uint32_t half = 1U << (shift - 1U);
+        const std::uint32_t remainder = mant & ((1U << shift) - 1U);
+        if (remainder > half || (remainder == half && (sub & 1U) != 0U)) {
+            ++sub;
+        }
         return static_cast<std::uint16_t>(sign | sub);
     }
     return static_cast<std::uint16_t>(sign);

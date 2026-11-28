@@ -33,6 +33,6 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 
 In-app comparison (`src/report/comparison.cpp`) requires exact matches on:
 
-`test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count`.
+`test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count`. Both runs may use different thread counts when `workload_mode` is `max_permitted_cores`.
 
 Sample fixtures conforming to this schema are stored in [`../verification/fixtures/`](../verification/fixtures/).

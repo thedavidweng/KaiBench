@@ -141,6 +141,7 @@ KB_TEST(quick_and_standard_memory_suites_cover_bandwidth_and_sweep_with_validati
         }
         if (w.spec.test_id == "mem.latency.64m") {
             saw_64m = true;
+            KB_EXPECT_TRUE(w.spec.work_count >= w.spec.memory_meta->working_set_bytes / 64U);
             KB_EXPECT_EQ(w.spec.unit, "ns");
             KB_EXPECT_TRUE(static_cast<bool>(w.run_control_slice));
         }

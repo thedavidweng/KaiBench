@@ -356,10 +356,28 @@ void draw_progress_view(Canvas& canvas,
                        true);
 }
 
+const bench::BenchmarkReport* report_for_suite(
+    std::string_view suite, const bench::BenchmarkReport* latest,
+    const std::vector<report::SavedReportEntry>* history) {
+    const auto applies = [&](const bench::BenchmarkReport& report) {
+        return report.suite == suite || report.suite == "full" ||
+               std::any_of(report.results.begin(), report.results.end(),
+                           [&](const bench::WorkloadResult& row) { return row.suite == suite; });
+    };
+    if (latest && applies(*latest)) return latest;
+    if (history) {
+        for (const auto& entry : *history) {
+            if (applies(entry.report)) return &entry.report;
+        }
+    }
+    return nullptr;
+}
+
 void draw_overview_page(Canvas& canvas,
                         AppState& state,
                         const platform::SystemProbeSnapshot& snap,
-                        const bench::BenchmarkReport* latest_report) {
+                        const bench::BenchmarkReport* latest_report,
+                        const std::vector<report::SavedReportEntry>* history) {
     using namespace palette;
     state.max_content_scroll = 0U;
 
@@ -397,10 +415,12 @@ void draw_overview_page(Canvas& canvas,
         "Multi-Core",
         "GPU Vulkan",
     };
+    const auto* cpu_report = report_for_suite("cpu", latest_report, history);
+    const auto* gpu_report = report_for_suite("gpu", latest_report, history);
     const std::array<OverviewCardDisplay, 3> cards = {
-        derive_cpu_card(latest_report, /*multi_core=*/false),
-        derive_cpu_card(latest_report, /*multi_core=*/true),
-        derive_gpu_card(latest_report, snap),
+        derive_cpu_card(cpu_report, /*multi_core=*/false),
+        derive_cpu_card(cpu_report, /*multi_core=*/true),
+        derive_gpu_card(gpu_report, snap),
     };
     for (std::size_t i = 0; i < kCardTitles.size(); ++i) {
         const std::int32_t card_x = kContentX + static_cast<std::int32_t>(i) * 151;
@@ -664,7 +684,7 @@ void draw_gpu_page(Canvas& canvas,
         }
     }
     const std::string subtitle =
-        "Offscreen graphics & compute \xC2\xB7 Timing: " + timing_badge;
+        "Offscreen graphics & compute \xC2\xB7 Compute timing: " + timing_badge;
     draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
 
     const bool quick_focused =
@@ -1019,8 +1039,8 @@ std::vector<InfoRow> build_memory_result_rows(const platform::SystemProbeSnapsho
             false});
         const auto avail = bench::compute_available_memory_bytes(snap);
         rows.push_back(InfoRow{
-            "Available Ceiling",
-            avail.has_value() ? platform::format_bytes_mib(*avail) + " (32 MiB margin)"
+            "Available Before Reserve",
+            avail.has_value() ? platform::format_bytes_mib(*avail) + " (32 MiB reserve)"
                               : "Unavailable (no memory probe)",
             !avail.has_value(),
             false});
@@ -1102,7 +1122,7 @@ std::vector<InfoRow> build_gpu_result_rows(const platform::SystemProbeSnapshot& 
                 msg += " (" + caps.fatal_error->reason + ")";
             }
             rows.push_back(InfoRow{"Vulkan Status", msg, true, false});
-            rows.push_back(InfoRow{"Timing Method", "[unavailable] (no Vulkan device)", true, false});
+            rows.push_back(InfoRow{"Compute Timing", "[unavailable] (no Vulkan device)", true, false});
         } else {
             std::string dev = caps.device_name.empty() ? "OunceVK Device" : caps.device_name;
             dev += " (" + std::string(gpu::vulkan_device_type_label(caps.device_type)) +
@@ -1125,16 +1145,17 @@ std::vector<InfoRow> build_gpu_result_rows(const platform::SystemProbeSnapshot& 
                               "[vk_timestamp] validBits=%u period=%.2f ns",
                               caps.timestamp_valid_bits,
                               static_cast<double>(caps.timestamp_period_ns));
-                rows.push_back(InfoRow{"Timing Method", ts_buf, false, true});
+                rows.push_back(InfoRow{"Compute Timing", ts_buf, false, true});
             } else {
                 rows.push_back(InfoRow{
-                    "Timing Method",
+                    "Compute Timing",
                     "[wall_clock_fence] (timestamps unavailable \xE2\x80\x94 separate group)",
                     true,
                     false,
                 });
             }
 
+            rows.push_back(InfoRow{"Graphics Timing", caps.graphics_recommended_timing_method, false, false});
             for (const auto& h : caps.memory_heaps) {
                 std::string lbl = "Heap " + std::to_string(h.heap_index) +
                                   (h.is_device_local ? " (DevLocal)" : " (Host)");
@@ -1189,7 +1210,7 @@ std::vector<InfoRow> build_gpu_result_rows(const platform::SystemProbeSnapshot& 
             snap.vulkan_available,
         });
         rows.push_back(InfoRow{
-            "Timing Method",
+            "Compute Timing",
             snap.vulkan_available ? "[wall_clock_fence]" : "[unavailable]",
             true,
             false,
@@ -1510,12 +1531,13 @@ std::vector<InfoRow> build_comparison_rows(const report::ReportComparison& cmp) 
     }
     for (const auto& item : cmp.items) {
         const bool comparable = (item.status == report::ComparisonStatus::Comparable);
-        rows.push_back(InfoRow{
-            item.display_name,
-            item.summary_line,
-            !comparable,
-            comparable,
-        });
+        const auto summary_split = comparable ? item.summary_line.rfind(" | ") : std::string::npos;
+        if (summary_split == std::string::npos) {
+            rows.push_back(InfoRow{item.display_name, item.summary_line, !comparable, comparable});
+        } else {
+            rows.push_back(InfoRow{item.display_name, item.summary_line.substr(0, summary_split), false, true});
+            rows.push_back(InfoRow{"Ratio / Direction", item.summary_line.substr(summary_split + 3U), false, true});
+        }
     }
     return rows;
 }
@@ -1563,16 +1585,16 @@ void render_app_frame(Canvas& canvas,
 
     switch (state.active_page) {
         case PageId::Overview:
-            draw_overview_page(canvas, state, snap, latest_report);
+            draw_overview_page(canvas, state, snap, latest_report, history_entries);
             break;
         case PageId::Cpu:
-            draw_cpu_page(canvas, state, snap, latest_report);
+            draw_cpu_page(canvas, state, snap, report_for_suite("cpu", latest_report, history_entries));
             break;
         case PageId::Gpu:
-            draw_gpu_page(canvas, state, snap, latest_report);
+            draw_gpu_page(canvas, state, snap, report_for_suite("gpu", latest_report, history_entries));
             break;
         case PageId::Memory:
-            draw_memory_page(canvas, state, snap, latest_report);
+            draw_memory_page(canvas, state, snap, report_for_suite("memory", latest_report, history_entries));
             break;
         case PageId::Storage: {
             const auto rows = build_storage_placeholder_rows();

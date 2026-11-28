@@ -240,7 +240,7 @@ KB_TEST(history_list_selection_comparison_navigation_and_scoped_clear_confirm_wo
     bool saw_incomparable_gpu = false;
     bool saw_partial_note = false;
     for (const auto& r : cmp_rows) {
-        if (r.label == "Pointer Chase 16 MiB" &&
+        if (r.label == "Ratio / Direction" &&
             r.value.find("lower is better") != std::string::npos &&
             r.value.find("2.00x") != std::string::npos) {
             saw_lower_is_better = true;
@@ -354,10 +354,11 @@ KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fa
 
     const auto storage_rows = build_storage_placeholder_rows();
     KB_EXPECT_TRUE(storage_rows.size() >= 2U);
+    KB_EXPECT_TRUE(storage_rows[0].value.find("Not implemented") != std::string::npos);
+    KB_EXPECT_TRUE(storage_rows[1].value.find("Not implemented") != std::string::npos);
     for (const auto& r : storage_rows) {
         KB_EXPECT_TRUE(r.value.find("MiB/s") == std::string::npos);
-        KB_EXPECT_TRUE(r.value.find("IOPS") == std::string::npos ||
-                       r.label.find("IOPS") != std::string::npos);
+        KB_EXPECT_TRUE(r.value.find("IOPS") == std::string::npos);
     }
 
     const auto stress_rows = build_stress_test_placeholder_rows(snap);

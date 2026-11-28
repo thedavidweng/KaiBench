@@ -117,15 +117,20 @@ KB_TEST(cross_context_comparison_computes_throughput_and_reversed_latency_ratios
     KB_EXPECT_TRUE(fp32 != nullptr);
     KB_EXPECT_EQ(fp32->status, ComparisonStatus::Comparable);
     KB_EXPECT_EQ(fp32->direction, MetricDirection::HigherIsBetter);
+    KB_EXPECT_TRUE(fp32->signed_delta.has_value());
     KB_EXPECT_TRUE(std::abs(*fp32->signed_delta - 10.0) < 1e-6);
+    KB_EXPECT_TRUE(fp32->b_normalized_ratio.has_value());
     KB_EXPECT_TRUE(std::abs(*fp32->b_normalized_ratio - 2.0) < 1e-6);
+    KB_EXPECT_TRUE(fp32->normalized_gain_percent.has_value());
     KB_EXPECT_TRUE(std::abs(*fp32->normalized_gain_percent - 100.0) < 1e-6);
 
     const auto* lat = find_item(cmp, "mem.latency.16m");
     KB_EXPECT_TRUE(lat != nullptr);
     KB_EXPECT_EQ(lat->status, ComparisonStatus::Comparable);
     KB_EXPECT_EQ(lat->direction, MetricDirection::LowerIsBetter);
+    KB_EXPECT_TRUE(lat->signed_delta.has_value());
     KB_EXPECT_TRUE(std::abs(*lat->signed_delta - (-50.0)) < 1e-6);
+    KB_EXPECT_TRUE(lat->b_normalized_ratio.has_value());
     KB_EXPECT_TRUE(std::abs(*lat->b_normalized_ratio - 2.0) < 1e-6);
     KB_EXPECT_TRUE(lat->summary_line.find("lower is better") != std::string::npos);
 

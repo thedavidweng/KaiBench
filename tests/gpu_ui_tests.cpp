@@ -139,7 +139,7 @@ KB_TEST(gpu_detail_rows_distinguish_heap_capacity_budget_usage_timing_and_vk_err
                 r.value.find("Unified") != std::string::npos) {
                 saw_heap_distinction = true;
             }
-            if (r.label == "Timing Method" &&
+            if (r.label == "Compute Timing" &&
                 r.value.find("wall_clock_fence") != std::string::npos) {
                 saw_timing_badge = true;
             }
@@ -159,13 +159,16 @@ KB_TEST(gpu_detail_rows_distinguish_heap_capacity_budget_usage_timing_and_vk_err
         const auto snap = make_gpu_probe_snapshot(/*vk_ok=*/false, /*timestamps_ok=*/false);
         const auto rows = build_gpu_result_rows(snap, nullptr);
         bool saw_vk_error = false;
+        bool saw_no_fallback = false;
         for (const auto& r : rows) {
+            saw_no_fallback |= r.value.find("no CPU fallback") != std::string::npos;
             if (r.value.find("VK_ERROR_INITIALIZATION_FAILED") != std::string::npos ||
                 r.value.find("-3") != std::string::npos) {
                 saw_vk_error = true;
             }
         }
         KB_EXPECT_TRUE(saw_vk_error);
+        KB_EXPECT_TRUE(saw_no_fallback);
     }
 }
 
@@ -180,7 +183,7 @@ KB_TEST(gpu_page_and_progress_view_render_cleanly_at_1280x720) {
     const auto snap = make_gpu_probe_snapshot(true, true);
 
     render_app_frame(canvas, state, snap, nullptr, nullptr);
-    KB_EXPECT_TRUE(state.max_content_scroll > 0U || true);
+    KB_EXPECT_TRUE(state.max_content_scroll > 0U);
     KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
 
     // Progress view for GPU suite

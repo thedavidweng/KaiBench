@@ -3,7 +3,7 @@
   "audit_date": "2026-11-27",
   "toolchain": {
     "container_image": "ounce-devkit:latest",
-    "container_digest": "sha256:73b3c839dad66030d90bf43c41f8a495e33a24707593",
+    "container_digest": "sha256:73b3c839dad66030d90bf43c41fa6405cc956726dad109df17c4aa220a70acff",
     "compiler": "aarch64-none-elf-g++ (GCC 15.2.0)",
     "cpu_flags": "-mcpu=cortex-a78c+crypto -mtp=soft -ftls-model=local-exec",
     "cmake_toolchain_file": "/opt/devkitpro/libounce/cmake/Switch2.cmake"

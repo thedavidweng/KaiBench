@@ -71,7 +71,7 @@ public:
     bool corrupt_output{false};
     bool alternate_fallback_timing{false};
     int sleep_ms_per_frame{0};
-    int execute_count{0};
+    std::atomic<int> execute_count{0};
     std::vector<std::pair<std::uint32_t, std::uint32_t>> observed_resolutions{};
 
     const VulkanCapabilityReport& capabilities() const noexcept override { return caps_; }
@@ -298,7 +298,7 @@ KB_TEST(graphics_vk_timestamp_vs_wall_clock_fence_are_not_comparable) {
         KB_EXPECT_TRUE(are_workloads_comparable(ts_rep.results[i], ts_rep.results[i]));
     }
 
-    // Any fallback frame/slice within a subtest must lock the entire subtest to wall_clock_fence
+    // Every frame in a slice uses the same method, and mixed slices cannot aggregate.
     KB_EXPECT_EQ(merge_gpu_timing_methods("vk_timestamp", "wall_clock_fence"), "wall_clock_fence");
     KB_EXPECT_EQ(merge_gpu_timing_methods("wall_clock_fence", "vk_timestamp"), "wall_clock_fence");
     KB_EXPECT_EQ(merge_gpu_timing_methods("vk_timestamp", "vk_timestamp"), "vk_timestamp");
@@ -306,9 +306,12 @@ KB_TEST(graphics_vk_timestamp_vs_wall_clock_fence_are_not_comparable) {
     auto mixed_backend = std::make_shared<FakeGpuGraphicsBackend>(make_gfx_caps(true, true));
     mixed_backend->alternate_fallback_timing = true;
     const BenchmarkReport mixed_rep = run_gfx(mixed_backend, snap, RunProfile::Quick);
-    KB_EXPECT_EQ(mixed_rep.status, RunStatus::Completed);
+    KB_EXPECT_EQ(mixed_rep.status, RunStatus::Partial);
+    KB_EXPECT_EQ(mixed_rep.results.size(), 5U);
     for (std::size_t i = 0; i < 4U; ++i) {
-        KB_EXPECT_EQ(mixed_rep.results[i].timing_method, "wall_clock_fence");
+        KB_EXPECT_FALSE(mixed_rep.results[i].comparable);
+        KB_EXPECT_TRUE(mixed_rep.results[i].error.has_value());
+        KB_EXPECT_EQ(mixed_rep.results[i].error->code, "TIMING_METHOD_CHANGED");
         KB_EXPECT_FALSE(are_workloads_comparable(ts_rep.results[i], mixed_rep.results[i]));
     }
 }
@@ -343,6 +346,7 @@ KB_TEST(graphics_low_memory_skips_1080p_without_downsizing_resolution) {
     const BenchmarkReport std_rep = run_gfx(backend_std, snap, RunProfile::Standard);
     KB_EXPECT_EQ(std_rep.status, RunStatus::Failed);
     KB_EXPECT_EQ(backend_std->execute_count, 0);
+    KB_EXPECT_EQ(std_rep.results.size(), 5U);
     for (const auto& r : std_rep.results) {
         KB_EXPECT_EQ(r.status, SubtestStatus::SkippedInsufficientMemory);
         KB_EXPECT_EQ(r.resolution, std::optional<std::string>("1920x1080"));
@@ -370,7 +374,9 @@ KB_TEST(graphics_cancel_responds_within_one_second_and_corrupt_readback_fails_va
 
         RunConfig cfg{RunProfile::Quick, "gpu", "", "gfx-cancel", false};
         KB_EXPECT_TRUE(runner.start(cfg, make_probe_snap(), hooks));
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        KB_EXPECT_TRUE(kaibench::test::wait_until([&] {
+            return backend->execute_count.load(std::memory_order_acquire) > 0;
+        }, std::chrono::seconds(5)));
 
         const auto t0 = std::chrono::steady_clock::now();
         runner.request_cancel();
@@ -389,6 +395,7 @@ KB_TEST(graphics_cancel_responds_within_one_second_and_corrupt_readback_fails_va
         backend->corrupt_output = true;
         const BenchmarkReport rep = run_gfx(backend, make_probe_snap(), RunProfile::Quick);
         KB_EXPECT_EQ(rep.status, RunStatus::Failed);
+        KB_EXPECT_EQ(rep.results.size(), 5U);
         for (const auto& r : rep.results) {
             KB_EXPECT_EQ(r.status, SubtestStatus::Failed);
             KB_EXPECT_FALSE(r.validation.passed);
@@ -401,6 +408,7 @@ KB_TEST(graphics_cancel_responds_within_one_second_and_corrupt_readback_fails_va
         auto backend = std::make_shared<FakeGpuGraphicsBackend>(make_gfx_caps(false, false, -3));
         const BenchmarkReport rep = run_gfx(backend, make_probe_snap(), RunProfile::Quick);
         KB_EXPECT_EQ(rep.status, RunStatus::Failed);
+        KB_EXPECT_EQ(rep.results.size(), 5U);
         KB_EXPECT_EQ(backend->execute_count, 0);
         for (const auto& r : rep.results) {
             KB_EXPECT_EQ(r.status, SubtestStatus::Unsupported);

@@ -24,13 +24,13 @@ else
         -v "${ROOT_DIR}:/work" \
         -w /work \
         "${DOCKER_IMAGE}" \
-        bash -lc "set -euo pipefail
+        bash -c 'set -euo pipefail
             . /opt/devkitpro/switch2vars.sh
             /work/scripts/compile-shaders.sh --check
-            cmake -S /work -B /work/${BUILD_DIR} -G Ninja \
+            cmake -S /work -B "$1" -G Ninja \
                 -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
                 -DKAIBENCH_BUILD_TESTS=OFF
-            cmake --build /work/${BUILD_DIR}"
+            cmake --build "$1"' bash "/work/${BUILD_DIR}"
 fi
 
 test -f "${ROOT_DIR}/${BUILD_DIR}/KaiBench.nro"

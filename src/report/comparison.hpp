@@ -89,7 +89,7 @@ struct ReportComparison {
 [[nodiscard]] MetricDirection metric_direction_for_unit(const std::string& unit) noexcept;
 [[nodiscard]] const char* experiment_class_label(ComparisonExperimentClass c) noexcept;
 
-/// Compares Run A against Run B (B is the normalization denominator) under strict comparability rules.
+/// Compares Run A against Run B (B is the reference run) under strict comparability rules.
 [[nodiscard]] ReportComparison compare_reports(const bench::BenchmarkReport& report_a,
                                                const bench::BenchmarkReport& report_b);
 

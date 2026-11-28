@@ -37,6 +37,7 @@ void maybe_dump_ppm(const std::string& name,
     std::filesystem::create_directories(out_dir);
     const std::filesystem::path path = out_dir / (name + ".ppm");
     std::ofstream ofs(path, std::ios::binary);
+    if (!ofs) throw std::runtime_error("Cannot open screenshot " + path.string());
     ofs << "P6\n" << width << " " << height << "\n255\n";
     for (const std::uint32_t abgr : pixels) {
         const char rgb[3] = {
@@ -46,6 +47,8 @@ void maybe_dump_ppm(const std::string& name,
         };
         ofs.write(rgb, 3);
     }
+    ofs.close();
+    if (!ofs) throw std::runtime_error("Cannot write screenshot " + path.string());
 }
 
 SystemProbeSnapshot make_ns2_probe_snapshot(OperationMode op_mode, bool vk_ok) {

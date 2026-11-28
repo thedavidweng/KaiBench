@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #if defined(KAIBENCH_TARGET_NS2)
@@ -114,6 +115,13 @@ public:
             };
         }
 
+        if (!caps_.selected_compute_queue_family || params.workgroup_size_x != 64U) {
+            return handle_vk_failure(VK_ERROR_FEATURE_NOT_PRESENT, "compute queue or workgroup size", fallback_method);
+        }
+        if (const VkResult pending = poll_pending_submission(); pending != VK_SUCCESS) {
+            return handle_vk_failure(pending, "Previous Vulkan submission", fallback_method);
+        }
+
         if (const auto err = ensure_initialized()) {
             return GpuDispatchResult{
                 false,
@@ -207,7 +215,7 @@ public:
         }
 
         const std::uint32_t passes = (params.passes == 0U) ? 1U : params.passes;
-        const std::uint32_t wg = params.workgroup_size_x == 0U ? 64U : params.workgroup_size_x;
+        const std::uint32_t wg = params.workgroup_size_x;
         const std::uint32_t groups_x = (params.element_count + wg - 1U) / wg;
 
         vkCmdBindPipeline(cmd_buf_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -289,7 +297,8 @@ public:
             return handle_vk_failure(rc, "vkQueueSubmit", fallback_method);
         }
 
-        const VkResult wait_rc = wait_fence_bounded(params.fence_timeout_ns, cancel_flag);
+        pending_fence_ = fence_;
+        const VkResult wait_rc = wait_fence_bounded(std::min<std::uint64_t>(params.fence_timeout_ns, 500'000'000ULL), cancel_flag);
         const std::uint64_t t_fence = monotonic_now_ns();
         if (wait_rc == VK_TIMEOUT) {
             return GpuDispatchResult{
@@ -313,7 +322,7 @@ public:
             return handle_vk_failure(wait_rc, "vkWaitForFences", fallback_method);
         }
 
-        std::uint64_t duration_ns = (t_fence > t_submit) ? (t_fence - t_submit) : 1ULL;
+        std::uint64_t duration_ns = (t_fence > t_submit) ? (t_fence - t_submit) : 0ULL;
         std::string used_method = "wall_clock_fence";
 
         if (use_ts) {
@@ -385,7 +394,7 @@ public:
             r.device_lost = (rc == VK_ERROR_DEVICE_LOST);
             r.timed_out = (rc == VK_TIMEOUT);
             r.unsupported = unsupported;
-            r.insufficient_memory = oom;
+            r.insufficient_memory = oom || is_vulkan_oom_result(r.vk_result);
             r.required_bytes = params.required_bytes;
             r.timing_method = fallback_method;
             r.color_format = "R8G8B8A8_UNORM";
@@ -414,6 +423,9 @@ public:
             return make_gfx_err(VK_ERROR_DEVICE_LOST, "vkDevice", "Previous Vulkan device loss");
         }
 
+        if (const VkResult pending = poll_pending_submission(); pending != VK_SUCCESS) {
+            return make_gfx_err(pending, "vkGetFenceStatus", "Previous Vulkan submission is pending or failed");
+        }
         if (!caps_.selected_graphics_queue_family.has_value()) {
             return make_gfx_err(
                 VK_ERROR_INITIALIZATION_FAILED,
@@ -444,6 +456,7 @@ public:
         }
 
         if (const auto err = ensure_graphics_initialized()) {
+            release_graphics_init();
             return make_gfx_err(static_cast<VkResult>(err->vk_result), err->context.c_str(), err->reason);
         }
 
@@ -469,7 +482,8 @@ public:
         }
 
         const std::uint32_t frames = (params.frames_per_slice == 0U) ? 1U : params.frames_per_slice;
-        const bool use_ts = (caps_.graphics_timestamps_supported && gfx_query_pool_ != VK_NULL_HANDLE);
+        const bool use_ts = params.kind != GpuGraphicsWorkloadKind::DrawSubmission &&
+                            caps_.graphics_timestamps_supported && gfx_query_pool_ != VK_NULL_HANDLE;
 
         GpuGraphicsResult result{};
         result.color_format = "R8G8B8A8_UNORM";
@@ -478,12 +492,18 @@ public:
         result.frame_gpu_ns.reserve(frames);
         result.frame_cpu_submit_ns.reserve(frames);
 
+        std::vector<std::uint64_t> wall_frame_ns;
+        wall_frame_ns.reserve(frames);
+        const auto deadline = monotonic_now_ns() + std::min<std::uint64_t>(params.fence_timeout_ns, 500'000'000ULL);
         for (std::uint32_t frame_idx = 0U; frame_idx < frames; ++frame_idx) {
             if (cancel_flag.load(std::memory_order_acquire)) {
                 return make_gfx_err(VK_TIMEOUT, "cancel", "Cancelled during graphics slice");
             }
 
             const std::uint64_t t_cpu0 = monotonic_now_ns();
+            if (t_cpu0 >= deadline) {
+                return make_gfx_err(VK_TIMEOUT, "graphics slice", "Graphics slice exceeded its deadline");
+            }
             vkResetCommandBuffer(gfx_cmd_buf_, 0U);
             VkCommandBufferBeginInfo bi{};
             bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -555,19 +575,21 @@ public:
             if (rc != VK_SUCCESS) {
                 return make_gfx_err(rc, "vkQueueSubmit", "Graphics vkQueueSubmit failed");
             }
+            pending_fence_ = gfx_fence_;
 
-            const std::uint64_t cpu_submit_ns = (t_cpu1 > t_cpu0) ? (t_cpu1 - t_cpu0) : 1ULL;
+            const std::uint64_t cpu_submit_ns = (t_cpu1 > t_cpu0) ? (t_cpu1 - t_cpu0) : 0ULL;
 
-            const VkResult wait_rc = wait_fence_handle(gfx_fence_, params.fence_timeout_ns, cancel_flag);
+            const VkResult wait_rc = wait_fence_handle(gfx_fence_, t_cpu1 < deadline ? deadline - t_cpu1 : 0ULL, cancel_flag);
             const std::uint64_t t_fence = monotonic_now_ns();
-            if (wait_rc == VK_TIMEOUT) {
+            if (wait_rc == VK_TIMEOUT || (wait_rc == VK_SUCCESS && t_fence > deadline)) {
                 return make_gfx_err(VK_TIMEOUT, "vkWaitForFences", "Graphics fence wait timed out or cancelled");
             }
             if (wait_rc != VK_SUCCESS) {
                 return make_gfx_err(wait_rc, "vkWaitForFences", "Graphics fence wait failed");
             }
 
-            std::uint64_t gpu_ns = (t_fence > t_submit) ? (t_fence - t_submit) : 1ULL;
+            std::uint64_t gpu_ns = (t_fence > t_submit) ? (t_fence - t_submit) : 0ULL;
+            wall_frame_ns.push_back(gpu_ns);
             std::string frame_method = "wall_clock_fence";
             if (use_ts) {
                 std::uint64_t ts[2] = {0ULL, 0ULL};
@@ -596,9 +618,13 @@ public:
             result.timing_method = merge_gpu_timing_methods(result.timing_method, frame_method);
             result.frame_gpu_ns.push_back(gpu_ns);
             result.frame_cpu_submit_ns.push_back(cpu_submit_ns);
-            result.total_gpu_ns += gpu_ns;
             result.total_cpu_submit_ns += cpu_submit_ns;
         }
+
+        if (result.timing_method == "wall_clock_fence") {
+            result.frame_gpu_ns = std::move(wall_frame_ns);
+        }
+        for (const auto duration : result.frame_gpu_ns) result.total_gpu_ns += duration;
 
         // Read back offscreen color image outside timed window
         if (const auto err = download_color_image(params.width, params.height, out_rgba_bytes)) {
@@ -623,6 +649,10 @@ private:
     VkCommandPool cmd_pool_{VK_NULL_HANDLE};
     VkCommandBuffer cmd_buf_{VK_NULL_HANDLE};
     VkFence fence_{VK_NULL_HANDLE};
+    VkFence pending_fence_{VK_NULL_HANDLE};
+    VkBuffer deferred_staging_{VK_NULL_HANDLE};
+    VkDeviceMemory deferred_staging_memory_{VK_NULL_HANDLE};
+    bool release_assets_when_idle_{false};
     VkQueryPool query_pool_{VK_NULL_HANDLE};
 
     VkDescriptorSetLayout desc_layout_{VK_NULL_HANDLE};
@@ -739,11 +769,12 @@ private:
     }
 
     std::optional<std::uint64_t> reported_device_local_available() const noexcept {
-        for (const auto& h : caps_.memory_heaps) {
-            if (h.is_device_local && h.budget_bytes.has_value()) {
-                const std::uint64_t used = h.usage_bytes.value_or(0ULL);
-                return (*h.budget_bytes > used) ? (*h.budget_bytes - used) : 0ULL;
-            }
+        const bool reported = std::any_of(caps_.memory_heaps.begin(), caps_.memory_heaps.end(),
+            [](const auto& heap) { return heap.is_device_local && heap.budget_bytes.has_value(); });
+        if (reported) {
+            std::uint64_t available = 0;
+            (void)check_vulkan_device_memory_budget(caps_, 1, available);
+            return available;
         }
         return std::nullopt;
     }
@@ -1263,6 +1294,13 @@ private:
         vkUpdateDescriptorSets(device_, 4U, writes, 0U, nullptr);
     }
 
+    static void make_copy_visible_to_host(VkCommandBuffer command_buffer) {
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0U, 1U, &barrier, 0U, nullptr, 0U, nullptr);
+    }
+
     std::optional<VulkanErrorRecord> copy_buffer_sync(VkBuffer src, VkBuffer dst, VkDeviceSize size) {
         vkResetCommandBuffer(cmd_buf_, 0U);
         VkCommandBufferBeginInfo bi{};
@@ -1274,6 +1312,7 @@ private:
         }
         VkBufferCopy region{0ULL, 0ULL, size};
         vkCmdCopyBuffer(cmd_buf_, src, dst, 1U, &region);
+        if (dst == staging_buf_) make_copy_visible_to_host(cmd_buf_);
         rc = vkEndCommandBuffer(cmd_buf_);
         if (rc != VK_SUCCESS) {
             return make_err(rc, "vkEndCommandBuffer", "Copy command end failed");
@@ -1291,6 +1330,7 @@ private:
             return make_err(rc, "vkQueueSubmit", "Copy queue submit failed");
         }
         const std::atomic<bool> no_cancel{false};
+        pending_fence_ = fence_;
         const VkResult wrc = wait_fence_bounded(500'000'000ULL, no_cancel);
         if (wrc != VK_SUCCESS) {
             return make_err(wrc, "vkWaitForFences", "Copy fence wait failed");
@@ -1301,7 +1341,7 @@ private:
     std::optional<VulkanErrorRecord> upload_input(const std::vector<std::uint8_t>& input_bytes,
                                                   VkDeviceSize size) {
         void* mapped = nullptr;
-        VkResult rc = vkMapMemory(device_, staging_mem_, 0ULL, size, 0U, &mapped);
+        VkResult rc = vkMapMemory(device_, staging_mem_, 0ULL, VK_WHOLE_SIZE, 0U, &mapped);
         if (rc != VK_SUCCESS || mapped == nullptr) {
             return make_err(rc, "vkMapMemory", "Failed to map staging buffer for upload");
         }
@@ -1319,7 +1359,7 @@ private:
             return err;
         }
         void* mapped = nullptr;
-        VkResult rc = vkMapMemory(device_, staging_mem_, 0ULL, size, 0U, &mapped);
+        VkResult rc = vkMapMemory(device_, staging_mem_, 0ULL, VK_WHOLE_SIZE, 0U, &mapped);
         if (rc != VK_SUCCESS || mapped == nullptr) {
             return make_err(rc, "vkMapMemory", "Failed to map staging buffer for readback");
         }
@@ -1331,19 +1371,52 @@ private:
         return std::nullopt;
     }
 
+    void free_deferred_staging() {
+        if (deferred_staging_ != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, deferred_staging_, nullptr);
+            vkFreeMemory(device_, deferred_staging_memory_, nullptr);
+            deferred_staging_ = VK_NULL_HANDLE;
+            deferred_staging_memory_ = VK_NULL_HANDLE;
+        }
+    }
+
+    void release_upload_staging(VkBuffer buffer, VkDeviceMemory memory) {
+        if (pending_fence_ != VK_NULL_HANDLE) {
+            deferred_staging_ = buffer;
+            deferred_staging_memory_ = memory;
+        } else {
+            vkDestroyBuffer(device_, buffer, nullptr);
+            vkFreeMemory(device_, memory, nullptr);
+        }
+    }
+
+    VkResult poll_pending_submission() {
+        if (pending_fence_ == VK_NULL_HANDLE) return VK_SUCCESS;
+        const VkResult status = vkGetFenceStatus(device_, pending_fence_);
+        if (status == VK_SUCCESS || status == VK_ERROR_DEVICE_LOST) {
+            pending_fence_ = VK_NULL_HANDLE;
+            free_deferred_staging();
+            if (release_assets_when_idle_) release_graphics_assets();
+        }
+        return status == VK_NOT_READY ? VK_TIMEOUT : status;
+    }
+
     VkResult wait_fence_handle(VkFence target_fence,
                                std::uint64_t timeout_ns,
                                const std::atomic<bool>& cancel_flag) {
-        constexpr std::uint64_t kStepNs = 50'000'000ULL;  // 50 ms polling step for responsive cancel
-        const std::uint64_t deadline = monotonic_now_ns() + timeout_ns;
+        constexpr std::uint64_t kStepNs = 50'000'000ULL;
+        const std::uint64_t start = monotonic_now_ns();
         while (true) {
-            const VkResult rc = vkWaitForFences(device_, 1U, &target_fence, VK_TRUE, kStepNs);
+            const auto elapsed = monotonic_now_ns() - start;
+            const auto remaining = elapsed < timeout_ns ? timeout_ns - elapsed : 0ULL;
+            const auto wait_ns = cancel_flag.load(std::memory_order_acquire)
+                                     ? 0ULL : std::min<std::uint64_t>(remaining, kStepNs);
+            const VkResult rc = vkWaitForFences(device_, 1U, &target_fence, VK_TRUE, wait_ns);
             if (rc != VK_TIMEOUT) {
+                if (rc == VK_SUCCESS || rc == VK_ERROR_DEVICE_LOST) pending_fence_ = VK_NULL_HANDLE;
                 return rc;
             }
-            if (cancel_flag.load(std::memory_order_acquire) || monotonic_now_ns() >= deadline) {
-                return VK_TIMEOUT;
-            }
+            if (wait_ns == 0ULL) return VK_TIMEOUT;
         }
     }
 
@@ -1718,6 +1791,7 @@ private:
             return make_err(rc, "vkQueueSubmit", "Graphics oneshot submit failed");
         }
         const std::atomic<bool> no_cancel{false};
+        pending_fence_ = gfx_fence_;
         const VkResult wrc = wait_fence_handle(gfx_fence_, 500'000'000ULL, no_cancel);
         if (wrc != VK_SUCCESS) {
             return make_err(wrc, "vkWaitForFences", "Graphics oneshot fence wait failed");
@@ -1767,12 +1841,16 @@ private:
             VkBufferCopy region{0ULL, 0ULL, size};
             vkCmdCopyBuffer(cb, stg, out_buf, 1U, &region);
         });
-        vkDestroyBuffer(device_, stg, nullptr);
-        vkFreeMemory(device_, stg_mem, nullptr);
+        release_upload_staging(stg, stg_mem);
         return copy_err;
     }
 
     void release_graphics_assets() {
+        if (pending_fence_ != VK_NULL_HANDLE) {
+            release_assets_when_idle_ = true;
+            return;
+        }
+        release_assets_when_idle_ = false;
         if (device_ == VK_NULL_HANDLE) {
             return;
         }
@@ -2000,8 +2078,7 @@ private:
                                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0U,
                                      0U, nullptr, 0U, nullptr, 1U, &to_srv);
             });
-            vkDestroyBuffer(device_, stg, nullptr);
-            vkFreeMemory(device_, stg_mem, nullptr);
+            release_upload_staging(stg, stg_mem);
             if (up_err) {
                 release_graphics_assets();
                 return up_err;
@@ -2277,6 +2354,7 @@ private:
                 bic.imageExtent = {width, height, 1U};
                 vkCmdCopyImageToBuffer(
                     cb, color_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gfx_staging_buf_, 1U, &bic);
+                make_copy_visible_to_host(cb);
             })) {
             return err;
         }
@@ -2284,7 +2362,7 @@ private:
         const VkDeviceSize bytes =
             static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4ULL;
         void* mapped = nullptr;
-        VkResult rc = vkMapMemory(device_, gfx_staging_mem_, 0ULL, bytes, 0U, &mapped);
+        VkResult rc = vkMapMemory(device_, gfx_staging_mem_, 0ULL, VK_WHOLE_SIZE, 0U, &mapped);
         if (rc != VK_SUCCESS || mapped == nullptr) {
             return make_err(rc, "vkMapMemory", "Failed to map offscreen color readback buffer");
         }
@@ -2296,11 +2374,26 @@ private:
         return std::nullopt;
     }
 
+    void release_graphics_init() {
+        if (gfx_tex_desc_pool_ != VK_NULL_HANDLE) { vkDestroyDescriptorPool(device_, gfx_tex_desc_pool_, nullptr); gfx_tex_desc_pool_ = VK_NULL_HANDLE; }
+        if (gfx_pipe_layout_tex_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, gfx_pipe_layout_tex_, nullptr); gfx_pipe_layout_tex_ = VK_NULL_HANDLE; }
+        if (gfx_pipe_layout_plain_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, gfx_pipe_layout_plain_, nullptr); gfx_pipe_layout_plain_ = VK_NULL_HANDLE; }
+        if (gfx_tex_desc_layout_ != VK_NULL_HANDLE) { vkDestroyDescriptorSetLayout(device_, gfx_tex_desc_layout_, nullptr); gfx_tex_desc_layout_ = VK_NULL_HANDLE; }
+        if (gfx_query_pool_ != VK_NULL_HANDLE) { vkDestroyQueryPool(device_, gfx_query_pool_, nullptr); gfx_query_pool_ = VK_NULL_HANDLE; }
+        if (gfx_fence_ != VK_NULL_HANDLE) { vkDestroyFence(device_, gfx_fence_, nullptr); gfx_fence_ = VK_NULL_HANDLE; }
+        if (gfx_cmd_pool_ != VK_NULL_HANDLE) { vkDestroyCommandPool(device_, gfx_cmd_pool_, nullptr); gfx_cmd_pool_ = VK_NULL_HANDLE; }
+        gfx_tex_desc_set_ = VK_NULL_HANDLE;
+        gfx_cmd_buf_ = VK_NULL_HANDLE;
+        gfx_initialized_ = false;
+    }
+
     void cleanup() {
         if (device_ != VK_NULL_HANDLE) {
             if (!device_lost_.load(std::memory_order_acquire)) {
                 vkDeviceWaitIdle(device_);
             }
+            pending_fence_ = VK_NULL_HANDLE;
+            free_deferred_staging();
             release_render_targets();
             release_graphics_assets();
             auto destroy_pipe = [&](VkPipeline& p) {
@@ -2323,16 +2416,8 @@ private:
             destroy_mod(mod_pbr_f_);
             destroy_mod(mod_draw_v_);
             destroy_mod(mod_draw_f_);
-            if (gfx_tex_desc_pool_ != VK_NULL_HANDLE) { vkDestroyDescriptorPool(device_, gfx_tex_desc_pool_, nullptr); gfx_tex_desc_pool_ = VK_NULL_HANDLE; }
-            if (gfx_pipe_layout_tex_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, gfx_pipe_layout_tex_, nullptr); gfx_pipe_layout_tex_ = VK_NULL_HANDLE; }
-            if (gfx_pipe_layout_plain_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, gfx_pipe_layout_plain_, nullptr); gfx_pipe_layout_plain_ = VK_NULL_HANDLE; }
-            if (gfx_tex_desc_layout_ != VK_NULL_HANDLE) { vkDestroyDescriptorSetLayout(device_, gfx_tex_desc_layout_, nullptr); gfx_tex_desc_layout_ = VK_NULL_HANDLE; }
-            if (gfx_query_pool_ != VK_NULL_HANDLE) { vkDestroyQueryPool(device_, gfx_query_pool_, nullptr); gfx_query_pool_ = VK_NULL_HANDLE; }
-            if (gfx_fence_ != VK_NULL_HANDLE) { vkDestroyFence(device_, gfx_fence_, nullptr); gfx_fence_ = VK_NULL_HANDLE; }
-            if (gfx_cmd_pool_ != VK_NULL_HANDLE) { vkDestroyCommandPool(device_, gfx_cmd_pool_, nullptr); gfx_cmd_pool_ = VK_NULL_HANDLE; }
+            release_graphics_init();
             gfx_queue_ = VK_NULL_HANDLE;
-            gfx_cmd_buf_ = VK_NULL_HANDLE;
-            gfx_initialized_ = false;
 
             release_buffers();
             destroy_pipe(pipe_fp32_);
@@ -2439,15 +2524,17 @@ bool check_vulkan_device_memory_budget(const VulkanCapabilityReport& caps,
     if (required_bytes == 0ULL) {
         return true;
     }
+    bool has_budget = false;
+    constexpr auto max_bytes = std::numeric_limits<std::uint64_t>::max();
     for (const auto& h : caps.memory_heaps) {
         if (h.is_device_local && h.budget_bytes.has_value()) {
+            has_budget = true;
             const std::uint64_t used = h.usage_bytes.value_or(0ULL);
             const std::uint64_t avail = (*h.budget_bytes > used) ? (*h.budget_bytes - used) : 0ULL;
-            out_available_bytes = avail;
-            return avail >= required_bytes;
+            out_available_bytes += std::min(avail, max_bytes - out_available_bytes);
         }
     }
-    return true;
+    return !has_budget || out_available_bytes >= required_bytes;
 }
 
 bool is_vulkan_oom_result(std::int32_t vk_result) noexcept {

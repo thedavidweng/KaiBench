@@ -107,6 +107,7 @@ KB_TEST(renders_1280x720_overview_matching_approved_layout_and_palette) {
     // Optional visual inspection dump when KAIBENCH_DUMP_OVERVIEW_PPM is set
     if (const char* dump_path = std::getenv("KAIBENCH_DUMP_OVERVIEW_PPM")) {
         std::ofstream ofs(dump_path, std::ios::binary);
+        if (!ofs) throw std::runtime_error("Cannot open screenshot " + std::string(dump_path));
         ofs << "P6\n" << kW << " " << kH << "\n255\n";
         for (const std::uint32_t abgr : pixels) {
             const char rgb[3] = {
@@ -116,6 +117,8 @@ KB_TEST(renders_1280x720_overview_matching_approved_layout_and_palette) {
             };
             ofs.write(rgb, 3);
         }
+        ofs.close();
+        if (!ofs) throw std::runtime_error("Cannot write screenshot " + std::string(dump_path));
     }
 }
 

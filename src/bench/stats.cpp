@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numeric>
 #include <vector>
 
 namespace kaibench::bench {
@@ -39,8 +40,7 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
         }
         val = ns / work;
     } else {
-        const double sec = ns * 1e-9;
-        val = work / sec;
+        return std::nullopt;
     }
 
     if (!std::isfinite(val)) {
@@ -66,7 +66,7 @@ std::optional<std::uint64_t> compute_percentile_u64(std::vector<std::uint64_t> v
         if ((n % 2U) == 1U) {
             return values[n / 2U];
         }
-        return (values[n / 2U - 1U] + values[n / 2U]) / 2ULL;
+        return std::midpoint(values[n / 2U - 1U], values[n / 2U]);
     }
     const double rank = std::ceil((percentile / 100.0) * static_cast<double>(n));
     const std::size_t idx =
@@ -118,8 +118,8 @@ AggregatedMetrics aggregate_samples(const std::vector<SampleRecord>& samples,
         out.median_value = vals[n / 2U];
         out.median_duration_ns = durs[n / 2U];
     } else {
-        out.median_value = 0.5 * (vals[n / 2U - 1U] + vals[n / 2U]);
-        out.median_duration_ns = (durs[n / 2U - 1U] + durs[n / 2U]) / 2ULL;
+        out.median_value = std::midpoint(vals[n / 2U - 1U], vals[n / 2U]);
+        out.median_duration_ns = std::midpoint(durs[n / 2U - 1U], durs[n / 2U]);
     }
 
     double sum = 0.0;

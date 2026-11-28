@@ -4,11 +4,11 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
-#include <mutex>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -137,54 +137,33 @@ KB_TEST(multithreaded_cancel_does_not_deadlock_on_barrier) {
         auto prepared = w->prepare(prep_err);
         KB_EXPECT_TRUE(prepared != nullptr);
 
-        // Repeat with staggered cancel delays so we hit both pre-round and mid-round cancel timings
-        for (int attempt = 0; attempt < 30; ++attempt) {
-            std::atomic<bool> cancel{false};
-            std::atomic<std::uint32_t> pinned_count{0};
-            std::mutex done_mtx;
-            std::condition_variable done_cv;
-            bool finished = false;
-            SliceExecution exec{};
+        const std::atomic<bool> already_cancelled{true};
+        std::atomic<std::uint32_t> pin_calls{0};
+        const auto count_pin = [&](std::int32_t, std::uint32_t&, std::uint32_t&,
+                                   bool&, StructuredError&) { ++pin_calls; };
+        const auto cancelled_slice = w->run_slice(*prepared, cores, count_pin, already_cancelled);
+        KB_EXPECT_FALSE(cancelled_slice.ok);
+        KB_EXPECT_EQ(cancelled_slice.error_reason, "Cancelled");
+        KB_EXPECT_EQ(pin_calls.load(), 0U);
 
-            auto counting_pin = [&](std::int32_t target_core,
-                                    std::uint32_t& before_cpu,
-                                    std::uint32_t& after_cpu,
-                                    bool& pin_ok,
-                                    StructuredError& err) {
-                noop_pin(target_core, before_cpu, after_cpu, pin_ok, err);
-                pinned_count.fetch_add(1U, std::memory_order_release);
-            };
-
-            std::thread runner_th([&]() {
-                exec = w->run_slice(*prepared, cores, counting_pin, cancel);
-                {
-                    std::lock_guard<std::mutex> lk(done_mtx);
-                    finished = true;
-                }
-                done_cv.notify_one();
-            });
-
-            while (pinned_count.load(std::memory_order_acquire) < w->spec.thread_count) {
-                std::this_thread::yield();
-            }
-            if (attempt > 0) {
-                std::this_thread::sleep_for(std::chrono::microseconds(10 * attempt));
-            }
-            cancel.store(true, std::memory_order_release);
-
-            std::unique_lock<std::mutex> lk(done_mtx);
-            const bool completed_in_time =
-                done_cv.wait_for(lk, std::chrono::seconds(2), [&]() { return finished; });
-            lk.unlock();
-
-            if (!completed_in_time) {
-                runner_th.detach();
-                KB_EXPECT_TRUE(completed_in_time);
-                return;
-            }
-            runner_th.join();
-            KB_EXPECT_FALSE(exec.ok);
+        std::atomic<bool> cancel{false};
+        const auto cancel_at_pin = [&](std::int32_t core, std::uint32_t& before_cpu,
+                                       std::uint32_t& after_cpu, bool& pin_ok,
+                                       StructuredError& err) {
+            noop_pin(core, before_cpu, after_cpu, pin_ok, err);
+            cancel.store(true, std::memory_order_relaxed);
+        };
+        auto slice = std::async(std::launch::async, [&]() {
+            return w->run_slice(*prepared, cores, cancel_at_pin, cancel);
+        });
+        if (slice.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+            std::fprintf(stderr, "Cancellation stalled at the worker barrier for %s\n",
+                         w->spec.test_id.c_str());
+            std::abort();
         }
+        const auto exec = slice.get();
+        KB_EXPECT_FALSE(exec.ok);
+        KB_EXPECT_EQ(exec.error_reason, "Cancelled");
     }
 }
 

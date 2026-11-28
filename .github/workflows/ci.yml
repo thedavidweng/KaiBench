@@ -28,44 +28,54 @@ jobs:
       - name: Configure and run sanitizer tests (ASan + UBSan)
         run: |
           cmake -B build-host-san -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DKAIBENCH_BUILD_TESTS=ON \
             -DKAIBENCH_ENABLE_SANITIZERS=ON \
             -DKAIBENCH_WARNINGS_AS_ERRORS=ON
           cmake --build build-host-san
-          ctest --test-dir build-host-san --output-on-failure
+          UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-host-san --output-on-failure
 
       - name: Validate JSON v1 fixtures, SPIR-V digests, provenance, and visual artifacts
         run: python3 scripts/verify-ci.py
 
   nro-build:
     runs-on: ubuntu-latest
-    if: vars.OUNCE_DEVKIT_IMAGE != ''
-    container:
-      image: ${{ vars.OUNCE_DEVKIT_IMAGE }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify precompiled SPIR-V matches glslangValidator
-        run: KAIBENCH_STRICT_SPIRV_CHECK=1 ./scripts/compile-shaders.sh --check
-
-      - name: Build KaiBench.nro (warnings as errors)
+      - name: Prepare ounce-devkit image
+        env:
+          CONFIGURED_IMAGE: ${{ vars.OUNCE_DEVKIT_IMAGE }}
         run: |
-          . /opt/devkitpro/switch2vars.sh
-          cmake -S . -B build-ns2 -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
-            -DKAIBENCH_BUILD_TESTS=OFF \
-            -DKAIBENCH_WARNINGS_AS_ERRORS=ON
-          cmake --build build-ns2
-          test -f build-ns2/KaiBench.nro
+          if [[ -n "$CONFIGURED_IMAGE" ]]; then
+            docker pull "$CONFIGURED_IMAGE"
+            docker tag "$CONFIGURED_IMAGE" ounce-devkit:ci
+          else
+            docker build --tag ounce-devkit:ci \
+              'https://github.com/ouncebrew/ounce-devkit.git#707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b'
+          fi
 
-      - name: Package and verify release archive
-        run: ./scripts/package-release.sh
+      - name: Verify shaders, cross-build and package KaiBench.nro
+        run: |
+          set -o pipefail
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -v "$GITHUB_WORKSPACE:/work" -w /work ounce-devkit:ci \
+            bash -c 'set -eo pipefail
+              . /opt/devkitpro/switch2vars.sh
+              KAIBENCH_STRICT_SPIRV_CHECK=1 ./scripts/compile-shaders.sh --check
+              cmake -S . -B build-ns2 -G Ninja \
+                -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
+                -DKAIBENCH_BUILD_TESTS=OFF \
+                -DKAIBENCH_WARNINGS_AS_ERRORS=ON
+              cmake --build build-ns2
+              ./scripts/package-release.sh' 2>&1 | tee build-ns2.log
 
       - name: Upload KaiBench artifacts
         uses: actions/upload-artifact@v4
         with:
           name: KaiBench-release
           path: |
+            build-ns2.log
             build-ns2/KaiBench.nro
             dist/KaiBench-*.tar.gz
             dist/KaiBench-*.tar.gz.sha256
