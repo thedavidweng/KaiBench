@@ -224,7 +224,6 @@ int main(int argc, char* argv[]) {
             break;
         }
 
-        const auto prog = runner.snapshot_progress();
         const bool freeze_for_timing = is_running_now && runner.in_timed_slice();
 
         if (!is_running_now) {
@@ -234,15 +233,19 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        kaibench::bench::RunnerProgress prog{};
         bool should_present = false;
         if (fb_open && coord.can_present_ui() && !freeze_for_timing) {
             if (!is_running_now) {
                 should_present = true;
-            } else if (prog.completed_steps != last_rendered_step ||
-                       prog.cancel_requested != last_rendered_cancel) {
-                last_rendered_step = prog.completed_steps;
-                last_rendered_cancel = prog.cancel_requested;
-                should_present = true;
+            } else {
+                prog = runner.snapshot_progress();
+                if (prog.completed_steps != last_rendered_step ||
+                    prog.cancel_requested != last_rendered_cancel) {
+                    last_rendered_step = prog.completed_steps;
+                    last_rendered_cancel = prog.cancel_requested;
+                    should_present = true;
+                }
             }
         }
 
@@ -264,6 +267,9 @@ int main(int argc, char* argv[]) {
                     last_report.has_value() ? &(*last_report) : nullptr);
             }
             framebufferEnd(&fb);
+        } else if (is_running_now) {
+            // Yield 10 ms instead of spinning at 100% CPU while VSync presentation is paused.
+            svcSleepThread(10'000'000ULL);
         }
     }
 

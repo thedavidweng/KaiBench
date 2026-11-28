@@ -329,6 +329,8 @@ struct ZstdPrepared : PreparedWorkload {
     std::vector<std::uint8_t> verify_buf{};
     std::string expected_sha256{};
     std::uint32_t rounds{0};
+    std::size_t last_compressed_size{0};
+    std::size_t last_decompressed_size{0};
     ZSTD_CCtx* cctx{nullptr};
     ZSTD_DCtx* dctx{nullptr};
 
@@ -853,26 +855,36 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                 }
                 last_csize = csz;
             }
-            // Lossless round-trip check outside timed section (returned as digest for validate)
-            const std::size_t dsz = ZSTD_decompressDCtx(p.dctx,
-                                                        p.verify_buf.data(),
-                                                        p.verify_buf.size(),
-                                                        p.scratch_out.data(),
-                                                        last_csize);
-            if (ZSTD_isError(dsz) || dsz != p.raw_payload.size() ||
-                std::memcmp(p.verify_buf.data(), p.raw_payload.data(), p.raw_payload.size()) != 0) {
-                ex.error_reason = "Zstd round-trip mismatch";
-                ex.actual_digest = "roundtrip_mismatch";
-                return ex;
-            }
+            p.last_compressed_size = last_csize;
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.raw_payload.size()) * p.rounds;
-            ex.actual_digest = sha256_hex(p.verify_buf.data(), p.verify_buf.size());
+            ex.actual_digest = "compressed_bytes:" + std::to_string(last_csize);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const ZstdPrepared&>(base);
-            return validate_digest_match(p.expected_sha256, ex.actual_digest, "Zstd lossless round-trip SHA-256");
+            const std::string expected_tag =
+                "compressed_bytes:" + std::to_string(p.last_compressed_size);
+            if (ex.actual_digest != expected_tag || p.last_compressed_size == 0U) {
+                return validate_digest_match(
+                    p.expected_sha256, ex.actual_digest, "Zstd lossless round-trip SHA-256");
+            }
+            // Lossless round-trip validation runs strictly outside the timed slice.
+            auto& mut_p = const_cast<ZstdPrepared&>(p);
+            const std::size_t dsz = ZSTD_decompressDCtx(mut_p.dctx,
+                                                        mut_p.verify_buf.data(),
+                                                        mut_p.verify_buf.size(),
+                                                        p.scratch_out.data(),
+                                                        p.last_compressed_size);
+            if (ZSTD_isError(dsz) || dsz != p.raw_payload.size() ||
+                std::memcmp(p.verify_buf.data(), p.raw_payload.data(), p.raw_payload.size()) != 0) {
+                return validate_digest_match(
+                    p.expected_sha256, "roundtrip_mismatch", "Zstd lossless round-trip mismatch");
+            }
+            const std::string actual_sha =
+                sha256_hex(p.verify_buf.data(), p.verify_buf.size());
+            return validate_digest_match(
+                p.expected_sha256, actual_sha, "Zstd lossless round-trip SHA-256");
         };
         suite.push_back(std::move(w));
     }
@@ -934,6 +946,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                          const std::atomic<bool>& cancel) -> SliceExecution {
             auto& p = static_cast<ZstdPrepared&>(base);
             SliceExecution ex{};
+            std::size_t last_dsize = 0;
             for (std::uint32_t r = 0; r < p.rounds; ++r) {
                 if (cancel.load(std::memory_order_relaxed)) {
                     ex.error_reason = "Cancelled";
@@ -948,20 +961,30 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                     ex.error_reason = ZSTD_isError(dsz) ? ZSTD_getErrorName(dsz) : "Unexpected decompressed size";
                     return ex;
                 }
+                last_dsize = dsz;
             }
-            if (std::memcmp(p.scratch_out.data(), p.raw_payload.data(), p.raw_payload.size()) != 0) {
-                ex.error_reason = "Zstd decompressed bytes differ from source";
-                ex.actual_digest = "byte_mismatch";
-                return ex;
-            }
+            p.last_decompressed_size = last_dsize;
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.raw_payload.size()) * p.rounds;
-            ex.actual_digest = sha256_hex(p.scratch_out.data(), p.scratch_out.size());
+            ex.actual_digest = "decompressed_bytes:" + std::to_string(last_dsize);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const ZstdPrepared&>(base);
-            return validate_digest_match(p.expected_sha256, ex.actual_digest, "Zstd decompress lossless SHA-256");
+            const std::string expected_tag =
+                "decompressed_bytes:" + std::to_string(p.raw_payload.size());
+            if (ex.actual_digest != expected_tag || p.last_decompressed_size != p.raw_payload.size()) {
+                return validate_digest_match(
+                    p.expected_sha256, ex.actual_digest, "Zstd decompress lossless SHA-256");
+            }
+            if (std::memcmp(p.scratch_out.data(), p.raw_payload.data(), p.raw_payload.size()) != 0) {
+                return validate_digest_match(
+                    p.expected_sha256, "byte_mismatch", "Zstd decompressed bytes differ from source");
+            }
+            const std::string actual_sha =
+                sha256_hex(p.scratch_out.data(), p.scratch_out.size());
+            return validate_digest_match(
+                p.expected_sha256, actual_sha, "Zstd decompress lossless SHA-256");
         };
         suite.push_back(std::move(w));
     }
@@ -1023,15 +1046,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                 }
                 kernel_matmul_fp32(p.a.data(), p.b.data(), p.c.data(), p.n);
             }
-            double max_err = 0.0;
-            double sum = 0.0;
-            for (std::size_t i = 0; i < p.c.size(); ++i) {
-                sum += static_cast<double>(p.c[i]);
-                max_err = std::max(max_err, static_cast<double>(std::abs(p.c[i] - p.c_ref[i])));
-            }
-            ex.ok = (max_err <= 1e-2);
+            ex.ok = true;
             ex.work_completed = 2ULL * p.n * p.n * p.n * p.rounds;
-            ex.actual_digest = ex.ok ? format_fp_digest(sum) : "matmul_element_mismatch";
+            ex.actual_digest = "matmul_ready:" + std::to_string(p.n);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
@@ -1039,12 +1056,21 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
             ValidationReport rep{};
             rep.checked = true;
             rep.expected_digest = format_fp_digest(p.expected_sum);
-            rep.actual_digest = ex.actual_digest;
-            char* endp = nullptr;
-            const double actual = std::strtod(ex.actual_digest.c_str(), &endp);
-            const bool parsed = (endp == ex.actual_digest.c_str() + ex.actual_digest.size()) &&
-                                std::isfinite(actual);
-            rep.passed = parsed && std::abs(actual - p.expected_sum) <= 1.0;
+            if (ex.actual_digest != "matmul_ready:" + std::to_string(p.n)) {
+                rep.actual_digest = ex.actual_digest;
+                rep.passed = false;
+                rep.detail = "Matmul execution digest mismatch";
+                return rep;
+            }
+            double max_err = 0.0;
+            double sum = 0.0;
+            for (std::size_t i = 0; i < p.c.size(); ++i) {
+                sum += static_cast<double>(p.c[i]);
+                max_err = std::max(max_err, static_cast<double>(std::abs(p.c[i] - p.c_ref[i])));
+            }
+            rep.actual_digest = format_fp_digest(sum);
+            rep.passed = (max_err <= 1e-2) && std::isfinite(sum) &&
+                         (std::abs(sum - p.expected_sum) <= 1.0);
             rep.detail = rep.passed ? "Matmul checksum within tolerance" : "Matmul validation mismatch";
             return rep;
         };
