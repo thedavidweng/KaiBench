@@ -5,19 +5,28 @@
 
 ---
 
-## 1. Pre-Flight & Binary Identity
+## 1. Manual NS2 Test Runbook & Pre-Flight Binary Identity
 
-Before running any test on console, record the exact artifact identity and environment:
+Because no physical Nintendo Switch 2 console is attached to CI/build hosts, execute these steps manually on console:
 
-- [ ] Binary installed at `sdmc:/switch/KaiBench/KaiBench.nro` (from `build-ns2/KaiBench.nro` or verified release archive).
-- [ ] Exact binary checksum recorded:
-  - `sha256sum KaiBench.nro`: `______________________________`
-- [ ] Console model & firmware recorded:
-  - Console: `Nintendo Switch 2` | Firmware (`HOS`): `__________` | HEN / CFW build: `__________`
-- [ ] Clean environment confirmed:
-  - No `sys-clk`, fan overrides, thermal limit overrides, or background overlays running.
-  - Power source & battery level noted (`AC attached` / `Battery ___%`).
-  - `sdmc:/config/KaiBench/` initially empty or backed up; no writes outside `sdmc:/config/KaiBench/`.
+1. **Verify & install archive:**
+   ```sh
+   sha256sum -c KaiBench-v0.1.0-ns2.tar.gz.sha256
+   tar -xzf KaiBench-v0.1.0-ns2.tar.gz
+   sha256sum -c SHA256SUMS
+   cp sdmc/switch/KaiBench/KaiBench.nro /Volumes/<SDCARD>/switch/KaiBench/KaiBench.nro
+   ```
+2. **Record exact artifact identity & environment:**
+   - [ ] Binary installed at `sdmc:/switch/KaiBench/KaiBench.nro` (from `build-ns2/KaiBench.nro` or verified release archive).
+   - [ ] Exact binary checksum recorded (`sha256sum KaiBench.nro`): `______________________________`
+   - [ ] Release archive checksum recorded (`sha256sum KaiBench-v0.1.0-ns2.tar.gz`): `______________________________`
+   - [ ] Console: `Nintendo Switch 2` | Firmware (`HOS`): `__________` | HEN / CFW build: `__________`
+   - [ ] Clean environment confirmed: no `sys-clk`, fan overrides, thermal limit overrides, or background overlays; power source & battery level noted (`AC attached` / `Battery ___%`); `sdmc:/config/KaiBench/` initially empty or backed up.
+3. **Run dual-context qualification:**
+   - Launch `KaiBench.nro` in **Context B (`ns2_native`)** and **Context A (`ns1_compat`, e.g., Seedsow Demo)** using interleaved order `B1 -> A1 -> B2 -> A2 -> B3 -> A3` (`Standard` profile, 30–60 s cooldown between runs).
+   - Exercise **Handheld (`1280×720`)** first, then **Docked** separately.
+   - Verify `(B) Cancel` unwinds in `<= 1 s` and preserves partial JSON.
+   - Copy `sdmc:/config/KaiBench/*.json` and console capture screenshots back for review before updating `provenance/release-status.json` or closing GitHub issue `#1`.
 
 ---
 

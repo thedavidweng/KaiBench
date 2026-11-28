@@ -19,6 +19,7 @@ verify_archive() {
     listing="$(tar -tzf "${archive}")"
     for required in \
         "sdmc/switch/KaiBench/KaiBench.nro" \
+        "LICENSE" \
         "README.md" \
         "THIRD_PARTY_LICENSES.md" \
         "provenance/dependencies.json" \
@@ -30,6 +31,11 @@ verify_archive() {
             exit 1
         fi
     done
+
+    if ! printf '%s\n' "${listing}" | grep -q '^provenance/licenses/'; then
+        echo "Error: missing bundled third-party license notices under provenance/licenses/ in ${archive}" >&2
+        exit 1
+    fi
 
     local tmp_verify
     tmp_verify="$(mktemp -d)"
@@ -52,9 +58,17 @@ if len(nro_bytes) < 0x18 or nro_bytes[0x10:0x14] != b"NRO0":
 
 sums_path = root / "SHA256SUMS"
 required_payloads = {
-    "sdmc/switch/KaiBench/KaiBench.nro", "README.md", "THIRD_PARTY_LICENSES.md",
+    "sdmc/switch/KaiBench/KaiBench.nro", "LICENSE", "README.md", "THIRD_PARTY_LICENSES.md",
     "provenance/dependencies.json", "provenance/release-status.json",
 }
+license_notices = {
+    p.relative_to(root).as_posix()
+    for p in sorted((root / "provenance" / "licenses").glob("*"))
+    if p.is_file()
+}
+if not license_notices:
+    raise SystemExit("No third-party license notice files found in provenance/licenses/")
+required_payloads |= license_notices
 verified = set()
 for line in sums_path.read_text(encoding="utf-8").splitlines():
     if not line.strip():
@@ -104,12 +118,14 @@ ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
-mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance"
+mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance/licenses"
 cp "${NRO_PATH}" "${STAGE_DIR}/sdmc/switch/KaiBench/KaiBench.nro"
+cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/LICENSE"
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.md"
 cp "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${STAGE_DIR}/THIRD_PARTY_LICENSES.md"
 cp "${ROOT_DIR}/provenance/dependencies.json" "${STAGE_DIR}/provenance/dependencies.json"
 cp "${ROOT_DIR}/provenance/release-status.json" "${STAGE_DIR}/provenance/release-status.json"
+cp "${ROOT_DIR}/provenance/licenses/"* "${STAGE_DIR}/provenance/licenses/"
 
 (
     cd "${STAGE_DIR}"
@@ -119,21 +135,31 @@ import pathlib
 
 files = [
     "sdmc/switch/KaiBench/KaiBench.nro",
+    "LICENSE",
     "README.md",
     "THIRD_PARTY_LICENSES.md",
     "provenance/dependencies.json",
     "provenance/release-status.json",
 ]
+files.extend(
+    sorted(
+        p.as_posix()
+        for p in pathlib.Path("provenance/licenses").glob("*")
+        if p.is_file()
+    )
+)
 for rel in files:
     digest = hashlib.sha256(pathlib.Path(rel).read_bytes()).hexdigest()
     print(f"{digest}  {rel}")
 PY
     tar -czf "${ARCHIVE_PATH}" \
         sdmc/switch/KaiBench/KaiBench.nro \
+        LICENSE \
         README.md \
         THIRD_PARTY_LICENSES.md \
         provenance/dependencies.json \
         provenance/release-status.json \
+        provenance/licenses \
         SHA256SUMS
 )
 

@@ -59,8 +59,28 @@ target_compile_options(kaibench_core PRIVATE
 )
 
 if(NINTENDO_SWITCH2)
-    target_compile_definitions(kaibench_core PUBLIC KAIBENCH_TARGET_NS2=1)
-    target_include_directories(kaibench_core PUBLIC "/opt/devkitpro/portlibs/switch2/include")
+    target_compile_definitions(kaibench_core PUBLIC KAIBENCH_TARGET_NS2=1 KAIBENCH_HAS_FREETYPE=1)
+    target_include_directories(kaibench_core PUBLIC
+        "/opt/devkitpro/portlibs/switch2/include"
+        "/opt/devkitpro/portlibs/switch/include/freetype2"
+        "/opt/devkitpro/portlibs/switch/include"
+    )
+
+    find_library(KAIBENCH_FREETYPE_LIBRARY NAMES freetype HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_HARFBUZZ_LIBRARY NAMES harfbuzz HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_PNG16_LIBRARY NAMES png16 HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_BZ2_LIBRARY NAMES bz2 HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_Z_LIBRARY NAMES z HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+
+    target_link_libraries(kaibench_core PUBLIC
+        -Wl,--start-group
+        "${KAIBENCH_FREETYPE_LIBRARY}"
+        "${KAIBENCH_HARFBUZZ_LIBRARY}"
+        -Wl,--end-group
+        "${KAIBENCH_PNG16_LIBRARY}"
+        "${KAIBENCH_BZ2_LIBRARY}"
+        "${KAIBENCH_Z_LIBRARY}"
+    )
 
     add_executable(KaiBench
         src/platform/ns2_main.cpp
@@ -97,6 +117,12 @@ if(NINTENDO_SWITCH2)
         NACP "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nacp"
     )
 else()
+    find_package(Freetype QUIET)
+    if(Freetype_FOUND)
+        target_link_libraries(kaibench_core PUBLIC Freetype::Freetype)
+        target_compile_definitions(kaibench_core PUBLIC KAIBENCH_HAS_FREETYPE=1)
+    endif()
+
     if(KAIBENCH_ENABLE_SANITIZERS)
         target_compile_options(kaibench_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(kaibench_core PUBLIC -fsanitize=address,undefined)

@@ -2,6 +2,8 @@
   "schema_version": "1.0",
   "product": "KaiBench",
   "version": "0.1.0",
+  "license": "MIT",
+  "third_party_notices": "provenance/licenses/",
   "release_artifact": "sdmc:/switch/KaiBench/KaiBench.nro",
   "writable_data_dir": "sdmc:/config/KaiBench/",
   "overall_status": "pending_console_access",
