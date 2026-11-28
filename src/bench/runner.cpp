@@ -1,6 +1,7 @@
 #include "bench/runner.hpp"
 #include "bench/stats.hpp"
 #include "report/report_store.hpp"
+#include "compiled_shaders.hpp"
 
 #if defined(KAIBENCH_TARGET_NS2)
 #include <switch.h>
@@ -71,6 +72,9 @@ BuildInfo collect_build_info() {
     bi.optimization_flags = "Debug/Default";
 #endif
     bi.zstd_version = compiled_zstd_version();
+    bi.shader_compiler = std::string(gpu::shaders::kShaderCompiler);
+    bi.shader_flags = std::string(gpu::shaders::kShaderCompilerFlags);
+    bi.shader_catalog_digest = std::string(gpu::shaders::kShaderCatalogSha256);
     return bi;
 }
 
@@ -342,18 +346,22 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
     std::uint32_t completed_steps = 0U;
     bool cancelled = false;
+    bool suite_aborted = false;
+    StructuredError suite_abort_error{};
     std::uint32_t completed_subtests = 0U;
     std::uint32_t failed_or_skipped_subtests = 0U;
 
     for (const auto& w : suite) {
         const WorkloadSpec& spec = w.spec;
+        const std::string subtest_suite =
+            spec.suite.empty() ? (config.suite.empty() ? "cpu" : config.suite) : spec.suite;
 
         if (cancel_requested_.load(std::memory_order_acquire)) {
             cancelled = true;
             WorkloadResult cr{};
             cr.test_id = spec.test_id;
             cr.display_name = spec.display_name;
-            cr.suite = "cpu";
+            cr.suite = subtest_suite;
             cr.workload_version = spec.workload_version;
             cr.dataset_digest = spec.dataset_digest;
             cr.precision = spec.precision;
@@ -374,12 +382,44 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
+        if (suite_aborted) {
+            WorkloadResult ar{};
+            ar.test_id = spec.test_id;
+            ar.display_name = spec.display_name;
+            ar.suite = subtest_suite;
+            ar.workload_version = spec.workload_version;
+            ar.dataset_digest = spec.dataset_digest;
+            ar.precision = spec.precision;
+            ar.backend = spec.backend;
+            ar.timing_method = hooks.timing_method;
+            ar.profile = config.profile;
+            ar.workload_mode = spec.workload_mode;
+            ar.thread_count = spec.thread_count;
+            ar.comparable = false;
+            ar.status = SubtestStatus::Failed;
+            ar.required_bytes = spec.required_bytes;
+            ar.available_bytes = available_mem;
+            ar.metrics.unit = spec.unit;
+            ar.metrics.work_unit = spec.work_unit;
+            ar.error = StructuredError{
+                suite_abort_error.domain,
+                suite_abort_error.code,
+                "Stopped after fatal error: " + suite_abort_error.reason,
+                spec.test_id,
+            };
+            rep.errors.push_back(*ar.error);
+            rep.results.push_back(std::move(ar));
+            ++failed_or_skipped_subtests;
+            completed_steps += spec.warmup_count + spec.sample_count;
+            continue;
+        }
+
         set_progress(RunnerState::Preflight, &spec, completed_steps, 0U, "Preflight: " + spec.display_name);
 
         WorkloadResult res{};
         res.test_id = spec.test_id;
         res.display_name = spec.display_name;
-        res.suite = "cpu";
+        res.suite = subtest_suite;
         res.workload_version = spec.workload_version;
         res.dataset_digest = spec.dataset_digest;
         res.precision = spec.precision;
@@ -438,32 +478,34 @@ void BenchmarkRunner::execute_run(RunConfig config,
             continue;
         }
 
-        // Target core(s) & affinity setup
+        // Target core(s) & affinity setup (CPU suite only)
         std::vector<std::int32_t> target_cores;
-        for (std::uint32_t t = 0; t < spec.thread_count; ++t) {
-            target_cores.push_back(permitted_cores.empty()
-                                       ? static_cast<std::int32_t>(t)
-                                       : permitted_cores[t % permitted_cores.size()]);
-        }
-        res.affinity.pin_requested = true;
-        res.affinity.target_cores = target_cores;
-        if (spec.thread_count == 1U && !target_cores.empty()) {
-            res.target_core = target_cores[0];
-            if (hooks.pin_current_thread) {
-                const PinResult pr = hooks.pin_current_thread(target_cores[0]);
-                res.affinity.pin_succeeded = pr.succeeded;
-                if (pr.pin_supported && !pr.succeeded) {
-                    res.affinity.error = StructuredError{
-                        "horizon_svc",
-                        pr.raw_result != 0U ? platform::format_hex32(pr.raw_result) : "AFFINITY_FAILED",
-                        pr.error_reason,
-                        spec.test_id,
-                    };
-                    rep.errors.push_back(*res.affinity.error);
-                }
+        if (subtest_suite == "cpu") {
+            for (std::uint32_t t = 0; t < spec.thread_count; ++t) {
+                target_cores.push_back(permitted_cores.empty()
+                                           ? static_cast<std::int32_t>(t)
+                                           : permitted_cores[t % permitted_cores.size()]);
             }
-        } else {
-            res.affinity.pin_succeeded = true;
+            res.affinity.pin_requested = true;
+            res.affinity.target_cores = target_cores;
+            if (spec.thread_count == 1U && !target_cores.empty()) {
+                res.target_core = target_cores[0];
+                if (hooks.pin_current_thread) {
+                    const PinResult pr = hooks.pin_current_thread(target_cores[0]);
+                    res.affinity.pin_succeeded = pr.succeeded;
+                    if (pr.pin_supported && !pr.succeeded) {
+                        res.affinity.error = StructuredError{
+                            "horizon_svc",
+                            pr.raw_result != 0U ? platform::format_hex32(pr.raw_result) : "AFFINITY_FAILED",
+                            pr.error_reason,
+                            spec.test_id,
+                        };
+                        rep.errors.push_back(*res.affinity.error);
+                    }
+                }
+            } else {
+                res.affinity.pin_succeeded = true;
+            }
         }
 
         std::mutex aff_mtx;
@@ -500,6 +542,9 @@ void BenchmarkRunner::execute_run(RunConfig config,
         };
 
         // Warmup slices
+        bool warmup_failed = false;
+        bool warmup_unsupported = false;
+        StructuredError warmup_err{};
         for (std::uint32_t wu = 0; wu < spec.warmup_count; ++wu) {
             if (cancel_requested_.load(std::memory_order_acquire)) {
                 cancelled = true;
@@ -511,8 +556,33 @@ void BenchmarkRunner::execute_run(RunConfig config,
                          0U,
                          "Warmup " + std::to_string(wu + 1U) + "/" + std::to_string(spec.warmup_count));
             in_timed_slice_.store(true, std::memory_order_release);
-            (void)w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
+            SliceExecution wu_exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
             in_timed_slice_.store(false, std::memory_order_release);
+            if (!wu_exec.timing_method.empty()) {
+                res.timing_method = wu_exec.timing_method;
+            }
+            if (!wu_exec.ok) {
+                if (cancel_requested_.load(std::memory_order_acquire)) {
+                    cancelled = true;
+                    break;
+                }
+                warmup_unsupported = wu_exec.is_unsupported;
+                warmup_failed = !wu_exec.is_unsupported;
+                warmup_err = wu_exec.error.has_value()
+                                 ? *wu_exec.error
+                                 : StructuredError{
+                                       "runner",
+                                       wu_exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED",
+                                       wu_exec.error_reason.empty() ? "Warmup slice failed"
+                                                                    : wu_exec.error_reason,
+                                       spec.test_id,
+                                   };
+                if (wu_exec.abort_suite) {
+                    suite_aborted = true;
+                    suite_abort_error = warmup_err;
+                }
+                break;
+            }
             ++completed_steps;
         }
 
@@ -526,10 +596,22 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
+        if (warmup_unsupported || warmup_failed) {
+            res.status = warmup_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed;
+            res.comparable = false;
+            res.error = warmup_err;
+            rep.errors.push_back(*res.error);
+            rep.results.push_back(std::move(res));
+            ++failed_or_skipped_subtests;
+            completed_steps += spec.sample_count;
+            continue;
+        }
+
         // Timed measurement slices
         SliceExecution last_exec{};
         bool slice_failed = false;
-        std::string slice_err;
+        bool slice_unsupported = false;
+        StructuredError slice_err{};
         for (std::uint32_t s = 0; s < spec.sample_count; ++s) {
             if (cancel_requested_.load(std::memory_order_acquire)) {
                 cancelled = true;
@@ -543,7 +625,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
                              std::to_string(spec.sample_count));
 
             const std::uint32_t cpu_b =
-                hooks.current_processor_id ? hooks.current_processor_id() : 0U;
+                (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
 
             in_timed_slice_.store(true, std::memory_order_release);
             const std::uint64_t t0 = hooks.now_ns();
@@ -552,9 +634,13 @@ void BenchmarkRunner::execute_run(RunConfig config,
             in_timed_slice_.store(false, std::memory_order_release);
 
             const std::uint32_t cpu_a =
-                hooks.current_processor_id ? hooks.current_processor_id() : 0U;
+                (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
 
-            if (spec.thread_count == 1U) {
+            if (!exec.timing_method.empty()) {
+                res.timing_method = exec.timing_method;
+            }
+
+            if (subtest_suite == "cpu" && spec.thread_count == 1U) {
                 push_unique_u32(res.affinity.observed_cores, cpu_b);
                 push_unique_u32(res.affinity.observed_cores, cpu_a);
                 if (cpu_b != cpu_a ||
@@ -569,13 +655,28 @@ void BenchmarkRunner::execute_run(RunConfig config,
                 break;
             }
             if (!exec.ok) {
-                slice_failed = true;
-                slice_err = exec.error_reason.empty() ? "Workload slice failed" : exec.error_reason;
+                slice_unsupported = exec.is_unsupported;
+                slice_failed = !exec.is_unsupported;
+                slice_err = exec.error.has_value()
+                                ? *exec.error
+                                : StructuredError{
+                                      "runner",
+                                      exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED",
+                                      exec.error_reason.empty() ? "Workload slice failed"
+                                                                : exec.error_reason,
+                                      spec.test_id,
+                                  };
+                if (exec.abort_suite) {
+                    suite_aborted = true;
+                    suite_abort_error = slice_err;
+                }
                 last_exec = std::move(exec);
                 break;
             }
 
-            const std::uint64_t dt_ns = (t1 > t0) ? (t1 - t0) : 1ULL;
+            const std::uint64_t dt_ns = exec.measured_duration_ns.has_value()
+                                            ? ((*exec.measured_duration_ns > 0ULL) ? *exec.measured_duration_ns : 1ULL)
+                                            : ((t1 > t0) ? (t1 - t0) : 1ULL);
             const auto metric_val = compute_metric_value(exec.work_completed, dt_ns, spec.unit);
             res.raw_samples.push_back(SampleRecord{dt_ns, metric_val, cpu_b, cpu_a});
             last_exec = std::move(exec);
@@ -593,10 +694,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
             break;
         }
 
-        if (slice_failed) {
-            res.status = SubtestStatus::Failed;
+        if (slice_unsupported || slice_failed) {
+            res.status = slice_unsupported ? SubtestStatus::Unsupported : SubtestStatus::Failed;
             res.comparable = false;
-            res.error = StructuredError{"runner", "SLICE_FAILED", slice_err, spec.test_id};
+            res.error = slice_err;
             rep.errors.push_back(*res.error);
             rep.results.push_back(std::move(res));
             ++failed_or_skipped_subtests;

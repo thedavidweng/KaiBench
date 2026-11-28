@@ -21,8 +21,11 @@ endif()
 
 add_library(kaibench_core STATIC
     src/bench/cpu_workloads.cpp
+    src/bench/gpu_workloads.cpp
     src/bench/runner.cpp
     src/bench/stats.cpp
+    src/gpu/vulkan_backend.cpp
+    src/gpu/vulkan_probe.cpp
     src/platform/system_probes.cpp
     src/report/json_v1.cpp
     src/report/report_store.cpp
@@ -35,6 +38,7 @@ add_library(kaibench_core STATIC
 
 target_include_directories(kaibench_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/generated"
     "${KAIBENCH_ZSTD_INCLUDE_DIR}"
 )
 
@@ -51,6 +55,7 @@ target_compile_options(kaibench_core PRIVATE
 
 if(NINTENDO_SWITCH2)
     target_compile_definitions(kaibench_core PUBLIC KAIBENCH_TARGET_NS2=1)
+    target_include_directories(kaibench_core PUBLIC "/opt/devkitpro/portlibs/switch2/include")
 
     add_executable(KaiBench
         src/platform/ns2_main.cpp
@@ -212,5 +217,41 @@ else()
             -Werror=return-type
         )
         add_test(NAME ui_bench_tests COMMAND kaibench_ui_bench_tests)
+
+        add_executable(kaibench_gpu_probe_tests
+            tests/gpu_probe_tests.cpp
+        )
+        target_link_libraries(kaibench_gpu_probe_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_gpu_probe_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME gpu_probe_tests COMMAND kaibench_gpu_probe_tests)
+
+        add_executable(kaibench_gpu_workloads_tests
+            tests/gpu_workloads_tests.cpp
+        )
+        target_link_libraries(kaibench_gpu_workloads_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_gpu_workloads_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME gpu_workloads_tests COMMAND kaibench_gpu_workloads_tests)
+
+        add_executable(kaibench_gpu_json_tests
+            tests/gpu_json_tests.cpp
+        )
+        target_link_libraries(kaibench_gpu_json_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_gpu_json_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME gpu_json_tests COMMAND kaibench_gpu_json_tests)
     endif()
 endif()

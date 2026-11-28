@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,7 @@ struct WorkloadSpec {
     std::uint64_t required_bytes{0};
     std::uint64_t work_count{0};
     std::string scaling_group{};
+    std::string suite{"cpu"};
 };
 
 /// Opaque prepared dataset/buffers allocated during preflight outside timed windows.
@@ -39,6 +41,11 @@ struct SliceExecution {
     std::uint64_t work_completed{0};
     std::string actual_digest{};
     std::string error_reason{};
+    std::optional<std::uint64_t> measured_duration_ns{};
+    std::string timing_method{};
+    std::optional<StructuredError> error{};
+    bool abort_suite{false};
+    bool is_unsupported{false};
 };
 
 struct CpuWorkloadOps {
