@@ -587,15 +587,42 @@ SliceExecution run_gpu_dispatch_slice(PreparedWorkload& base,
         state.dispatch, state.input_bytes, state.last_output_bytes, cancel_flag);
 
     if (!dres.ok) {
+        const bool is_oom = dres.insufficient_memory || is_vulkan_oom_result(dres.vk_result);
         StructuredError err = dres.error.has_value()
                                   ? to_structured_error(*dres.error, state.dispatch.test_id)
                                   : StructuredError{
                                         "vulkan",
                                         format_vk_result(dres.vk_result),
-                                        dres.timed_out ? "Vulkan fence wait timed out"
-                                                       : "Vulkan dispatch failed",
+                                        is_oom ? "Insufficient GPU memory for compute workload"
+                                               : (dres.timed_out ? "Vulkan fence wait timed out"
+                                                                 : "Vulkan dispatch failed"),
                                         state.dispatch.test_id,
                                     };
+        if (is_oom) {
+            std::uint64_t avail_bytes = 0ULL;
+            std::optional<std::uint64_t> avail_opt = dres.available_bytes;
+            if (!avail_opt.has_value() && state.backend &&
+                !check_vulkan_device_memory_budget(
+                    state.backend->capabilities(),
+                    dres.required_bytes > 0ULL ? dres.required_bytes : state.dispatch.required_bytes,
+                    avail_bytes)) {
+                avail_opt = avail_bytes;
+            }
+            return SliceExecution{
+                false,
+                0ULL,
+                "",
+                err.reason,
+                std::nullopt,
+                dres.timing_method,
+                err,
+                false,
+                false,
+                true,
+                dres.required_bytes > 0ULL ? dres.required_bytes : state.dispatch.required_bytes,
+                avail_opt,
+            };
+        }
         return SliceExecution{
             false,
             0ULL,
@@ -668,6 +695,7 @@ CpuWorkloadOps make_fp32_workload(RunProfile profile, std::shared_ptr<IGpuComput
             kBias,
             1U,
             500'000'000ULL,
+            spec.required_bytes,
         };
         const auto& caps = backend->capabilities();
         if (!caps.available) {
@@ -786,6 +814,7 @@ CpuWorkloadOps make_fp16_workload(RunProfile profile, std::shared_ptr<IGpuComput
             kBias,
             1U,
             500'000'000ULL,
+            spec.required_bytes,
         };
         const auto& caps = backend->capabilities();
         if (!caps.available) {
@@ -917,6 +946,7 @@ CpuWorkloadOps make_buffer_bandwidth_workload(RunProfile profile,
             kBias,
             passes,
             500'000'000ULL,
+            spec.required_bytes,
         };
         const auto& caps = backend->capabilities();
         if (!caps.available) {
@@ -1293,6 +1323,10 @@ void render_reference_graphics_frame(GpuGraphicsWorkloadKind kind,
 }
 
 std::string comparability_group_key(const WorkloadResult& r) {
+    const std::string thread_scope =
+        (r.workload_mode == "max_permitted_cores")
+            ? "max_permitted_cores"
+            : (r.workload_mode + ":" + std::to_string(r.thread_count) + "T");
     return r.test_id + "|" +
            r.workload_version + "|" +
            r.dataset_digest + "|" +
@@ -1301,7 +1335,7 @@ std::string comparability_group_key(const WorkloadResult& r) {
            r.backend + "|" +
            r.timing_method + "|" +
            run_profile_id(r.profile) + "|" +
-           r.workload_mode;
+           thread_scope;
 }
 
 bool are_workloads_comparable(const WorkloadResult& a, const WorkloadResult& b) {

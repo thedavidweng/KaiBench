@@ -1,4 +1,5 @@
 #include "bench/cpu_workloads.hpp"
+#include "bench/stats.hpp"
 
 #include <zstd.h>
 
@@ -157,12 +158,6 @@ std::string bytes_to_hex(const std::uint8_t* data, std::size_t len) {
         out[i * 2U + 1U] = kHex[data[i] & 0x0FU];
     }
     return out;
-}
-
-std::string u64_to_hex(std::uint64_t v) {
-    char buf[20];
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
-    return std::string(buf);
 }
 
 // --- Workload kernels (noinline to preserve loop structure & defeat DCE) ---
@@ -417,6 +412,24 @@ std::string format_fp_digest(double v) {
     return std::string(buf);
 }
 
+ValidationReport validate_fp_tolerance(double expected_sum,
+                                       double tolerance,
+                                       const std::string& actual_digest,
+                                       const char* pass_detail,
+                                       const char* fail_detail) {
+    ValidationReport rep{};
+    rep.checked = true;
+    rep.expected_digest = format_fp_digest(expected_sum);
+    rep.actual_digest = actual_digest;
+    char* endp = nullptr;
+    const double actual = std::strtod(actual_digest.c_str(), &endp);
+    const bool parsed = (endp == actual_digest.c_str() + actual_digest.size()) &&
+                        std::isfinite(actual);
+    rep.passed = parsed && std::abs(actual - expected_sum) <= tolerance;
+    rep.detail = rep.passed ? pass_detail : fail_detail;
+    return rep;
+}
+
 using PinFn = std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>;
 
 }  // namespace
@@ -466,7 +479,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
             "int64",
             "scalar",
             "single_core",
-            "GIOP/s",
+            "GOPS",
             "iops",
             1U,
             warmups,
@@ -502,12 +515,12 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
             }
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.rounds) * p.inner_iters * 12ULL;
-            ex.actual_digest = u64_to_hex(acc);
+            ex.actual_digest = format_u64_hex_lower(acc);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const IntegerPrepared&>(base);
-            return validate_digest_match(u64_to_hex(p.expected_xor), ex.actual_digest, "64-bit integer checksum");
+            return validate_digest_match(format_u64_hex_lower(p.expected_xor), ex.actual_digest, "64-bit integer checksum");
         };
         suite.push_back(std::move(w));
     }
@@ -569,17 +582,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const FpPrepared&>(base);
-            ValidationReport rep{};
-            rep.checked = true;
-            rep.expected_digest = format_fp_digest(p.expected_sum);
-            rep.actual_digest = ex.actual_digest;
-            char* endp = nullptr;
-            const double actual = std::strtod(ex.actual_digest.c_str(), &endp);
-            const bool parsed = (endp == ex.actual_digest.c_str() + ex.actual_digest.size()) &&
-                                std::isfinite(actual);
-            rep.passed = parsed && std::abs(actual - p.expected_sum) <= p.tolerance;
-            rep.detail = rep.passed ? "FP32 within tolerance" : "FP32 validation mismatch";
-            return rep;
+            return validate_fp_tolerance(
+                p.expected_sum, p.tolerance, ex.actual_digest,
+                "FP32 within tolerance", "FP32 validation mismatch");
         };
         suite.push_back(std::move(w));
     }
@@ -641,17 +646,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const FpPrepared&>(base);
-            ValidationReport rep{};
-            rep.checked = true;
-            rep.expected_digest = format_fp_digest(p.expected_sum);
-            rep.actual_digest = ex.actual_digest;
-            char* endp = nullptr;
-            const double actual = std::strtod(ex.actual_digest.c_str(), &endp);
-            const bool parsed = (endp == ex.actual_digest.c_str() + ex.actual_digest.size()) &&
-                                std::isfinite(actual);
-            rep.passed = parsed && std::abs(actual - p.expected_sum) <= p.tolerance;
-            rep.detail = rep.passed ? "FP64 within tolerance" : "FP64 validation mismatch";
-            return rep;
+            return validate_fp_tolerance(
+                p.expected_sum, p.tolerance, ex.actual_digest,
+                "FP64 within tolerance", "FP64 validation mismatch");
         };
         suite.push_back(std::move(w));
     }
@@ -713,17 +710,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const FpPrepared&>(base);
-            ValidationReport rep{};
-            rep.checked = true;
-            rep.expected_digest = format_fp_digest(p.expected_sum);
-            rep.actual_digest = ex.actual_digest;
-            char* endp = nullptr;
-            const double actual = std::strtod(ex.actual_digest.c_str(), &endp);
-            const bool parsed = (endp == ex.actual_digest.c_str() + ex.actual_digest.size()) &&
-                                std::isfinite(actual);
-            rep.passed = parsed && std::abs(actual - p.expected_sum) <= p.tolerance;
-            rep.detail = rep.passed ? "NEON FP32 within tolerance" : "NEON FP32 validation mismatch";
-            return rep;
+            return validate_fp_tolerance(
+                p.expected_sum, p.tolerance, ex.actual_digest,
+                "NEON FP32 within tolerance", "NEON FP32 validation mismatch");
         };
         suite.push_back(std::move(w));
     }
@@ -1147,7 +1136,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                     double ws = 0.0;
                     for (std::uint32_t r = 0; r < p.rounds; ++r) {
                         if (cancel.load(std::memory_order_relaxed)) {
-                            return;
+                            break;
                         }
                         ws += kernel_neon_fp32(p.inner_iters,
                                                static_cast<float>(t * p.rounds + r) * 0.01f);
@@ -1174,17 +1163,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const MultiCorePrepared&>(base);
-            ValidationReport rep{};
-            rep.checked = true;
-            rep.expected_digest = format_fp_digest(p.expected_total);
-            rep.actual_digest = ex.actual_digest;
-            char* endp = nullptr;
-            const double actual = std::strtod(ex.actual_digest.c_str(), &endp);
-            const bool parsed = (endp == ex.actual_digest.c_str() + ex.actual_digest.size()) &&
-                                std::isfinite(actual);
-            rep.passed = parsed && std::abs(actual - p.expected_total) <= (1e-2 * p.threads);
-            rep.detail = rep.passed ? "Multi-core reduction within tolerance" : "Multi-core reduction mismatch";
-            return rep;
+            return validate_fp_tolerance(
+                p.expected_total, 1e-2 * p.threads, ex.actual_digest,
+                "Multi-core reduction within tolerance", "Multi-core reduction mismatch");
         };
         suite.push_back(std::move(w));
     }
@@ -1205,7 +1186,7 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
             "int64",
             "scalar",
             "max_permitted_cores",
-            "GIOP/s",
+            "GOPS",
             "iops",
             tc,
             warmups,
@@ -1252,7 +1233,9 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
                     barrier.arrive_and_wait();
                     std::uint64_t wacc = 0ULL;
                     for (std::uint32_t r = 0; r < p.rounds; ++r) {
-                        if (cancel.load(std::memory_order_relaxed)) return;
+                        if (cancel.load(std::memory_order_relaxed)) {
+                            break;
+                        }
                         wacc ^= kernel_integer_alu(0x55AA0000ULL + t * 100ULL + r, p.inner_iters);
                     }
                     out[t] = wacc;
@@ -1270,12 +1253,12 @@ std::vector<CpuWorkloadOps> build_p0_cpu_suite(RunProfile profile,
             }
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.threads) * p.rounds * p.inner_iters * 12ULL;
-            ex.actual_digest = u64_to_hex(red);
+            ex.actual_digest = format_u64_hex_lower(red);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const MultiCorePrepared&>(base);
-            return validate_digest_match(u64_to_hex(p.expected_worker_int[0]),
+            return validate_digest_match(format_u64_hex_lower(p.expected_worker_int[0]),
                                          ex.actual_digest,
                                          "Multi-core integer reduction");
         };

@@ -103,260 +103,43 @@ else()
 
     if(KAIBENCH_BUILD_TESTS)
         enable_testing()
-        add_executable(kaibench_tests
-            tests/coexistence_tests.cpp
-        )
-        target_link_libraries(kaibench_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME coexistence_tests COMMAND kaibench_tests)
 
-        add_executable(kaibench_canvas_tests
-            tests/canvas_tests.cpp
-        )
-        target_link_libraries(kaibench_canvas_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_canvas_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME canvas_tests COMMAND kaibench_canvas_tests)
+        function(kaibench_add_test test_name target_name source_file)
+            add_executable("${target_name}" "${source_file}")
+            target_link_libraries("${target_name}" PRIVATE kaibench_core)
+            target_compile_options("${target_name}" PRIVATE
+                -Wall
+                -Wextra
+                -Wpedantic
+                -Werror=return-type
+                $<$<BOOL:${KAIBENCH_WARNINGS_AS_ERRORS}>:-Werror>
+            )
+            add_test(NAME "${test_name}" COMMAND "${target_name}")
+        endfunction()
 
-        add_executable(kaibench_probes_tests
-            tests/probes_tests.cpp
-        )
-        target_link_libraries(kaibench_probes_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_probes_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME probes_tests COMMAND kaibench_probes_tests)
-
-        add_executable(kaibench_navigation_tests
-            tests/navigation_tests.cpp
-        )
-        target_link_libraries(kaibench_navigation_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_navigation_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME navigation_tests COMMAND kaibench_navigation_tests)
-
-        add_executable(kaibench_renderer_tests
-            tests/renderer_tests.cpp
-        )
-        target_link_libraries(kaibench_renderer_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_renderer_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME renderer_tests COMMAND kaibench_renderer_tests)
-
-        add_executable(kaibench_stats_tests
-            tests/stats_tests.cpp
-        )
-        target_link_libraries(kaibench_stats_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_stats_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME stats_tests COMMAND kaibench_stats_tests)
-
-        add_executable(kaibench_json_v1_tests
-            tests/json_v1_tests.cpp
-        )
-        target_link_libraries(kaibench_json_v1_tests PRIVATE kaibench_core)
+        kaibench_add_test(coexistence_tests kaibench_tests tests/coexistence_tests.cpp)
+        kaibench_add_test(canvas_tests kaibench_canvas_tests tests/canvas_tests.cpp)
+        kaibench_add_test(probes_tests kaibench_probes_tests tests/probes_tests.cpp)
+        kaibench_add_test(navigation_tests kaibench_navigation_tests tests/navigation_tests.cpp)
+        kaibench_add_test(renderer_tests kaibench_renderer_tests tests/renderer_tests.cpp)
+        kaibench_add_test(stats_tests kaibench_stats_tests tests/stats_tests.cpp)
+        kaibench_add_test(json_v1_tests kaibench_json_v1_tests tests/json_v1_tests.cpp)
         target_compile_definitions(kaibench_json_v1_tests PRIVATE
             KAIBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         )
-        target_compile_options(kaibench_json_v1_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME json_v1_tests COMMAND kaibench_json_v1_tests)
-
-        add_executable(kaibench_cpu_workloads_tests
-            tests/cpu_workloads_tests.cpp
-        )
-        target_link_libraries(kaibench_cpu_workloads_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_cpu_workloads_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME cpu_workloads_tests COMMAND kaibench_cpu_workloads_tests)
-
-        add_executable(kaibench_memory_workloads_tests
-            tests/memory_workloads_tests.cpp
-        )
-        target_link_libraries(kaibench_memory_workloads_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_memory_workloads_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME memory_workloads_tests COMMAND kaibench_memory_workloads_tests)
-
-        add_executable(kaibench_runner_tests
-            tests/runner_tests.cpp
-        )
-        target_link_libraries(kaibench_runner_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_runner_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME runner_tests COMMAND kaibench_runner_tests)
-
-        add_executable(kaibench_ui_bench_tests
-            tests/ui_bench_tests.cpp
-        )
-        target_link_libraries(kaibench_ui_bench_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_ui_bench_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME ui_bench_tests COMMAND kaibench_ui_bench_tests)
-
-        add_executable(kaibench_gpu_probe_tests
-            tests/gpu_probe_tests.cpp
-        )
-        target_link_libraries(kaibench_gpu_probe_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_gpu_probe_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME gpu_probe_tests COMMAND kaibench_gpu_probe_tests)
-
-        add_executable(kaibench_gpu_workloads_tests
-            tests/gpu_workloads_tests.cpp
-        )
-        target_link_libraries(kaibench_gpu_workloads_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_gpu_workloads_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME gpu_workloads_tests COMMAND kaibench_gpu_workloads_tests)
-
-        add_executable(kaibench_gpu_json_tests
-            tests/gpu_json_tests.cpp
-        )
-        target_link_libraries(kaibench_gpu_json_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_gpu_json_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME gpu_json_tests COMMAND kaibench_gpu_json_tests)
-
-        add_executable(kaibench_gpu_ui_tests
-            tests/gpu_ui_tests.cpp
-        )
-        target_link_libraries(kaibench_gpu_ui_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_gpu_ui_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME gpu_ui_tests COMMAND kaibench_gpu_ui_tests)
-
-        add_executable(kaibench_gpu_graphics_tests
-            tests/gpu_graphics_tests.cpp
-        )
-        target_link_libraries(kaibench_gpu_graphics_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_gpu_graphics_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME gpu_graphics_tests COMMAND kaibench_gpu_graphics_tests)
-
-        add_executable(kaibench_history_store_tests
-            tests/history_store_tests.cpp
-        )
-        target_link_libraries(kaibench_history_store_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_history_store_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME history_store_tests COMMAND kaibench_history_store_tests)
-
-        add_executable(kaibench_full_benchmark_tests
-            tests/full_benchmark_tests.cpp
-        )
-        target_link_libraries(kaibench_full_benchmark_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_full_benchmark_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME full_benchmark_tests COMMAND kaibench_full_benchmark_tests)
-
-        add_executable(kaibench_comparison_tests
-            tests/comparison_tests.cpp
-        )
-        target_link_libraries(kaibench_comparison_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_comparison_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME comparison_tests COMMAND kaibench_comparison_tests)
-
-        add_executable(kaibench_history_ui_tests
-            tests/history_ui_tests.cpp
-        )
-        target_link_libraries(kaibench_history_ui_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_history_ui_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-        )
-        add_test(NAME history_ui_tests COMMAND kaibench_history_ui_tests)
-
-        add_executable(kaibench_visual_parity_tests
-            tests/visual_parity_tests.cpp
-        )
-        target_link_libraries(kaibench_visual_parity_tests PRIVATE kaibench_core)
-        target_compile_options(kaibench_visual_parity_tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Werror=return-type
-            $<$<BOOL:${KAIBENCH_WARNINGS_AS_ERRORS}>:-Werror>
-        )
-        add_test(NAME visual_parity_tests COMMAND kaibench_visual_parity_tests)
+        kaibench_add_test(cpu_workloads_tests kaibench_cpu_workloads_tests tests/cpu_workloads_tests.cpp)
+        kaibench_add_test(memory_workloads_tests kaibench_memory_workloads_tests tests/memory_workloads_tests.cpp)
+        kaibench_add_test(runner_tests kaibench_runner_tests tests/runner_tests.cpp)
+        kaibench_add_test(ui_bench_tests kaibench_ui_bench_tests tests/ui_bench_tests.cpp)
+        kaibench_add_test(gpu_probe_tests kaibench_gpu_probe_tests tests/gpu_probe_tests.cpp)
+        kaibench_add_test(gpu_workloads_tests kaibench_gpu_workloads_tests tests/gpu_workloads_tests.cpp)
+        kaibench_add_test(gpu_json_tests kaibench_gpu_json_tests tests/gpu_json_tests.cpp)
+        kaibench_add_test(gpu_ui_tests kaibench_gpu_ui_tests tests/gpu_ui_tests.cpp)
+        kaibench_add_test(gpu_graphics_tests kaibench_gpu_graphics_tests tests/gpu_graphics_tests.cpp)
+        kaibench_add_test(history_store_tests kaibench_history_store_tests tests/history_store_tests.cpp)
+        kaibench_add_test(full_benchmark_tests kaibench_full_benchmark_tests tests/full_benchmark_tests.cpp)
+        kaibench_add_test(comparison_tests kaibench_comparison_tests tests/comparison_tests.cpp)
+        kaibench_add_test(history_ui_tests kaibench_history_ui_tests tests/history_ui_tests.cpp)
+        kaibench_add_test(visual_parity_tests kaibench_visual_parity_tests tests/visual_parity_tests.cpp)
     endif()
 endif()

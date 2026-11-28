@@ -86,6 +86,12 @@ std::string format_hos_version(std::uint32_t hos_version_raw) {
     return std::string(buf);
 }
 
+std::string format_double_2(double value) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.2f", value);
+    return std::string(buf);
+}
+
 unsigned popcount64(std::uint64_t mask) noexcept {
     unsigned count = 0U;
     while (mask != 0ULL) {

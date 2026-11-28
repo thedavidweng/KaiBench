@@ -49,11 +49,7 @@ std::string format_vulkan_summary(const platform::SystemProbeSnapshot& snap) {
     return s;
 }
 
-std::string format_double_2(double v) {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.2f", v);
-    return std::string(buf);
-}
+using platform::format_double_2;
 
 std::string format_double_1(double v) {
     char buf[32];
@@ -749,21 +745,10 @@ void draw_history_page(Canvas& canvas,
     std::vector<report::SavedReportEntry> empty_entries;
     const auto& entries = (history_entries != nullptr) ? *history_entries : empty_entries;
 
-    std::vector<std::string> synced_ids;
-    synced_ids.reserve(entries.size());
-    for (const auto& e : entries) {
-        synced_ids.push_back(e.report.run_id);
-    }
-    if (state.history_run_ids != synced_ids) {
-        state.set_history_run_ids(std::move(synced_ids));
-    }
-
     if (state.history_view_mode == HistoryViewMode::Compare) {
         const auto* ent_a = find_saved_entry(entries, state.selected_run_a_id);
         const auto* ent_b = find_saved_entry(entries, state.selected_run_b_id);
-        if (ent_a == nullptr || ent_b == nullptr) {
-            state.history_view_mode = HistoryViewMode::List;
-        } else {
+        if (ent_a != nullptr && ent_b != nullptr) {
             const report::ReportComparison cmp =
                 report::compare_reports(ent_a->report, ent_b->report);
             const std::vector<InfoRow> rows = build_comparison_rows(cmp);

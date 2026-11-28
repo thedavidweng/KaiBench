@@ -9,7 +9,7 @@
 namespace kaibench::bench {
 
 /// Computes canonical throughput value from work_count, elapsed duration_ns, and unit
-/// ("GFLOP/s", "GIOP/s", "MTris/s", "MPix/s", "MTex/s", "KDraws/s", "FPS", "MiB/s", "ns").
+/// ("GFLOP/s", "GOPS", "MTris/s", "MPix/s", "MTex/s", "KDraws/s", "FPS", "MiB/s", "ns").
 /// Returns std::nullopt if duration_ns == 0 or result is non-finite.
 [[nodiscard]] std::optional<double> compute_metric_value(std::uint64_t work_count,
                                                          std::uint64_t duration_ns,
@@ -26,5 +26,8 @@ namespace kaibench::bench {
                                                   const std::string& work_unit,
                                                   const std::string& metric_unit,
                                                   std::uint32_t warmup_count);
+
+/// Formats a 64-bit value as 16 lowercase hexadecimal digits without a 0x prefix.
+[[nodiscard]] std::string format_u64_hex_lower(std::uint64_t value);
 
 }  // namespace kaibench::bench

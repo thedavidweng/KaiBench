@@ -64,6 +64,8 @@ public:
 
     bool inject_device_lost{false};
     int device_lost_on_call{1};
+    bool inject_oom_device_memory{false};
+    int oom_on_call{1};
     bool corrupt_output{false};
     int dispatch_count{0};
 
@@ -98,6 +100,31 @@ public:
                 caps_.timestamps_supported ? "vk_timestamp" : "wall_clock_fence",
                 0ULL,
                 VulkanErrorRecord{"vulkan", -4, format_vk_result(-4), "Device lost during submission", "vkQueueSubmit"},
+            };
+        }
+
+        if (inject_oom_device_memory && params.test_id == "gpu.compute.fp32.fma" &&
+            dispatch_count >= oom_on_call) {
+            std::uint64_t avail = 0ULL;
+            (void)check_vulkan_device_memory_budget(caps_, params.required_bytes, avail);
+            return GpuDispatchResult{
+                false,
+                -2,  // VK_ERROR_OUT_OF_DEVICE_MEMORY
+                false,
+                false,
+                false,
+                caps_.timestamps_supported ? "vk_timestamp" : "wall_clock_fence",
+                0ULL,
+                VulkanErrorRecord{
+                    "vulkan",
+                    -2,
+                    format_vk_result(-2),
+                    "Vulkan device heap budget exhausted",
+                    "vkAllocateMemory",
+                },
+                true,
+                params.required_bytes,
+                avail,
             };
         }
 
@@ -318,6 +345,71 @@ KB_TEST(corrupt_gpu_output_fails_validation_and_low_memory_skips_subtest) {
         KB_EXPECT_EQ(rep.results[2].status, SubtestStatus::SkippedInsufficientMemory);
         KB_EXPECT_FALSE(rep.results[2].comparable);
     }
+}
+
+KB_TEST(comparability_group_key_includes_thread_count_and_mode_distinction) {
+    WorkloadResult fixed_2t{};
+    fixed_2t.test_id = "cpu.neon.mt";
+    fixed_2t.workload_version = "1.0";
+    fixed_2t.dataset_digest = "d1";
+    fixed_2t.precision = "fp32";
+    fixed_2t.backend = "neon";
+    fixed_2t.timing_method = "arm_cntpct";
+    fixed_2t.profile = RunProfile::Standard;
+    fixed_2t.workload_mode = "fixed_per_worker";
+    fixed_2t.thread_count = 2U;
+    fixed_2t.status = SubtestStatus::Completed;
+    fixed_2t.comparable = true;
+
+    WorkloadResult fixed_4t = fixed_2t;
+    fixed_4t.thread_count = 4U;
+
+    WorkloadResult max_4t = fixed_4t;
+    max_4t.workload_mode = "max_permitted_cores";
+
+    WorkloadResult max_6t = max_4t;
+    max_6t.thread_count = 6U;
+
+    KB_EXPECT_TRUE(comparability_group_key(fixed_2t) != comparability_group_key(fixed_4t));
+    KB_EXPECT_FALSE(are_workloads_comparable(fixed_2t, fixed_4t));
+    KB_EXPECT_TRUE(comparability_group_key(fixed_4t) != comparability_group_key(max_4t));
+    KB_EXPECT_FALSE(are_workloads_comparable(fixed_4t, max_4t));
+    KB_EXPECT_TRUE(comparability_group_key(max_4t) == comparability_group_key(max_6t));
+    KB_EXPECT_TRUE(are_workloads_comparable(max_4t, max_6t));
+}
+
+KB_TEST(compute_oom_maps_to_skipped_insufficient_memory_with_vk_result) {
+    const auto snap = make_probe_snap();
+    auto caps = make_gpu_caps(true, true, true);
+    caps.memory_heaps[0].budget_bytes = 600ULL * 1024ULL * 1024ULL;
+    caps.memory_heaps[0].usage_bytes = 500ULL * 1024ULL * 1024ULL;  // 100 MiB available
+
+    // Direct VK_EXT_memory_budget preflight helper check
+    std::uint64_t avail = 0ULL;
+    KB_EXPECT_TRUE(check_vulkan_device_memory_budget(caps, 64ULL * 1024ULL * 1024ULL, avail));
+    KB_EXPECT_EQ(avail, 100ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_FALSE(check_vulkan_device_memory_budget(caps, 128ULL * 1024ULL * 1024ULL, avail));
+    KB_EXPECT_EQ(avail, 100ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_TRUE(is_vulkan_oom_result(-2));
+    KB_EXPECT_TRUE(is_vulkan_oom_result(-1));
+    KB_EXPECT_FALSE(is_vulkan_oom_result(-4));
+
+    auto backend = std::make_shared<FakeGpuComputeBackend>(caps);
+    backend->inject_oom_device_memory = true;
+    backend->oom_on_call = 2;
+
+    const BenchmarkReport rep = run_gpu_with_backend(backend, snap);
+    KB_EXPECT_EQ(rep.status, RunStatus::Partial);
+    KB_EXPECT_EQ(rep.results.size(), 3U);
+    KB_EXPECT_EQ(rep.results[0].status, SubtestStatus::SkippedInsufficientMemory);
+    KB_EXPECT_FALSE(rep.results[0].comparable);
+    KB_EXPECT_TRUE(rep.results[0].required_bytes > 0ULL);
+    KB_EXPECT_EQ(rep.results[0].available_bytes, std::optional<std::uint64_t>(100ULL * 1024ULL * 1024ULL));
+    KB_EXPECT_TRUE(rep.results[0].error.has_value());
+    KB_EXPECT_EQ(rep.results[0].error->domain, "vulkan");
+    KB_EXPECT_TRUE(rep.results[0].error->code.find("VK_ERROR_OUT_OF_DEVICE_MEMORY") != std::string::npos);
+    KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::Completed);
+    KB_EXPECT_EQ(rep.results[2].status, SubtestStatus::Completed);
 }
 
 }  // namespace

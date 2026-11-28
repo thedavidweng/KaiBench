@@ -27,10 +27,10 @@ KB_TEST(compute_metric_value_handles_canonical_units_and_zero_duration) {
     KB_EXPECT_TRUE(mibs.has_value());
     KB_EXPECT_TRUE(near(*mibs, 200.0));
 
-    // 5.0e8 ops in 2.5e8 ns == 2.0 GIOP/s
-    const auto giops = compute_metric_value(500000000ULL, 250000000ULL, "GIOP/s");
-    KB_EXPECT_TRUE(giops.has_value());
-    KB_EXPECT_TRUE(near(*giops, 2.0));
+    // 5.0e8 ops in 2.5e8 ns == 2.0 GOPS
+    const auto gops = compute_metric_value(500000000ULL, 250000000ULL, "GOPS");
+    KB_EXPECT_TRUE(gops.has_value());
+    KB_EXPECT_TRUE(near(*gops, 2.0));
 
     // Zero duration never divides by zero or produces Inf/NaN
     KB_EXPECT_FALSE(compute_metric_value(1000ULL, 0ULL, "GFLOP/s").has_value());

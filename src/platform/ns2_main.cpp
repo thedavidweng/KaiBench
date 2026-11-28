@@ -182,6 +182,12 @@ int main(int argc, char* argv[]) {
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
             hooks.refresh_probes = [&gpu_caps]() { return refresh_probes(gpu_caps); };
             hooks.gpu_backend = gpu_backend;
+            hooks.persist_report = [report_dir](const std::string& dir,
+                                                const kaibench::bench::BenchmarkReport& rep) {
+                const std::string target_dir = dir.empty() ? report_dir : dir;
+                const auto wr = kaibench::report::write_report_atomic(target_dir, rep);
+                return kaibench::bench::PersistReportResult{wr.ok, wr.final_path, wr.error};
+            };
 
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;

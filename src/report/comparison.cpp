@@ -12,12 +12,6 @@ namespace {
 using namespace kaibench::bench;
 using namespace kaibench::platform;
 
-std::string format_double_2(double v) {
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "%.2f", v);
-    return std::string(buf);
-}
-
 std::string format_signed_2(double v) {
     char buf[48];
     std::snprintf(buf, sizeof(buf), "%+.2f", v);

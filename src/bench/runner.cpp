@@ -2,7 +2,6 @@
 #include "bench/gpu_workloads.hpp"
 #include "bench/memory_workloads.hpp"
 #include "bench/stats.hpp"
-#include "report/report_store.hpp"
 #include "compiled_shaders.hpp"
 
 #if defined(KAIBENCH_TARGET_NS2)
@@ -162,6 +161,47 @@ void push_unique_u32(std::vector<std::uint32_t>& vec, std::uint32_t val) {
     if (std::find(vec.begin(), vec.end(), val) == vec.end()) {
         vec.push_back(val);
     }
+}
+
+class TimedSliceGuard {
+public:
+    explicit TimedSliceGuard(std::atomic<bool>& flag) noexcept : flag_(flag) {
+        flag_.store(true, std::memory_order_release);
+    }
+    ~TimedSliceGuard() { flag_.store(false, std::memory_order_release); }
+    TimedSliceGuard(const TimedSliceGuard&) = delete;
+    TimedSliceGuard& operator=(const TimedSliceGuard&) = delete;
+
+private:
+    std::atomic<bool>& flag_;
+};
+
+WorkloadResult init_workload_result(const WorkloadSpec& spec,
+                                    const std::string& subtest_suite,
+                                    const std::string& timing_method,
+                                    RunProfile profile,
+                                    const std::optional<std::uint64_t>& available_mem) {
+    WorkloadResult r{};
+    r.test_id = spec.test_id;
+    r.display_name = spec.display_name;
+    r.suite = subtest_suite;
+    r.workload_version = spec.workload_version;
+    r.dataset_digest = spec.dataset_digest;
+    r.resolution = spec.resolution;
+    r.precision = spec.precision;
+    r.backend = spec.backend;
+    r.timing_method = timing_method;
+    r.profile = profile;
+    r.workload_mode = spec.workload_mode;
+    r.thread_count = spec.thread_count;
+    r.required_bytes = spec.required_bytes;
+    r.available_bytes = available_mem;
+    r.memory_meta = spec.memory_meta;
+    r.graphics_meta = spec.graphics_meta;
+    r.metrics.unit = spec.unit;
+    r.metrics.work_unit = spec.work_unit;
+    r.metrics.warmup_count = spec.warmup_count;
+    return r;
 }
 
 void append_probe_errors(const platform::SystemProbeSnapshot& snap,
@@ -363,13 +403,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
             ? hooks.build_suite(config.profile, permitted_cores)
             : build_suite_for_config(config.suite, config.profile, permitted_cores, hooks.gpu_backend);
 
-    const std::string resolved_dir =
-        config.report_dir.empty() ? report::default_report_directory() : config.report_dir;
-
     BenchmarkReport rep{};
     rep.schema_version = "1.0";
     rep.run_id = config.run_id_override.empty()
-                     ? build_run_id(seq, resolved_dir, config.persist_to_disk)
+                     ? build_run_id(seq, config.report_dir, config.persist_to_disk)
                      : config.run_id_override;
     rep.suite = config.suite;
     rep.profile = config.profile;
@@ -430,27 +467,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
         if (cancel_requested_.load(std::memory_order_acquire)) {
             cancelled = true;
-            WorkloadResult cr{};
-            cr.test_id = spec.test_id;
-            cr.display_name = spec.display_name;
-            cr.suite = subtest_suite;
-            cr.workload_version = spec.workload_version;
-            cr.dataset_digest = spec.dataset_digest;
-            cr.resolution = spec.resolution;
-            cr.precision = spec.precision;
-            cr.backend = spec.backend;
-            cr.timing_method = hooks.timing_method;
-            cr.profile = config.profile;
-            cr.workload_mode = spec.workload_mode;
-            cr.thread_count = spec.thread_count;
+            WorkloadResult cr = init_workload_result(
+                spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
             cr.comparable = false;
             cr.status = SubtestStatus::Cancelled;
-            cr.required_bytes = spec.required_bytes;
-            cr.available_bytes = available_mem;
-            cr.memory_meta = spec.memory_meta;
-            cr.graphics_meta = spec.graphics_meta;
-            cr.metrics.unit = spec.unit;
-            cr.metrics.work_unit = spec.work_unit;
             cr.error = StructuredError{"runner", "CANCELLED", "Cancelled by user", spec.test_id};
             rep.errors.push_back(*cr.error);
             rep.results.push_back(std::move(cr));
@@ -458,26 +478,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
         }
 
         if (suite_aborted) {
-            WorkloadResult ar{};
-            ar.test_id = spec.test_id;
-            ar.display_name = spec.display_name;
-            ar.suite = subtest_suite;
-            ar.workload_version = spec.workload_version;
-            ar.dataset_digest = spec.dataset_digest;
-            ar.resolution = spec.resolution;
-            ar.precision = spec.precision;
-            ar.backend = spec.backend;
-            ar.timing_method = hooks.timing_method;
-            ar.profile = config.profile;
-            ar.workload_mode = spec.workload_mode;
-            ar.thread_count = spec.thread_count;
+            WorkloadResult ar = init_workload_result(
+                spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
             ar.comparable = false;
             ar.status = SubtestStatus::Failed;
-            ar.required_bytes = spec.required_bytes;
-            ar.available_bytes = available_mem;
-            ar.graphics_meta = spec.graphics_meta;
-            ar.metrics.unit = spec.unit;
-            ar.metrics.work_unit = spec.work_unit;
             ar.error = StructuredError{
                 suite_abort_error.domain,
                 suite_abort_error.code,
@@ -493,26 +497,8 @@ void BenchmarkRunner::execute_run(RunConfig config,
 
         set_progress(RunnerState::Preflight, &spec, completed_steps, 0U, "Preflight: " + spec.display_name);
 
-        WorkloadResult res{};
-        res.test_id = spec.test_id;
-        res.display_name = spec.display_name;
-        res.suite = subtest_suite;
-        res.workload_version = spec.workload_version;
-        res.dataset_digest = spec.dataset_digest;
-        res.resolution = spec.resolution;
-        res.precision = spec.precision;
-        res.backend = spec.backend;
-        res.timing_method = hooks.timing_method;
-        res.profile = config.profile;
-        res.workload_mode = spec.workload_mode;
-        res.thread_count = spec.thread_count;
-        res.required_bytes = spec.required_bytes;
-        res.available_bytes = available_mem;
-        res.memory_meta = spec.memory_meta;
-        res.graphics_meta = spec.graphics_meta;
-        res.metrics.unit = spec.unit;
-        res.metrics.work_unit = spec.work_unit;
-        res.metrics.warmup_count = spec.warmup_count;
+        WorkloadResult res = init_workload_result(
+            spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
 
         // Low-memory preflight check
         if (available_mem.has_value()) {
@@ -583,12 +569,12 @@ void BenchmarkRunner::execute_run(RunConfig config,
                         rep.errors.push_back(*res.affinity.error);
                     }
                 }
-            } else {
-                res.affinity.pin_succeeded = true;
             }
         }
 
         std::mutex aff_mtx;
+        bool mt_pin_attempted = false;
+        bool mt_all_pins_ok = true;
         auto worker_pin_fn = [&](std::int32_t core,
                                  std::uint32_t& cpu_before,
                                  std::uint32_t& cpu_after,
@@ -615,6 +601,13 @@ void BenchmarkRunner::execute_run(RunConfig config,
             cpu_before = hooks.current_processor_id ? hooks.current_processor_id() : 0U;
             cpu_after = cpu_before;
             std::lock_guard<std::mutex> lk(aff_mtx);
+            mt_pin_attempted = true;
+            if (!pin_ok) {
+                mt_all_pins_ok = false;
+            }
+            if (spec.thread_count > 1U) {
+                res.affinity.pin_succeeded = mt_pin_attempted && mt_all_pins_ok;
+            }
             push_unique_u32(res.affinity.observed_cores, cpu_before);
             if (pin_ok && static_cast<std::int32_t>(cpu_before) != core) {
                 res.affinity.migrated = true;
@@ -636,11 +629,13 @@ void BenchmarkRunner::execute_run(RunConfig config,
                          completed_steps,
                          0U,
                          "Warmup " + std::to_string(wu + 1U) + "/" + std::to_string(spec.warmup_count));
-            in_timed_slice_.store(true, std::memory_order_release);
-            SliceExecution wu_exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
-            in_timed_slice_.store(false, std::memory_order_release);
+            SliceExecution wu_exec{};
+            {
+                TimedSliceGuard slice_guard(in_timed_slice_);
+                wu_exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
+            }
             if (!wu_exec.timing_method.empty()) {
-                res.timing_method = wu_exec.timing_method;
+                res.timing_method = gpu::merge_gpu_timing_methods(res.timing_method, wu_exec.timing_method);
             }
             if (!wu_exec.ok) {
                 if (cancel_requested_.load(std::memory_order_acquire)) {
@@ -712,9 +707,14 @@ void BenchmarkRunner::execute_run(RunConfig config,
                     cancelled = true;
                     break;
                 }
-                const std::uint64_t tc0 = hooks.now_ns();
-                (void)w.run_control_slice(*prepared);
-                const std::uint64_t tc1 = hooks.now_ns();
+                std::uint64_t tc0 = 0ULL;
+                std::uint64_t tc1 = 0ULL;
+                {
+                    TimedSliceGuard slice_guard(in_timed_slice_);
+                    tc0 = hooks.now_ns();
+                    (void)w.run_control_slice(*prepared);
+                    tc1 = hooks.now_ns();
+                }
                 ctrl_durs.push_back((tc1 > tc0) ? (tc1 - tc0) : 0ULL);
             }
             if (cancelled) {
@@ -751,17 +751,21 @@ void BenchmarkRunner::execute_run(RunConfig config,
             const std::uint32_t cpu_b =
                 (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
 
-            in_timed_slice_.store(true, std::memory_order_release);
-            const std::uint64_t t0 = hooks.now_ns();
-            SliceExecution exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
-            const std::uint64_t t1 = hooks.now_ns();
-            in_timed_slice_.store(false, std::memory_order_release);
+            std::uint64_t t0 = 0ULL;
+            std::uint64_t t1 = 0ULL;
+            SliceExecution exec{};
+            {
+                TimedSliceGuard slice_guard(in_timed_slice_);
+                t0 = hooks.now_ns();
+                exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
+                t1 = hooks.now_ns();
+            }
 
             const std::uint32_t cpu_a =
                 (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
 
             if (!exec.timing_method.empty()) {
-                res.timing_method = exec.timing_method;
+                res.timing_method = gpu::merge_gpu_timing_methods(res.timing_method, exec.timing_method);
             }
 
             if (subtest_suite == "cpu" && spec.thread_count == 1U) {
@@ -923,6 +927,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
             }
         }
 
+        if (spec.thread_count > 1U && res.affinity.error.has_value()) {
+            rep.errors.push_back(*res.affinity.error);
+        }
+
         if (!res.validation.passed) {
             res.status = SubtestStatus::Failed;
             res.comparable = false;
@@ -1017,11 +1025,9 @@ void BenchmarkRunner::execute_run(RunConfig config,
     }
 
     std::string report_path;
-    if (config.persist_to_disk) {
+    if (config.persist_to_disk && hooks.persist_report) {
         set_progress(RunnerState::Persist, nullptr, completed_steps, 0U, "Saving JSON v1 report...");
-        const std::string dir =
-            config.report_dir.empty() ? report::default_report_directory() : config.report_dir;
-        const report::WriteReportResult wr = report::write_report_atomic(dir, rep);
+        const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
         if (wr.ok) {
             report_path = wr.final_path;
         } else {

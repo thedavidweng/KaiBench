@@ -103,9 +103,9 @@ KB_TEST(cross_context_comparison_computes_throughput_and_reversed_latency_ratios
 
     // Max-permitted-core comparison: 6T (ns2_native) vs 3T (ns1_compat) with workload_mode="max_permitted_cores"
     rep_a.results.push_back(
-        make_subtest("cpu.int.mt.max", "cpu", "GIOP/s", "iops", 180.0, "arm_cntpct", "max_permitted_cores", 6U));
+        make_subtest("cpu.int.mt.max", "cpu", "GOPS", "iops", 180.0, "arm_cntpct", "max_permitted_cores", 6U));
     rep_b.results.push_back(
-        make_subtest("cpu.int.mt.max", "cpu", "GIOP/s", "iops", 90.0, "arm_cntpct", "max_permitted_cores", 3U));
+        make_subtest("cpu.int.mt.max", "cpu", "GOPS", "iops", 90.0, "arm_cntpct", "max_permitted_cores", 3U));
 
     const ReportComparison cmp = compare_reports(rep_a, rep_b);
     KB_EXPECT_FALSE(cmp.publishes_category_score);
@@ -193,8 +193,8 @@ KB_TEST(comparability_guards_flag_every_key_mismatch_and_invalid_denominator) {
     rep_b.results.push_back(b_prof);
 
     // 8. fixed-thread vs max_permitted_cores mismatch
-    auto a_mode = make_subtest("t.mode", "cpu", "GIOP/s", "iops", 90.0, "arm_cntpct", "fixed_per_worker", 4U);
-    auto b_mode = make_subtest("t.mode", "cpu", "GIOP/s", "iops", 90.0, "arm_cntpct", "max_permitted_cores", 4U);
+    auto a_mode = make_subtest("t.mode", "cpu", "GOPS", "iops", 90.0, "arm_cntpct", "fixed_per_worker", 4U);
+    auto b_mode = make_subtest("t.mode", "cpu", "GOPS", "iops", 90.0, "arm_cntpct", "max_permitted_cores", 4U);
     rep_a.results.push_back(a_mode);
     rep_b.results.push_back(b_mode);
 
@@ -240,8 +240,8 @@ KB_TEST(partial_runs_and_uncontrolled_environment_differences_are_handled_honest
     rep_a.probes.cpu_clock_hz = ProbeValue<std::uint32_t>::ok(1326000000U, "clkrst");
 
     // Completed subtest in both partial/cancelled runs IS comparable
-    rep_a.results.push_back(make_subtest("cpu.int.single", "cpu", "GIOP/s", "iops", 30.0));
-    rep_b.results.push_back(make_subtest("cpu.int.single", "cpu", "GIOP/s", "iops", 20.0));
+    rep_a.results.push_back(make_subtest("cpu.int.single", "cpu", "GOPS", "iops", 30.0));
+    rep_b.results.push_back(make_subtest("cpu.int.single", "cpu", "GOPS", "iops", 20.0));
 
     // GPU unsupported in ns1_compat (B) -> incomparable
     auto gpu_a = make_subtest("gpu.compute.fp32.fma", "gpu", "GFLOP/s", "flops", 400.0, "vk_timestamp", "offscreen_compute");

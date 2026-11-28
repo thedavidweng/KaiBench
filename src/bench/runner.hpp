@@ -38,6 +38,12 @@ struct PinResult {
     std::string error_reason{};
 };
 
+struct PersistReportResult {
+    bool ok{false};
+    std::string final_path{};
+    StructuredError error{};
+};
+
 struct PlatformHooks {
     std::function<std::uint64_t()> now_ns{};
     std::function<std::uint64_t()> tick_freq_hz{};
@@ -46,6 +52,7 @@ struct PlatformHooks {
     std::function<std::uint32_t()> current_processor_id{};
     std::function<platform::SystemProbeSnapshot()> refresh_probes{};
     std::function<std::vector<CpuWorkloadOps>(RunProfile, const std::vector<std::int32_t>&)> build_suite{};
+    std::function<PersistReportResult(const std::string& report_dir, const BenchmarkReport& report)> persist_report{};
     std::shared_ptr<gpu::IGpuBackend> gpu_backend{};
     std::uint64_t safety_margin_bytes{32ULL * 1024ULL * 1024ULL};
     std::optional<std::uint64_t> override_available_bytes{};

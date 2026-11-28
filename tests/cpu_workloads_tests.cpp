@@ -4,8 +4,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -59,7 +62,13 @@ KB_TEST(quick_and_standard_profiles_meet_warmup_sample_floors_and_bounded_slice)
         KB_EXPECT_TRUE(w.spec.sample_count >= 3U);
         KB_EXPECT_TRUE(w.spec.work_count > 0ULL);
         KB_EXPECT_TRUE(w.spec.required_bytes > 0ULL);
-        if (w.spec.test_id == "cpu.int.single") saw_int = true;
+        if (w.spec.test_id == "cpu.int.single") {
+            saw_int = true;
+            KB_EXPECT_EQ(w.spec.unit, "GOPS");
+        }
+        if (w.spec.test_id == "cpu.int.mt.max") {
+            KB_EXPECT_EQ(w.spec.unit, "GOPS");
+        }
         if (w.spec.test_id == "cpu.fp32.single") saw_fp32 = true;
         if (w.spec.test_id == "cpu.fp64.single") saw_fp64 = true;
         if (w.spec.test_id == "cpu.neon.single") saw_neon = true;
@@ -108,6 +117,74 @@ KB_TEST(quick_and_standard_profiles_meet_warmup_sample_floors_and_bounded_slice)
         const ValidationReport bad_val = w.validate(*prepared, corrupted);
         KB_EXPECT_TRUE(bad_val.checked);
         KB_EXPECT_FALSE(bad_val.passed);
+    }
+}
+
+KB_TEST(multithreaded_cancel_does_not_deadlock_on_barrier) {
+    const std::vector<std::int32_t> cores = {0, 1, 2, 3};
+    const auto std_suite = build_p0_cpu_suite(RunProfile::Standard, cores);
+
+    std::vector<const CpuWorkloadOps*> mt_targets;
+    for (const auto& w : std_suite) {
+        if (w.spec.test_id == "cpu.neon.mt.4t" || w.spec.test_id == "cpu.int.mt.max") {
+            mt_targets.push_back(&w);
+        }
+    }
+    KB_EXPECT_EQ(mt_targets.size(), 2U);
+
+    for (const CpuWorkloadOps* w : mt_targets) {
+        std::string prep_err;
+        auto prepared = w->prepare(prep_err);
+        KB_EXPECT_TRUE(prepared != nullptr);
+
+        // Repeat with staggered cancel delays so we hit both pre-round and mid-round cancel timings
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            std::atomic<bool> cancel{false};
+            std::atomic<std::uint32_t> pinned_count{0};
+            std::mutex done_mtx;
+            std::condition_variable done_cv;
+            bool finished = false;
+            SliceExecution exec{};
+
+            auto counting_pin = [&](std::int32_t target_core,
+                                    std::uint32_t& before_cpu,
+                                    std::uint32_t& after_cpu,
+                                    bool& pin_ok,
+                                    StructuredError& err) {
+                noop_pin(target_core, before_cpu, after_cpu, pin_ok, err);
+                pinned_count.fetch_add(1U, std::memory_order_release);
+            };
+
+            std::thread runner_th([&]() {
+                exec = w->run_slice(*prepared, cores, counting_pin, cancel);
+                {
+                    std::lock_guard<std::mutex> lk(done_mtx);
+                    finished = true;
+                }
+                done_cv.notify_one();
+            });
+
+            while (pinned_count.load(std::memory_order_acquire) < w->spec.thread_count) {
+                std::this_thread::yield();
+            }
+            if (attempt > 0) {
+                std::this_thread::sleep_for(std::chrono::microseconds(10 * attempt));
+            }
+            cancel.store(true, std::memory_order_release);
+
+            std::unique_lock<std::mutex> lk(done_mtx);
+            const bool completed_in_time =
+                done_cv.wait_for(lk, std::chrono::seconds(2), [&]() { return finished; });
+            lk.unlock();
+
+            if (!completed_in_time) {
+                runner_th.detach();
+                KB_EXPECT_TRUE(completed_in_time);
+                return;
+            }
+            runner_th.join();
+            KB_EXPECT_FALSE(exec.ok);
+        }
     }
 }
 

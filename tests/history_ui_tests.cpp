@@ -392,6 +392,39 @@ KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fa
     KB_EXPECT_EQ(pixels[10 * kW + 10], palette::kHeaderBg.to_abgr8888());
 }
 
+KB_TEST(render_history_page_does_not_mutate_history_ids_or_view_mode) {
+    constexpr int kW = 1280;
+    constexpr int kH = 720;
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
+    Canvas canvas(pixels.data(), kW, kH, kW);
+    const auto snap = make_ui_snap(true);
+
+    std::vector<SavedReportEntry> entries = {
+        make_saved_entry("run-1", "2026-11-27 12:00:00Z", 1795780800ULL,
+                         RunProfile::Standard, RunStatus::Completed,
+                         LaunchContextKind::Ns2Native, OperationMode::Handheld,
+                         20.0, 50.0, "vk_timestamp"),
+    };
+
+    AppState state;
+    state.active_page = PageId::History;
+    state.history_view_mode = HistoryViewMode::Compare;
+    state.selected_run_a_id = "run-1";
+    state.selected_run_b_id = "missing-run";
+    state.history_run_ids = {"stale-id"};
+
+    render_app_frame(canvas, state, snap, nullptr, nullptr, &entries);
+    KB_EXPECT_EQ(state.history_run_ids.size(), 1U);
+    KB_EXPECT_EQ(state.history_run_ids[0], "stale-id");
+    KB_EXPECT_EQ(state.history_view_mode, HistoryViewMode::Compare);
+
+    // State transitions are owned by AppState::set_history_run_ids
+    state.set_history_run_ids({"run-1"});
+    KB_EXPECT_EQ(state.history_run_ids[0], "run-1");
+    KB_EXPECT_EQ(state.selected_run_b_id, "");
+    KB_EXPECT_EQ(state.history_view_mode, HistoryViewMode::List);
+}
+
 }  // namespace
 
 int main() {

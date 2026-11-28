@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace kaibench::bench {
@@ -17,7 +18,7 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
     const double ns = static_cast<double>(duration_ns);
     double val = 0.0;
 
-    if (unit == "GFLOP/s" || unit == "GIOP/s") {
+    if (unit == "GFLOP/s" || unit == "GOPS") {
         // ops / (ns * 1e-9) / 1e9 == ops / ns
         val = work / ns;
     } else if (unit == "MTris/s" || unit == "MPix/s" || unit == "MTex/s") {
@@ -148,6 +149,12 @@ AggregatedMetrics aggregate_samples(const std::vector<SampleRecord>& samples,
     }
 
     return out;
+}
+
+std::string format_u64_hex_lower(std::uint64_t value) {
+    char buf[20];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(value));
+    return std::string(buf);
 }
 
 }  // namespace kaibench::bench

@@ -157,6 +157,7 @@ template <typename T>
 
 [[nodiscard]] std::string format_hex64(std::uint64_t value);
 [[nodiscard]] std::string format_hex32(std::uint32_t value);
+[[nodiscard]] std::string format_double_2(double value);
 [[nodiscard]] std::string format_bytes_mib(std::uint64_t bytes);
 [[nodiscard]] std::string format_hz_mhz(std::uint64_t hz);
 [[nodiscard]] std::string format_temp_mc(std::int32_t millicelsius);

@@ -34,7 +34,20 @@ VALID_SUBTEST_STATUSES = {
     "FAILED",
     "CANCELLED",
 }
-CANONICAL_UNITS = {"ns", "MiB/s", "GFLOP/s", "GOPS", "FPS", "Hz", "mC", "bytes"}
+CANONICAL_UNITS = {
+    "ns",
+    "MiB/s",
+    "GFLOP/s",
+    "GOPS",
+    "MTris/s",
+    "MPix/s",
+    "MTex/s",
+    "FPS",
+    "KDraws/s",
+    "Hz",
+    "mC",
+    "bytes",
+}
 
 
 def reject_nonfinite(obj: object, path: str = "$") -> None:

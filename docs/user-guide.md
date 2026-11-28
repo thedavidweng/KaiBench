@@ -31,7 +31,7 @@ This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintend
 ## 3. Pages & Workflows
 
 - **Overview:** Shows device/operation mode (`Handheld` / `Docked`), inferred `Launch context` (`Switch 2 native title`, `Switch 1 compatibility title`, or `Unknown`), subsystem summary cards (`Single-Core`, `Multi-Core`, `GPU Vulkan`), and the **Run Full Benchmark** button.
-- **CPU / Memory / GPU:** Run individual subsystem suites with either `Run Quick (1w / 3s)` or `Run Standard (2w / 5s)` and inspect canonical raw units (`GOPS`, `GFLOP/s`, `MiB/s`, `ns`, `FPS`), CV%, and skipped/unsupported reasons.
+- **CPU / Memory / GPU:** Run individual subsystem suites with either `Run Quick (1w / 3s)` or `Run Standard (2w / 5s)` and inspect canonical raw units (`GOPS`, `GFLOP/s`, `MiB/s`, `ns`, `MTris/s`, `MPix/s`, `MTex/s`, `FPS`, `KDraws/s`), CV%, and skipped/unsupported reasons.
 - **Storage & Stress Test:** Listed in the approved navigation and clearly marked **Planned for P1 (unavailable in P0)** with zero fabricated metrics.
 - **History & Comparison:** Lists saved JSON v1 runs newest-first. Select two distinct runs (`A` and `B`) and press **Compare A vs B** to inspect deltas, lower-is-better latency ratios, environment differences, and comparability guards.
 - **System Info:** Inspects read-only probes (Program ID, HOS/firmware, process memory budget vs usage, NRO heap override vs allocator stats, allowed core mask vs observed CPU, clocks, temperatures, Vulkan availability, and launch-context evidence).

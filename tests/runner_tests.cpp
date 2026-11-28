@@ -14,6 +14,14 @@ using namespace kaibench::bench;
 using namespace kaibench::platform;
 using namespace kaibench::report;
 
+void wire_persist_hook(PlatformHooks& hooks) {
+    hooks.persist_report = [](const std::string& dir, const BenchmarkReport& rep) {
+        const std::string target = dir.empty() ? default_report_directory() : dir;
+        const WriteReportResult wr = write_report_atomic(target, rep);
+        return PersistReportResult{wr.ok, wr.final_path, wr.error};
+    };
+}
+
 SystemProbeSnapshot make_ns2_probe_snapshot(std::uint64_t core_mask,
                                             std::uint64_t total_mem,
                                             std::uint64_t used_mem) {
@@ -118,6 +126,7 @@ KB_TEST(runner_skips_oversized_subtest_with_explicit_bytes_and_handles_validatio
         BenchmarkRunner runner;
         auto snap = make_ns2_probe_snapshot(0x2AULL, 100ULL * 1024ULL * 1024ULL, 60ULL * 1024ULL * 1024ULL);
         PlatformHooks hooks = default_platform_hooks();
+        wire_persist_hook(hooks);
         std::atomic<std::uint64_t> fake_ns{1000000ULL};
         hooks.now_ns = [&]() { return fake_ns.fetch_add(10000000ULL); };
         hooks.pin_current_thread = [](std::int32_t) { return PinResult{true, true, 0U, ""}; };
@@ -150,6 +159,7 @@ KB_TEST(runner_skips_oversized_subtest_with_explicit_bytes_and_handles_validatio
         BenchmarkRunner runner;
         auto snap = make_ns2_probe_snapshot(0x3FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
         PlatformHooks hooks = default_platform_hooks();
+        wire_persist_hook(hooks);
         std::atomic<std::uint64_t> fake_ns{1000000ULL};
         hooks.now_ns = [&]() { return fake_ns.fetch_add(10000000ULL); };
         hooks.pin_current_thread = [](std::int32_t) { return PinResult{true, true, 0U, ""}; };
@@ -212,6 +222,7 @@ KB_TEST(runner_cancels_within_one_second_and_persists_partial_results) {
     BenchmarkRunner runner;
     auto snap = make_ns2_probe_snapshot(0x3FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
     PlatformHooks hooks = default_platform_hooks();
+    wire_persist_hook(hooks);
     hooks.pin_current_thread = [](std::int32_t) { return PinResult{true, true, 0U, ""}; };
     hooks.current_processor_id = []() { return 0U; };
     hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
@@ -251,8 +262,10 @@ KB_TEST(end_to_end_real_quick_cpu_suite_runs_validates_and_persists_json_v1) {
 
     BenchmarkRunner runner;
     auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+    PlatformHooks hooks = default_platform_hooks();
+    wire_persist_hook(hooks);
     RunConfig cfg{RunProfile::Quick, "cpu", temp_dir.string(), "e2e-quick-cpu", true};
-    KB_EXPECT_TRUE(runner.start(cfg, snap, default_platform_hooks()));
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
     runner.wait();
 
     const BenchmarkReport rep = runner.latest_report();
@@ -328,6 +341,7 @@ KB_TEST(runner_subtracts_calibrated_control_loop_overhead_and_infers_transitions
     hooks.now_ns = [&]() { return fake_clock_ns.load(std::memory_order_relaxed); };
     hooks.tick_freq_hz = []() { return 31250000ULL; };
     hooks.timing_method = "arm_cntpct";
+    std::atomic<bool> ctrl_saw_timed_slice{false};
     hooks.build_suite = [&](RunProfile, const std::vector<std::int32_t>&) {
         std::vector<CpuWorkloadOps> suite;
         auto make_chase_pt = [&](const char* id, std::uint64_t ws_bytes, std::uint64_t gross_ns) {
@@ -351,6 +365,9 @@ KB_TEST(runner_subtracts_calibrated_control_loop_overhead_and_infers_transitions
                 return SliceExecution{true, 1000ULL, "expected_ok", ""};
             };
             w.run_control_slice = [&](PreparedWorkload&) {
+                if (runner.in_timed_slice()) {
+                    ctrl_saw_timed_slice.store(true, std::memory_order_relaxed);
+                }
                 fake_clock_ns.fetch_add(20000ULL, std::memory_order_relaxed);
                 return 1000ULL;
             };
@@ -384,6 +401,8 @@ KB_TEST(runner_subtracts_calibrated_control_loop_overhead_and_infers_transitions
     KB_EXPECT_EQ(rep.inferences.size(), 1U);
     KB_EXPECT_EQ(rep.inferences[0].from_working_set_bytes, 64ULL * 1024ULL);
     KB_EXPECT_EQ(rep.inferences[0].to_working_set_bytes, 16ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_TRUE(ctrl_saw_timed_slice.load(std::memory_order_relaxed));
+    KB_EXPECT_FALSE(runner.in_timed_slice());
 }
 
 KB_TEST(end_to_end_real_quick_memory_suite_runs_validates_and_persists_json_v1) {
@@ -392,8 +411,10 @@ KB_TEST(end_to_end_real_quick_memory_suite_runs_validates_and_persists_json_v1) 
 
     BenchmarkRunner runner;
     auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+    PlatformHooks hooks = default_platform_hooks();
+    wire_persist_hook(hooks);
     RunConfig cfg{RunProfile::Quick, "memory", temp_dir.string(), "e2e-quick-mem", true};
-    KB_EXPECT_TRUE(runner.start(cfg, snap, default_platform_hooks()));
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
     runner.wait();
 
     const BenchmarkReport rep = runner.latest_report();
@@ -423,6 +444,170 @@ KB_TEST(end_to_end_real_quick_memory_suite_runs_validates_and_persists_json_v1) 
     KB_EXPECT_EQ(parsed.results.size(), rep.results.size());
 
     std::filesystem::remove_all(temp_dir);
+}
+
+KB_TEST(runner_multithreaded_pin_succeeded_reflects_actual_pin_outcome_and_abort_preserves_memory_meta) {
+    // 1. Multithreaded CPU subtest with unsupported pinning MUST report pin_succeeded=false
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.pin_current_thread = [](std::int32_t) {
+            return PinResult{false, false, 0U, "Unsupported on host"};
+        };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            std::vector<CpuWorkloadOps> suite;
+            CpuWorkloadOps w{};
+            w.spec = WorkloadSpec{
+                "cpu.mt.fake", "Fake MT", "1.0", "d", "fp32", "neon",
+                "fixed_per_worker", "GFLOP/s", "flops", 4U, 1U, 3U, 4096ULL, 1000000000ULL, "",
+            };
+            w.prepare = [](std::string&) { return std::make_unique<FakePrepared>(); };
+            w.run_slice = [](PreparedWorkload&,
+                             const std::vector<std::int32_t>& cores,
+                             const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>& pin_fn,
+                             const std::atomic<bool>&) {
+                for (std::int32_t c : cores) {
+                    std::uint32_t b = 0, a = 0;
+                    bool ok = false;
+                    StructuredError err{};
+                    pin_fn(c, b, a, ok, err);
+                }
+                return SliceExecution{true, 1000000000ULL, "expected_ok", ""};
+            };
+            w.validate = [](const PreparedWorkload&, const SliceExecution& ex) {
+                return validate_digest_match("expected_ok", ex.actual_digest, "mt");
+            };
+            suite.push_back(std::move(w));
+            return suite;
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "mt-unpinned", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.results.size(), 1U);
+        KB_EXPECT_TRUE(rep.results[0].affinity.pin_requested);
+        KB_EXPECT_FALSE(rep.results[0].affinity.pin_succeeded);
+    }
+
+    // 2. Multithreaded CPU subtest where all workers pin cleanly MUST report pin_succeeded=true
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.pin_current_thread = [](std::int32_t) { return PinResult{true, true, 0U, ""}; };
+        hooks.current_processor_id = []() { return 0U; };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            std::vector<CpuWorkloadOps> suite;
+            CpuWorkloadOps w{};
+            w.spec = WorkloadSpec{
+                "cpu.mt.fake.ok", "Fake MT OK", "1.0", "d", "fp32", "neon",
+                "fixed_per_worker", "GFLOP/s", "flops", 2U, 1U, 3U, 4096ULL, 1000000000ULL, "",
+            };
+            w.prepare = [](std::string&) { return std::make_unique<FakePrepared>(); };
+            w.run_slice = [](PreparedWorkload&,
+                             const std::vector<std::int32_t>& cores,
+                             const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>& pin_fn,
+                             const std::atomic<bool>&) {
+                for (std::int32_t c : cores) {
+                    std::uint32_t b = 0, a = 0;
+                    bool ok = false;
+                    StructuredError err{};
+                    pin_fn(c, b, a, ok, err);
+                }
+                return SliceExecution{true, 1000000000ULL, "expected_ok", ""};
+            };
+            w.validate = [](const PreparedWorkload&, const SliceExecution& ex) {
+                return validate_digest_match("expected_ok", ex.actual_digest, "mt");
+            };
+            suite.push_back(std::move(w));
+            return suite;
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "mt-pinned", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.results.size(), 1U);
+        KB_EXPECT_TRUE(rep.results[0].affinity.pin_succeeded);
+    }
+
+    // 3. suite_aborted preserves memory_meta on skipped downstream memory subtests
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            std::vector<CpuWorkloadOps> suite;
+            {
+                CpuWorkloadOps w{};
+                w.spec = WorkloadSpec{
+                    "gpu.abort.first", "Abort First", "1.0", "d", "fp32", "vulkan",
+                    "offscreen_compute", "GFLOP/s", "flops", 1U, 1U, 3U, 4096ULL, 1ULL, "", "gpu",
+                };
+                w.prepare = [](std::string&) { return std::make_unique<FakePrepared>(); };
+                w.run_slice = [](PreparedWorkload&,
+                                 const std::vector<std::int32_t>&,
+                                 const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>&,
+                                 const std::atomic<bool>&) {
+                    return SliceExecution{
+                        false, 0ULL, "", "Device lost", std::nullopt, "vk_timestamp",
+                        StructuredError{"vulkan", "VK_ERROR_DEVICE_LOST", "Device lost", "gpu.abort.first"},
+                        true, false,
+                    };
+                };
+                suite.push_back(std::move(w));
+            }
+            {
+                MemoryWorkloadMeta meta{};
+                meta.working_set_bytes = 64ULL * 1024ULL;
+                meta.access_pattern = "dependent_random_chase";
+                CpuWorkloadOps w{};
+                w.spec = WorkloadSpec{
+                    "mem.after.abort", "Mem After Abort", "1.0", "d", "latency_ns", "pointer_chase",
+                    "single_core", "ns", "steps", 1U, 1U, 3U, 65536ULL, 1000ULL, "", "memory", meta,
+                };
+                w.prepare = [](std::string&) { return std::make_unique<FakePrepared>(); };
+                suite.push_back(std::move(w));
+            }
+            return suite;
+        };
+        RunConfig cfg{RunProfile::Quick, "full", "", "abort-mem-meta", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.results.size(), 2U);
+        KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::Failed);
+        KB_EXPECT_TRUE(rep.results[1].memory_meta.has_value());
+        KB_EXPECT_EQ(rep.results[1].memory_meta->working_set_bytes, 64ULL * 1024ULL);
+    }
+
+    // 4. persist_report callback decoupling: default hooks do not touch disk; custom hook receives report
+    {
+        PlatformHooks def_hooks = default_platform_hooks();
+        KB_EXPECT_FALSE(static_cast<bool>(def_hooks.persist_report));
+
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        bool persist_called = false;
+        std::string captured_dir;
+        std::string captured_run_id;
+        def_hooks.persist_report = [&](const std::string& dir, const BenchmarkReport& rep) {
+            persist_called = true;
+            captured_dir = dir;
+            captured_run_id = rep.run_id;
+            return PersistReportResult{true, dir + "/" + rep.run_id + ".json", StructuredError{}};
+        };
+        def_hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(4096ULL, 4096ULL, false, 0);
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "/virtual/reports", "hook-run-1", true};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, def_hooks));
+        runner.wait();
+        KB_EXPECT_TRUE(persist_called);
+        KB_EXPECT_EQ(captured_dir, "/virtual/reports");
+        KB_EXPECT_EQ(captured_run_id, "hook-run-1");
+        KB_EXPECT_EQ(runner.snapshot_progress().last_report_path, "/virtual/reports/hook-run-1.json");
+    }
 }
 
 }  // namespace

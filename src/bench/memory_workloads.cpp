@@ -1,4 +1,5 @@
 #include "bench/memory_workloads.hpp"
+#include "bench/stats.hpp"
 
 #include <algorithm>
 #include <array>
@@ -81,12 +82,6 @@ std::string format_ws_id_suffix(std::uint64_t bytes) {
         std::snprintf(buf, sizeof(buf), "%lluk",
                       static_cast<unsigned long long>(bytes / 1024ULL));
     }
-    return std::string(buf);
-}
-
-std::string u64_to_hex(std::uint64_t v) {
-    char buf[20];
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
     return std::string(buf);
 }
 
@@ -369,13 +364,13 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             }
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.word_count) * sizeof(std::uint64_t) * p.passes;
-            ex.actual_digest = u64_to_hex(acc);
+            ex.actual_digest = format_u64_hex_lower(acc);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const SeqReadPrepared&>(base);
             return validate_digest_match(
-                u64_to_hex(p.expected_sum), ex.actual_digest, "Sequential read 64-bit checksum");
+                format_u64_hex_lower(p.expected_sum), ex.actual_digest, "Sequential read 64-bit checksum");
         };
         suite.push_back(std::move(w));
     }
@@ -454,13 +449,13 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             }
             ex.ok = true;
             ex.work_completed = static_cast<std::uint64_t>(p.word_count) * sizeof(std::uint64_t) * p.passes;
-            ex.actual_digest = u64_to_hex(probe_acc);
+            ex.actual_digest = format_u64_hex_lower(probe_acc);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const SeqWritePrepared&>(base);
             ValidationReport rep = validate_digest_match(
-                u64_to_hex(p.expected_probe_acc), ex.actual_digest, "Sequential write pattern check");
+                format_u64_hex_lower(p.expected_probe_acc), ex.actual_digest, "Sequential write pattern check");
             if (!rep.passed) {
                 return rep;
             }
@@ -556,13 +551,13 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             ex.ok = true;
             ex.work_completed =
                 static_cast<std::uint64_t>(p.word_count) * sizeof(std::uint64_t) * p.passes * 2ULL;
-            ex.actual_digest = u64_to_hex(probe_acc);
+            ex.actual_digest = format_u64_hex_lower(probe_acc);
             return ex;
         };
         w.validate = [](const PreparedWorkload& base, const SliceExecution& ex) -> ValidationReport {
             const auto& p = static_cast<const SeqCopyPrepared&>(base);
             ValidationReport rep = validate_digest_match(
-                u64_to_hex(p.expected_probe_acc), ex.actual_digest, "Sequential copy probe check");
+                format_u64_hex_lower(p.expected_probe_acc), ex.actual_digest, "Sequential copy probe check");
             if (!rep.passed) {
                 return rep;
             }
