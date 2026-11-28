@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -134,9 +133,10 @@ int main(int argc, char* argv[]) {
     reload_history(history_entries);
 
     kaibench::bench::BenchmarkRunner runner;
-    std::optional<kaibench::bench::BenchmarkReport> last_report;
+    std::shared_ptr<const kaibench::bench::BenchmarkReport> last_report;
+    kaibench::ui::RecentSuiteReports recent;
     if (!history_entries.empty()) {
-        last_report = history_entries.front().report;
+        last_report = std::make_shared<const kaibench::bench::BenchmarkReport>(history_entries.front().report);
     }
     bool was_running = false;
     std::uint32_t last_rendered_step = 0xFFFFFFFFU;
@@ -213,6 +213,7 @@ int main(int argc, char* argv[]) {
             const auto cleared = kaibench::report::clear_app_owned_reports(report_dir);
             reload_history(history_entries);
             last_report.reset();
+            recent = {};
             if (cleared.ok) {
                 app_state.cta_notice =
                     "Cleared " + std::to_string(cleared.removed_count) + " KaiBench reports";
@@ -224,7 +225,8 @@ int main(int argc, char* argv[]) {
         const bool is_running_now = runner.is_running();
         if (was_running && !is_running_now) {
             runner.wait();
-            last_report = runner.latest_report();
+            last_report = std::make_shared<const kaibench::bench::BenchmarkReport>(runner.latest_report());
+            recent.remember(last_report);
             was_running = false;
             app_state.benchmark_running = false;
             probes = refresh_probes(gpu_caps);
@@ -282,8 +284,9 @@ int main(int argc, char* argv[]) {
                     app_state,
                     probes,
                     is_running_now ? &prog : nullptr,
-                    last_report.has_value() ? &(*last_report) : nullptr,
-                    &history_entries);
+                    last_report.get(),
+                    &history_entries,
+                    &recent);
             }
             framebufferEnd(&fb);
         } else if (is_running_now) {

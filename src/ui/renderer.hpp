@@ -7,6 +7,7 @@
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -55,12 +56,21 @@ struct InfoRow {
 [[nodiscard]] std::vector<InfoRow> build_stress_test_placeholder_rows(
     const platform::SystemProbeSnapshot& snap);
 
+struct RecentSuiteReports {
+    std::shared_ptr<const bench::BenchmarkReport> cpu;
+    std::shared_ptr<const bench::BenchmarkReport> gpu;
+    std::shared_ptr<const bench::BenchmarkReport> memory;
+
+    void remember(const std::shared_ptr<const bench::BenchmarkReport>& report);
+};
+
 /// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
 void render_app_frame(Canvas& canvas,
                       AppState& state,
                       const platform::SystemProbeSnapshot& snap,
                       const bench::RunnerProgress* progress = nullptr,
                       const bench::BenchmarkReport* latest_report = nullptr,
-                      const std::vector<report::SavedReportEntry>* history_entries = nullptr);
+                      const std::vector<report::SavedReportEntry>* history_entries = nullptr,
+                      const RecentSuiteReports* recent = nullptr);
 
 }  // namespace kaibench::ui

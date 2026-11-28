@@ -426,6 +426,20 @@ KB_TEST(render_history_page_does_not_mutate_history_ids_or_view_mode) {
     KB_EXPECT_EQ(state.history_view_mode, HistoryViewMode::List);
 }
 
+KB_TEST(recent_unsaved_run_stays_visible_after_another_suite_finishes) {
+    RecentSuiteReports recent;
+    auto cpu = std::make_shared<BenchmarkReport>();
+    cpu->suite = "cpu";
+    auto gpu = std::make_shared<BenchmarkReport>();
+    gpu->suite = "gpu";
+    gpu->status = RunStatus::Cancelled;
+    recent.remember(cpu);
+    recent.remember(gpu);
+    KB_EXPECT_EQ(recent.cpu.get(), cpu.get());
+    KB_EXPECT_EQ(recent.gpu.get(), gpu.get());
+    KB_EXPECT_TRUE(recent.memory == nullptr);
+}
+
 }  // namespace
 
 int main() {

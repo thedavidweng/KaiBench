@@ -357,7 +357,7 @@ void draw_progress_view(Canvas& canvas,
 }
 
 const bench::BenchmarkReport* report_for_suite(
-    std::string_view suite, const bench::BenchmarkReport* latest,
+    std::string_view suite, const bench::BenchmarkReport* latest, const bench::BenchmarkReport* recent,
     const std::vector<report::SavedReportEntry>* history) {
     const auto applies = [&](const bench::BenchmarkReport& report) {
         return report.suite == suite || report.suite == "full" ||
@@ -365,6 +365,7 @@ const bench::BenchmarkReport* report_for_suite(
                            [&](const bench::WorkloadResult& row) { return row.suite == suite; });
     };
     if (latest && applies(*latest)) return latest;
+    if (recent) return recent;
     if (history) {
         for (const auto& entry : *history) {
             if (applies(entry.report)) return &entry.report;
@@ -377,7 +378,8 @@ void draw_overview_page(Canvas& canvas,
                         AppState& state,
                         const platform::SystemProbeSnapshot& snap,
                         const bench::BenchmarkReport* latest_report,
-                        const std::vector<report::SavedReportEntry>* history) {
+                        const bench::BenchmarkReport* cpu_report,
+                        const bench::BenchmarkReport* gpu_report) {
     using namespace palette;
     state.max_content_scroll = 0U;
 
@@ -415,8 +417,6 @@ void draw_overview_page(Canvas& canvas,
         "Multi-Core",
         "GPU Vulkan",
     };
-    const auto* cpu_report = report_for_suite("cpu", latest_report, history);
-    const auto* gpu_report = report_for_suite("gpu", latest_report, history);
     const std::array<OverviewCardDisplay, 3> cards = {
         derive_cpu_card(cpu_report, /*multi_core=*/false),
         derive_cpu_card(cpu_report, /*multi_core=*/true),
@@ -1570,12 +1570,19 @@ std::vector<InfoRow> build_stress_test_placeholder_rows(
     };
 }
 
+void RecentSuiteReports::remember(const std::shared_ptr<const bench::BenchmarkReport>& report) {
+    if (report->suite == "full" || report->suite == "cpu") cpu = report;
+    if (report->suite == "full" || report->suite == "gpu") gpu = report;
+    if (report->suite == "full" || report->suite == "memory") memory = report;
+}
+
 void render_app_frame(Canvas& canvas,
                       AppState& state,
                       const platform::SystemProbeSnapshot& snap,
                       const bench::RunnerProgress* progress,
                       const bench::BenchmarkReport* latest_report,
-                      const std::vector<report::SavedReportEntry>* history_entries) {
+                      const std::vector<report::SavedReportEntry>* history_entries,
+                      const RecentSuiteReports* recent) {
     draw_shell(canvas, state, snap);
 
     if (progress != nullptr && is_active_runner_state(progress->state)) {
@@ -1585,16 +1592,19 @@ void render_app_frame(Canvas& canvas,
 
     switch (state.active_page) {
         case PageId::Overview:
-            draw_overview_page(canvas, state, snap, latest_report, history_entries);
+            draw_overview_page(
+                canvas, state, snap, latest_report,
+                report_for_suite("cpu", latest_report, recent ? recent->cpu.get() : nullptr, history_entries),
+                report_for_suite("gpu", latest_report, recent ? recent->gpu.get() : nullptr, history_entries));
             break;
         case PageId::Cpu:
-            draw_cpu_page(canvas, state, snap, report_for_suite("cpu", latest_report, history_entries));
+            draw_cpu_page(canvas, state, snap, report_for_suite("cpu", latest_report, recent ? recent->cpu.get() : nullptr, history_entries));
             break;
         case PageId::Gpu:
-            draw_gpu_page(canvas, state, snap, report_for_suite("gpu", latest_report, history_entries));
+            draw_gpu_page(canvas, state, snap, report_for_suite("gpu", latest_report, recent ? recent->gpu.get() : nullptr, history_entries));
             break;
         case PageId::Memory:
-            draw_memory_page(canvas, state, snap, report_for_suite("memory", latest_report, history_entries));
+            draw_memory_page(canvas, state, snap, report_for_suite("memory", latest_report, recent ? recent->memory.get() : nullptr, history_entries));
             break;
         case PageId::Storage: {
             const auto rows = build_storage_placeholder_rows();
