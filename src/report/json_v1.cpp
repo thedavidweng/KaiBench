@@ -262,6 +262,57 @@ void append_structured_error(std::string& out, const StructuredError& err) {
     out += "}";
 }
 
+void append_worker_observations(std::string& out,
+                                const std::vector<WorkerAffinityObservation>& obs) {
+    out += "[";
+    for (std::size_t i = 0; i < obs.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        const auto& w = obs[i];
+        out += "{\"worker_index\":" + std::to_string(w.worker_index);
+        out += ",\"target_core\":";
+        append_opt_i32(out, w.target_core);
+        out += ",\"observed_core_before\":";
+        append_opt_u32(out, w.observed_core_before);
+        out += ",\"observed_core_after\":";
+        append_opt_u32(out, w.observed_core_after);
+        out += ",\"pin_requested\":";
+        out += (w.pin_requested ? "true" : "false");
+        out += ",\"pin_attempted\":";
+        out += (w.pin_attempted ? "true" : "false");
+        out += ",\"pin_succeeded\":";
+        out += (w.pin_succeeded ? "true" : "false");
+        out += ",\"migrated\":";
+        out += (w.migrated ? "true" : "false");
+        out += ",\"error\":";
+        if (w.error.has_value()) {
+            append_structured_error(out, *w.error);
+        } else {
+            out += "null";
+        }
+        out += "}";
+    }
+    out += "]";
+}
+
+const char* display_scaling_mode_id(DisplayScalingMode m) noexcept {
+    switch (m) {
+        case DisplayScalingMode::Native720p: return "native_720p";
+        case DisplayScalingMode::Native1080p: return "native_1080p";
+        case DisplayScalingMode::Upscaled720pTo1080p: return "upscaled_720p_to_1080p";
+        case DisplayScalingMode::Custom: return "custom";
+        case DisplayScalingMode::Unknown: return "unknown";
+    }
+    return "unknown";
+}
+
+DisplayScalingMode parse_display_scaling_mode(std::string_view s) noexcept {
+    if (s == "native_720p") return DisplayScalingMode::Native720p;
+    if (s == "native_1080p") return DisplayScalingMode::Native1080p;
+    if (s == "upscaled_720p_to_1080p") return DisplayScalingMode::Upscaled720pTo1080p;
+    if (s == "custom") return DisplayScalingMode::Custom;
+    return DisplayScalingMode::Unknown;
+}
+
 template <typename T>
 void append_probe_field(std::string& out,
                         const char* key,
@@ -1004,6 +1055,54 @@ bool parse_opt_double_strict(const JsonObject& obj,
     return true;
 }
 
+bool parse_opt_bool_strict(const JsonObject& obj,
+                           const char* key,
+                           std::optional<bool>& out,
+                           std::string& err) {
+    const auto* v = find_key(obj, key);
+    if (v == nullptr || v->is_null()) {
+        out = std::nullopt;
+        return true;
+    }
+    const auto b = v->as_bool();
+    if (!b.has_value()) {
+        err = std::string("Field must be boolean or null: ") + key;
+        return false;
+    }
+    out = *b;
+    return true;
+}
+
+bool parse_optional_str_field_strict(const JsonObject& obj,
+                                     const char* key,
+                                     std::string& out,
+                                     std::string& err) {
+    const auto* v = find_key(obj, key);
+    if (v == nullptr) return true;
+    const auto* s = v->as_str();
+    if (s == nullptr) {
+        err = std::string("Field must be a string: ") + key;
+        return false;
+    }
+    out = *s;
+    return true;
+}
+
+bool parse_optional_bool_field_strict(const JsonObject& obj,
+                                      const char* key,
+                                      bool& out,
+                                      std::string& err) {
+    const auto* v = find_key(obj, key);
+    if (v == nullptr) return true;
+    const auto b = v->as_bool();
+    if (!b.has_value()) {
+        err = std::string("Field must be a boolean: ") + key;
+        return false;
+    }
+    out = *b;
+    return true;
+}
+
 bool parse_error_obj_strict(const JsonObject& obj, StructuredError& out, std::string& err) {
     if (!require_nonempty_str_field(obj, "domain", out.domain, err)) return false;
     if (!require_nonempty_str_field(obj, "code", out.code, err)) return false;
@@ -1015,6 +1114,48 @@ bool parse_error_obj_strict(const JsonObject& obj, StructuredError& out, std::st
             return false;
         }
         out.context = *cs;
+    }
+    return true;
+}
+
+bool parse_worker_observations_strict(const JsonObject& obj,
+                                      const char* key,
+                                      std::vector<WorkerAffinityObservation>& out,
+                                      std::string& err) {
+    const auto* wov = find_key(obj, key);
+    if (wov == nullptr) return true;
+    const auto* arr = wov->as_arr();
+    if (arr == nullptr) {
+        err = std::string("Field must be an array: ") + key;
+        return false;
+    }
+    for (const auto& elem : *arr) {
+        const auto* wo = elem.as_obj();
+        if (wo == nullptr) {
+            err = std::string(key) + " entries must be objects";
+            return false;
+        }
+        WorkerAffinityObservation obs{};
+        if (!require_u32_field(*wo, "worker_index", obs.worker_index, err)) return false;
+        if (!parse_opt_i32_strict(*wo, "target_core", obs.target_core, err)) return false;
+        if (!parse_opt_u32_strict(*wo, "observed_core_before", obs.observed_core_before, err)) return false;
+        if (!parse_opt_u32_strict(*wo, "observed_core_after", obs.observed_core_after, err)) return false;
+        if (!require_bool_field(*wo, "pin_requested", obs.pin_requested, err)) return false;
+        if (!require_bool_field(*wo, "pin_attempted", obs.pin_attempted, err)) return false;
+        if (!require_bool_field(*wo, "pin_succeeded", obs.pin_succeeded, err)) return false;
+        if (!require_bool_field(*wo, "migrated", obs.migrated, err)) return false;
+        const auto* ev = find_key(*wo, "error");
+        if (ev != nullptr && !ev->is_null()) {
+            const auto* eo = ev->as_obj();
+            if (eo == nullptr) {
+                err = "worker_observations[].error must be object or null";
+                return false;
+            }
+            StructuredError se{};
+            if (!parse_error_obj_strict(*eo, se, err)) return false;
+            obs.error = std::move(se);
+        }
+        out.push_back(std::move(obs));
     }
     return true;
 }
@@ -1210,6 +1351,10 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     append_escaped(out, report.build_info.shader_flags);
     out += ",\"shader_catalog_digest\":";
     append_escaped(out, report.build_info.shader_catalog_digest);
+    out += ",\"libounce_version\":";
+    append_escaped(out, report.build_info.libounce_version);
+    out += ",\"ouncevk_version\":";
+    append_escaped(out, report.build_info.ouncevk_version);
     out += "}";
 
     // environment
@@ -1229,7 +1374,9 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         if (i > 0) out.push_back(',');
         out += std::to_string(report.environment.permitted_cores[i]);
     }
-    out += "],\"environment_changed\":";
+    out += "],\"performance_config\":";
+    append_opt_u32(out, report.environment.performance_config);
+    out += ",\"environment_changed\":";
     out += (report.environment.environment_changed ? "true" : "false");
     out += ",\"environment_change_notes\":[";
     for (std::size_t i = 0; i < report.environment.environment_change_notes.size(); ++i) {
@@ -1254,6 +1401,48 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     out += (report.probes.hos_is_atmosphere ? "true" : "false");
     out += ",\"loader_info\":";
     append_escaped(out, report.probes.loader_info);
+    out += ",\"program_id_classification\":";
+    append_escaped(out, report.probes.launch_context.program_id_classification);
+    out += ",\"hardware_limits_inferred_from_program_id\":";
+    out += (report.probes.launch_context.hardware_limits_inferred_from_program_id ? "true" : "false");
+    out += ",\"kaihen_hen\":";
+    if (report.probes.kaihen_status.ok()) {
+        const auto& kh = *report.probes.kaihen_status.value;
+        out += "{\"hen_process_id\":" + std::to_string(kh.hen_process_id);
+        out += ",\"protocol_version\":" + std::to_string(kh.protocol_version);
+        out += ",\"initialization_result\":" + std::to_string(kh.initialization_result);
+        out += ",\"build_identity\":";
+        append_opt_string(out, kh.build_identity);
+        out += ",\"protocol_identifies_build\":";
+        out += (kh.protocol_identifies_build ? "true" : "false");
+        out += "}";
+    } else {
+        out += "null";
+    }
+    out += ",\"runtime_policy\":{";
+    {
+        const auto& rp = report.probes.launch_context.runtime_policy;
+        out += "\"is_application\":";
+        if (rp.is_application.has_value()) out += (*rp.is_application ? "true" : "false");
+        else out += "null";
+        out += ",\"allowed_core_mask\":";
+        append_opt_u64(out, rp.allowed_core_mask);
+        out += ",\"permitted_core_count\":" + std::to_string(rp.permitted_core_count);
+        out += ",\"process_memory_limit_bytes\":";
+        append_opt_u64(out, rp.process_memory_limit_bytes);
+        out += ",\"process_memory_used_bytes\":";
+        append_opt_u64(out, rp.process_memory_used_bytes);
+        out += ",\"process_memory_remaining_bytes\":";
+        append_opt_u64(out, rp.process_memory_remaining_bytes);
+        out += ",\"heap_override_bytes\":";
+        append_opt_u64(out, rp.heap_override_bytes);
+        out += ",\"vulkan_available\":";
+        out += (rp.vulkan_available ? "true" : "false");
+        out += ",\"vk_init_result\":" + std::to_string(rp.vk_init_result);
+        out += ",\"summary\":";
+        append_escaped(out, rp.summary);
+    }
+    out += "}";
     out += ",\"evidence\":[";
     for (std::size_t i = 0; i < report.probes.launch_context.evidence.size(); ++i) {
         if (i > 0) out.push_back(',');
@@ -1273,6 +1462,8 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     out += ",\n    ";
     append_probe_field(out, "used_memory_bytes", report.probes.used_memory_bytes, "bytes");
     out += ",\n    ";
+    append_probe_field(out, "remaining_memory_bytes", report.probes.remaining_memory_bytes, "bytes");
+    out += ",\n    ";
     append_probe_field(out, "total_non_system_memory_bytes", report.probes.total_non_system_memory_bytes, "bytes");
     out += ",\n    ";
     append_probe_field(out, "used_non_system_memory_bytes", report.probes.used_non_system_memory_bytes, "bytes");
@@ -1285,7 +1476,11 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     out += ",\n    ";
     append_probe_field(out, "allocator_total_bytes", report.probes.allocator_total_bytes, "bytes");
     out += ",\n    ";
+    append_probe_field(out, "allocator_used_bytes", report.probes.allocator_used_bytes, "bytes");
+    out += ",\n    ";
     append_probe_field(out, "allocator_free_bytes", report.probes.allocator_free_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "allocator_largest_free_block_bytes", report.probes.allocator_largest_free_block_bytes, "bytes");
     out += ",\n    ";
     append_probe_field(out, "resource_limit_memory_bytes", report.probes.resource_limit_memory_bytes, "bytes");
     out += ",\n    ";
@@ -1317,6 +1512,18 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     } else {
         out += "null";
     }
+    out += ",\n    \"display_scaling\": {";
+    out += "\"display_width_px\":" + std::to_string(report.probes.display_scaling.display_width_px);
+    out += ",\"display_height_px\":" + std::to_string(report.probes.display_scaling.display_height_px);
+    out += ",\"framebuffer_width_px\":" + std::to_string(report.probes.display_scaling.framebuffer_width_px);
+    out += ",\"framebuffer_height_px\":" + std::to_string(report.probes.display_scaling.framebuffer_height_px);
+    out += ",\"display_resolution_available\":";
+    out += (report.probes.display_scaling.display_resolution_available ? "true" : "false");
+    out += ",\"mode\":";
+    append_escaped(out, display_scaling_mode_id(report.probes.display_scaling.mode));
+    out += ",\"source\":";
+    append_escaped(out, report.probes.display_scaling.source);
+    out += "}";
     out += "\n  }";
 
     // results
@@ -1405,12 +1612,18 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_opt_u64(out, r.raw_samples[s].control_loop_ns);
             out += ",\"cpu_submit_ns\":";
             append_opt_u64(out, r.raw_samples[s].cpu_submit_ns);
+            out += ",\"cpu_record_ns\":";
+            append_opt_u64(out, r.raw_samples[s].cpu_record_ns);
+            out += ",\"cpu_queue_submit_ns\":";
+            append_opt_u64(out, r.raw_samples[s].cpu_queue_submit_ns);
             out += ",\"frame_durations_ns\":[";
             for (std::size_t f = 0; f < r.raw_samples[s].frame_durations_ns.size(); ++f) {
                 if (f > 0) out.push_back(',');
                 out += std::to_string(r.raw_samples[s].frame_durations_ns[f]);
             }
-            out += "]}";
+            out += "],\"worker_observations\":";
+            append_worker_observations(out, r.raw_samples[s].worker_observations);
+            out += "}";
         }
         out += "]";
 
@@ -1432,8 +1645,12 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         out += ",\"affinity\":{";
         out += "\"pin_requested\":";
         out += (r.affinity.pin_requested ? "true" : "false");
+        out += ",\"pin_supported\":";
+        out += (r.affinity.pin_supported ? "true" : "false");
         out += ",\"pin_succeeded\":";
         out += (r.affinity.pin_succeeded ? "true" : "false");
+        out += ",\"verified\":";
+        out += (r.affinity.verified ? "true" : "false");
         out += ",\"target_cores\":[";
         for (std::size_t c = 0; c < r.affinity.target_cores.size(); ++c) {
             if (c > 0) out.push_back(',');
@@ -1446,6 +1663,8 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         }
         out += "],\"migrated\":";
         out += (r.affinity.migrated ? "true" : "false");
+        out += ",\"worker_observations\":";
+        append_worker_observations(out, r.affinity.worker_observations);
         out += ",\"error\":";
         if (r.affinity.error.has_value()) {
             append_structured_error(out, *r.affinity.error);
@@ -1474,6 +1693,10 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_escaped(out, m.regime_hint);
             out += ",\"payload_bytes_per_sample\":" + std::to_string(m.payload_bytes_per_sample);
             out += ",\"bus_traffic_bytes_per_sample\":" + std::to_string(m.bus_traffic_bytes_per_sample);
+            out += ",\"logical_rw_bytes_per_sample\":";
+            append_opt_u64(out, m.logical_rw_bytes_per_sample);
+            out += ",\"traffic_accounting_model\":";
+            append_escaped(out, m.traffic_accounting_model);
             out += ",\"steps_per_sample\":" + std::to_string(m.steps_per_sample);
             out += ",\"control_loop_ns\":";
             append_opt_u64(out, m.control_loop_ns);
@@ -1516,6 +1739,14 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
             append_opt_u64(out, g.cpu_submit_median_ns);
             out += ",\"gpu_exec_median_ns\":";
             append_opt_u64(out, g.gpu_exec_median_ns);
+            out += ",\"fps_basis\":";
+            append_escaped(out, g.fps_basis);
+            out += ",\"presented_fps\":";
+            append_opt_double(out, g.presented_fps);
+            out += ",\"cpu_record_median_ns\":";
+            append_opt_u64(out, g.cpu_record_median_ns);
+            out += ",\"cpu_queue_submit_median_ns\":";
+            append_opt_u64(out, g.cpu_queue_submit_median_ns);
             out += ",\"presentation_mode\":";
             append_escaped(out, g.presentation_mode);
             out += ",\"vertex_shader_sha256\":";
@@ -1638,6 +1869,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
     require_str_field(*bi, "shader_compiler", rep.build_info.shader_compiler, error_out);
     require_str_field(*bi, "shader_flags", rep.build_info.shader_flags, error_out);
     require_str_field(*bi, "shader_catalog_digest", rep.build_info.shader_catalog_digest, error_out);
+    if (!parse_optional_str_field_strict(*bi, "libounce_version", rep.build_info.libounce_version, error_out)) return false;
+    if (!parse_optional_str_field_strict(*bi, "ouncevk_version", rep.build_info.ouncevk_version, error_out)) return false;
 
     const JsonObject* env = nullptr;
     if (!require_obj_field(*obj, "environment", env, error_out)) return false;
@@ -1656,6 +1889,7 @@ bool deserialize_report_json_v1(std::string_view json_text,
         if (!parse_opt_str_strict(*env, "hos_version", rep.environment.hos_version, error_out)) return false;
         if (!parse_opt_str_strict(*env, "firmware_version", rep.environment.firmware_version, error_out)) return false;
         if (!parse_opt_str_strict(*env, "allowed_core_mask", rep.environment.allowed_core_mask, error_out)) return false;
+        if (!parse_opt_u32_strict(*env, "performance_config", rep.environment.performance_config, error_out)) return false;
         if (!require_bool_field(*env, "environment_changed", rep.environment.environment_changed, error_out)) return false;
 
         const JsonArray* pc = nullptr;
@@ -1689,13 +1923,16 @@ bool deserialize_report_json_v1(std::string_view json_text,
         if (!parse_probe_field_strict(*probes, "firmware_version", rep.probes.firmware_version, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "total_memory_bytes", rep.probes.total_memory_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "used_memory_bytes", rep.probes.used_memory_bytes, error_out)) return false;
+        if (!parse_probe_field_strict(*probes, "remaining_memory_bytes", rep.probes.remaining_memory_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "total_non_system_memory_bytes", rep.probes.total_non_system_memory_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "used_non_system_memory_bytes", rep.probes.used_non_system_memory_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "address_space_size_bytes", rep.probes.address_space_size_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "heap_region_size_bytes", rep.probes.heap_region_size_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "heap_override_size_bytes", rep.probes.heap_override_size_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "allocator_total_bytes", rep.probes.allocator_total_bytes, error_out)) return false;
+        if (!parse_probe_field_strict(*probes, "allocator_used_bytes", rep.probes.allocator_used_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "allocator_free_bytes", rep.probes.allocator_free_bytes, error_out)) return false;
+        if (!parse_probe_field_strict(*probes, "allocator_largest_free_block_bytes", rep.probes.allocator_largest_free_block_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "resource_limit_memory_bytes", rep.probes.resource_limit_memory_bytes, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "allowed_core_mask", rep.probes.allowed_core_mask, error_out)) return false;
         if (!parse_probe_field_strict(*probes, "observed_processor_id", rep.probes.observed_processor_id, error_out)) return false;
@@ -1859,6 +2096,22 @@ bool deserialize_report_json_v1(std::string_view json_text,
             }
             rep.probes.gpu_capabilities = std::move(caps);
         }
+        if (const auto* ds_v = find_key(*probes, "display_scaling")) {
+            const auto* ds = ds_v->as_obj();
+            if (ds == nullptr) {
+                error_out = "probes.display_scaling must be an object";
+                return false;
+            }
+            if (!require_u32_field(*ds, "display_width_px", rep.probes.display_scaling.display_width_px, error_out)) return false;
+            if (!require_u32_field(*ds, "display_height_px", rep.probes.display_scaling.display_height_px, error_out)) return false;
+            if (!require_u32_field(*ds, "framebuffer_width_px", rep.probes.display_scaling.framebuffer_width_px, error_out)) return false;
+            if (!require_u32_field(*ds, "framebuffer_height_px", rep.probes.display_scaling.framebuffer_height_px, error_out)) return false;
+            if (!require_bool_field(*ds, "display_resolution_available", rep.probes.display_scaling.display_resolution_available, error_out)) return false;
+            std::string mode_str;
+            if (!require_nonempty_str_field(*ds, "mode", mode_str, error_out)) return false;
+            rep.probes.display_scaling.mode = parse_display_scaling_mode(mode_str);
+            if (!require_str_field(*ds, "source", rep.probes.display_scaling.source, error_out)) return false;
+        }
     }
 
     if (rep.environment.operation_mode == OperationMode::Unknown) {
@@ -1892,6 +2145,49 @@ bool deserialize_report_json_v1(std::string_view json_text,
         if (!require_bool_field(*lc, "hos_is_kaihen", rep.probes.hos_is_kaihen, error_out)) return false;
         if (!require_bool_field(*lc, "hos_is_atmosphere", rep.probes.hos_is_atmosphere, error_out)) return false;
         if (!require_str_field(*lc, "loader_info", rep.probes.loader_info, error_out)) return false;
+        if (!parse_optional_str_field_strict(*lc, "program_id_classification",
+                                             rep.probes.launch_context.program_id_classification, error_out)) {
+            return false;
+        }
+        if (!parse_optional_bool_field_strict(*lc, "hardware_limits_inferred_from_program_id",
+                                              rep.probes.launch_context.hardware_limits_inferred_from_program_id,
+                                              error_out)) {
+            return false;
+        }
+        if (const auto* kh_v = find_key(*lc, "kaihen_hen")) {
+            if (!kh_v->is_null()) {
+                const auto* kh = kh_v->as_obj();
+                if (kh == nullptr) {
+                    error_out = "launch_context.kaihen_hen must be object or null";
+                    return false;
+                }
+                KaihenHenInfo info{};
+                if (!require_u64_field(*kh, "hen_process_id", info.hen_process_id, error_out)) return false;
+                if (!require_u32_field(*kh, "protocol_version", info.protocol_version, error_out)) return false;
+                if (!require_u32_field(*kh, "initialization_result", info.initialization_result, error_out)) return false;
+                if (!parse_opt_str_strict(*kh, "build_identity", info.build_identity, error_out)) return false;
+                if (!require_bool_field(*kh, "protocol_identifies_build", info.protocol_identifies_build, error_out)) return false;
+                rep.probes.kaihen_status = ProbeValue<KaihenHenInfo>::ok(std::move(info), "json");
+            }
+        }
+        if (const auto* rp_v = find_key(*lc, "runtime_policy")) {
+            const auto* rp = rp_v->as_obj();
+            if (rp == nullptr) {
+                error_out = "launch_context.runtime_policy must be an object";
+                return false;
+            }
+            auto& out_rp = rep.probes.launch_context.runtime_policy;
+            if (!parse_opt_bool_strict(*rp, "is_application", out_rp.is_application, error_out)) return false;
+            if (!parse_opt_u64_strict(*rp, "allowed_core_mask", out_rp.allowed_core_mask, error_out)) return false;
+            if (!require_u32_field(*rp, "permitted_core_count", out_rp.permitted_core_count, error_out)) return false;
+            if (!parse_opt_u64_strict(*rp, "process_memory_limit_bytes", out_rp.process_memory_limit_bytes, error_out)) return false;
+            if (!parse_opt_u64_strict(*rp, "process_memory_used_bytes", out_rp.process_memory_used_bytes, error_out)) return false;
+            if (!parse_opt_u64_strict(*rp, "process_memory_remaining_bytes", out_rp.process_memory_remaining_bytes, error_out)) return false;
+            if (!parse_opt_u64_strict(*rp, "heap_override_bytes", out_rp.heap_override_bytes, error_out)) return false;
+            if (!require_bool_field(*rp, "vulkan_available", out_rp.vulkan_available, error_out)) return false;
+            if (!require_i32_field(*rp, "vk_init_result", out_rp.vk_init_result, error_out)) return false;
+            if (!require_str_field(*rp, "summary", out_rp.summary, error_out)) return false;
+        }
 
         const JsonArray* ev = nullptr;
         if (!require_arr_field(*lc, "evidence", ev, error_out)) return false;
@@ -2002,6 +2298,9 @@ bool deserialize_report_json_v1(std::string_view json_text,
             if (!parse_opt_u64_strict(*so, "raw_duration_ns", sr.raw_duration_ns, error_out)) return false;
             if (!parse_opt_u64_strict(*so, "control_loop_ns", sr.control_loop_ns, error_out)) return false;
             if (!parse_opt_u64_strict(*so, "cpu_submit_ns", sr.cpu_submit_ns, error_out)) return false;
+            if (!parse_opt_u64_strict(*so, "cpu_record_ns", sr.cpu_record_ns, error_out)) return false;
+            if (!parse_opt_u64_strict(*so, "cpu_queue_submit_ns", sr.cpu_queue_submit_ns, error_out)) return false;
+            if (!parse_worker_observations_strict(*so, "worker_observations", sr.worker_observations, error_out)) return false;
             const JsonArray* fda = nullptr;
             if (!require_arr_field(*so, "frame_durations_ns", fda, error_out)) return false;
             for (const auto& fe : *fda) {
@@ -2026,8 +2325,11 @@ bool deserialize_report_json_v1(std::string_view json_text,
         const JsonObject* ao = nullptr;
         if (!require_obj_field(*ro, "affinity", ao, error_out)) return false;
         if (!require_bool_field(*ao, "pin_requested", r.affinity.pin_requested, error_out)) return false;
+        if (!parse_optional_bool_field_strict(*ao, "pin_supported", r.affinity.pin_supported, error_out)) return false;
         if (!require_bool_field(*ao, "pin_succeeded", r.affinity.pin_succeeded, error_out)) return false;
+        if (!parse_optional_bool_field_strict(*ao, "verified", r.affinity.verified, error_out)) return false;
         if (!require_bool_field(*ao, "migrated", r.affinity.migrated, error_out)) return false;
+        if (!parse_worker_observations_strict(*ao, "worker_observations", r.affinity.worker_observations, error_out)) return false;
         const JsonArray* tc = nullptr;
         if (!require_arr_field(*ao, "target_cores", tc, error_out)) return false;
         for (const auto& c : *tc) {
@@ -2106,6 +2408,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
             if (!require_str_field(*mmo, "regime_hint", mm.regime_hint, error_out)) return false;
             if (!require_u64_field(*mmo, "payload_bytes_per_sample", mm.payload_bytes_per_sample, error_out)) return false;
             if (!require_u64_field(*mmo, "bus_traffic_bytes_per_sample", mm.bus_traffic_bytes_per_sample, error_out)) return false;
+            if (!parse_opt_u64_strict(*mmo, "logical_rw_bytes_per_sample", mm.logical_rw_bytes_per_sample, error_out)) return false;
+            if (!parse_optional_str_field_strict(*mmo, "traffic_accounting_model", mm.traffic_accounting_model, error_out)) return false;
             if (!require_u64_field(*mmo, "steps_per_sample", mm.steps_per_sample, error_out)) return false;
             if (!parse_opt_u64_strict(*mmo, "control_loop_ns", mm.control_loop_ns, error_out)) return false;
             if (!parse_opt_u64_strict(*mmo, "raw_median_batch_ns", mm.raw_median_batch_ns, error_out)) return false;
@@ -2151,6 +2455,10 @@ bool deserialize_report_json_v1(std::string_view json_text,
             if (!parse_opt_u64_strict(*gmo, "p99_frame_ns", gm.p99_frame_ns, error_out)) return false;
             if (!parse_opt_u64_strict(*gmo, "cpu_submit_median_ns", gm.cpu_submit_median_ns, error_out)) return false;
             if (!parse_opt_u64_strict(*gmo, "gpu_exec_median_ns", gm.gpu_exec_median_ns, error_out)) return false;
+            if (!parse_optional_str_field_strict(*gmo, "fps_basis", gm.fps_basis, error_out)) return false;
+            if (!parse_opt_double_strict(*gmo, "presented_fps", gm.presented_fps, error_out)) return false;
+            if (!parse_opt_u64_strict(*gmo, "cpu_record_median_ns", gm.cpu_record_median_ns, error_out)) return false;
+            if (!parse_opt_u64_strict(*gmo, "cpu_queue_submit_median_ns", gm.cpu_queue_submit_median_ns, error_out)) return false;
             if (!require_nonempty_str_field(*gmo, "presentation_mode", gm.presentation_mode, error_out)) return false;
             if (!require_str_field(*gmo, "vertex_shader_sha256", gm.vertex_shader_sha256, error_out)) return false;
             if (!require_str_field(*gmo, "fragment_shader_sha256", gm.fragment_shader_sha256, error_out)) return false;
@@ -2271,13 +2579,16 @@ bool validate_report_semantics(const BenchmarkReport& report,
         !validate_probe_value_invariant(report.probes.firmware_version, "firmware_version", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.total_memory_bytes, "total_memory_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.used_memory_bytes, "used_memory_bytes", no_fixture_src, error_out) ||
+        !validate_probe_value_invariant(report.probes.remaining_memory_bytes, "remaining_memory_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.total_non_system_memory_bytes, "total_non_system_memory_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.used_non_system_memory_bytes, "used_non_system_memory_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.address_space_size_bytes, "address_space_size_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.heap_region_size_bytes, "heap_region_size_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.heap_override_size_bytes, "heap_override_size_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.allocator_total_bytes, "allocator_total_bytes", no_fixture_src, error_out) ||
+        !validate_probe_value_invariant(report.probes.allocator_used_bytes, "allocator_used_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.allocator_free_bytes, "allocator_free_bytes", no_fixture_src, error_out) ||
+        !validate_probe_value_invariant(report.probes.allocator_largest_free_block_bytes, "allocator_largest_free_block_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.resource_limit_memory_bytes, "resource_limit_memory_bytes", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.allowed_core_mask, "allowed_core_mask", no_fixture_src, error_out) ||
         !validate_probe_value_invariant(report.probes.observed_processor_id, "observed_processor_id", no_fixture_src, error_out) ||

@@ -172,6 +172,9 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
         std::nullopt,
         410000ULL,
         {10500000ULL, 10600000ULL, 10700000ULL},
+        {},
+        150000ULL,
+        260000ULL,
     });
 
     GraphicsWorkloadMeta gm{};
@@ -190,6 +193,10 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     gm.p99_frame_ns = 11500000ULL;
     gm.cpu_submit_median_ns = 410000ULL;
     gm.gpu_exec_median_ns = 10610000ULL;
+    gm.fps_basis = "offscreen_gpu_execution";
+    gm.presented_fps = std::nullopt;
+    gm.cpu_record_median_ns = 150000ULL;
+    gm.cpu_queue_submit_median_ns = 260000ULL;
     gm.presentation_mode = "offscreen_only";
     gm.vertex_shader_sha256 = std::string(shaders::kGfxPbrVertSpvSha256);
     gm.fragment_shader_sha256 = std::string(shaders::kGfxPbrFragSpvSha256);
@@ -218,6 +225,8 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     KB_EXPECT_EQ(r.timing_method, "vk_timestamp");
     KB_EXPECT_EQ(r.raw_samples.size(), 1U);
     KB_EXPECT_EQ(r.raw_samples[0].cpu_submit_ns, std::optional<std::uint64_t>(410000ULL));
+    KB_EXPECT_EQ(r.raw_samples[0].cpu_record_ns, std::optional<std::uint64_t>(150000ULL));
+    KB_EXPECT_EQ(r.raw_samples[0].cpu_queue_submit_ns, std::optional<std::uint64_t>(260000ULL));
     KB_EXPECT_EQ(r.raw_samples[0].frame_durations_ns.size(), 3U);
     KB_EXPECT_TRUE(r.graphics_meta.has_value());
     KB_EXPECT_EQ(r.graphics_meta->width, 1920U);
@@ -227,6 +236,9 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     KB_EXPECT_EQ(r.graphics_meta->p99_frame_ns, std::optional<std::uint64_t>(11500000ULL));
     KB_EXPECT_EQ(r.graphics_meta->cpu_submit_median_ns, std::optional<std::uint64_t>(410000ULL));
     KB_EXPECT_EQ(r.graphics_meta->gpu_exec_median_ns, std::optional<std::uint64_t>(10610000ULL));
+    KB_EXPECT_EQ(r.graphics_meta->fps_basis, "offscreen_gpu_execution");
+    KB_EXPECT_EQ(r.graphics_meta->cpu_record_median_ns, std::optional<std::uint64_t>(150000ULL));
+    KB_EXPECT_EQ(r.graphics_meta->cpu_queue_submit_median_ns, std::optional<std::uint64_t>(260000ULL));
     KB_EXPECT_EQ(r.graphics_meta->vertex_shader_sha256, std::string(shaders::kGfxPbrVertSpvSha256));
     KB_EXPECT_EQ(r.graphics_meta->fragment_shader_sha256, std::string(shaders::kGfxPbrFragSpvSha256));
 }

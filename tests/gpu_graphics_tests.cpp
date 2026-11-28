@@ -272,7 +272,11 @@ KB_TEST(fixed_resolution_decoupled_from_display_mode_and_isolates_quick_vs_stand
         KB_EXPECT_TRUE(qr.graphics_meta->p95_frame_ns.has_value());
         KB_EXPECT_TRUE(qr.graphics_meta->p99_frame_ns.has_value());
         KB_EXPECT_TRUE(qr.graphics_meta->cpu_submit_median_ns.has_value());
-        KB_EXPECT_TRUE(qr.graphics_meta->gpu_exec_median_ns.has_value());
+        if (qr.timing_method != "cpu_submission") {
+            KB_EXPECT_TRUE(qr.graphics_meta->gpu_exec_median_ns.has_value());
+        } else {
+            KB_EXPECT_FALSE(qr.graphics_meta->gpu_exec_median_ns.has_value());
+        }
         KB_EXPECT_FALSE(qr.graphics_meta->vertex_shader_sha256.empty());
         KB_EXPECT_FALSE(qr.graphics_meta->fragment_shader_sha256.empty());
         KB_EXPECT_FALSE(are_workloads_comparable(qr, sr));

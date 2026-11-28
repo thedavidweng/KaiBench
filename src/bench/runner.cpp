@@ -304,7 +304,10 @@ void record_worker_affinity_observation(const Obs& obs,
     wao.pin_attempted = obs.pin_attempted;
     wao.pin_succeeded = obs.pin_succeeded;
     wao.migrated = obs.migrated;
-    wao.error = obs.error;
+    if (obs.error.has_value() &&
+        (!obs.error->domain.empty() || !obs.error->code.empty() || !obs.error->reason.empty())) {
+        wao.error = obs.error;
+    }
     out_vec.push_back(wao);
 
     if (obs.observed_core_before.has_value()) {
@@ -337,8 +340,8 @@ void record_worker_affinity_observation(const Obs& obs,
     if (obs.pin_requested && obs.pin_attempted && !obs.pin_succeeded) {
         affinity.pin_succeeded = false;
     }
-    if (obs.error.has_value() && !affinity.error.has_value()) {
-        affinity.error = obs.error;
+    if (wao.error.has_value() && !affinity.error.has_value()) {
+        affinity.error = wao.error;
     }
 }
 

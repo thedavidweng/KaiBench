@@ -417,6 +417,11 @@ int main(int argc, char* argv[]) {
                                             static_cast<std::int32_t>(fb_width),
                                             static_cast<std::int32_t>(fb_height),
                                             stride_pixels);
+                if (probes.display_scaling.display_resolution_available) {
+                    canvas.set_display_dimensions_px(
+                        static_cast<std::int32_t>(probes.display_scaling.display_width_px),
+                        static_cast<std::int32_t>(probes.display_scaling.display_height_px));
+                }
                 kaibench::ui::render_app_frame(
                     canvas,
                     app_state,

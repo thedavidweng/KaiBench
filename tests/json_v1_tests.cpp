@@ -39,13 +39,22 @@ BenchmarkReport make_sample_report() {
     rep.build_info.isa_flags = "-mcpu=cortex-a78c+crypto";
     rep.build_info.optimization_flags = "-O2";
     rep.build_info.zstd_version = "1.5.7";
+    rep.build_info.libounce_version = "libounce-test";
+    rep.build_info.ouncevk_version = "ouncevk-test";
 
     rep.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000010000ULL, "svcGetInfo");
     rep.probes.hos_version_raw = (20U << 16U);
     rep.probes.hos_is_kaihen = true;
+    rep.probes.kaihen_status = ProbeValue<KaihenHenInfo>::ok(
+        KaihenHenInfo{123ULL, 1U, 0U, std::string("kaiHEN-1.0"), true}, "kaihen");
     rep.probes.firmware_version = ProbeValue<std::string>::ok("20.0.0", "setsysGetFirmwareVersion");
     rep.probes.total_memory_bytes = ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
     rep.probes.used_memory_bytes = ProbeValue<std::uint64_t>::ok(256ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(3840ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.allocator_used_bytes = ProbeValue<std::uint64_t>::ok(64ULL * 1024ULL * 1024ULL, "mallinfo");
+    rep.probes.allocator_largest_free_block_bytes = ProbeValue<std::uint64_t>::ok(512ULL * 1024ULL * 1024ULL, "mallinfo");
+    rep.probes.display_scaling = DisplayScalingInfo{1920U, 1080U, 1280U, 720U, true,
+                                                    DisplayScalingMode::Upscaled720pTo1080p, "appletGetDisplayResolution"};
     rep.probes.allowed_core_mask = ProbeValue<std::uint64_t>::ok(0x3FULL, "svcGetInfo");
     rep.probes.observed_processor_id = ProbeValue<std::uint32_t>::ok(0U, "svcGetCurrentProcessorNumber");
     rep.probes.tick_freq_hz = ProbeValue<std::uint64_t>::ok(31250000ULL, "armGetSystemTickFreq");
@@ -55,9 +64,13 @@ BenchmarkReport make_sample_report() {
     rep.probes.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Handheld, "appletGetOperationMode");
     rep.probes.performance_mode = ProbeValue<PerformanceMode>::ok(PerformanceMode::Normal, "apmGetPerformanceMode");
     rep.probes.launch_context = classify_launch_context(rep.probes);
+    rep.probes.launch_context.program_id_classification = "retail_app";
+    rep.probes.launch_context.runtime_policy.permitted_core_count = 6U;
+    rep.probes.launch_context.runtime_policy.summary = "6 cores permitted";
 
     rep.environment.operation_mode = OperationMode::Handheld;
     rep.environment.performance_mode = PerformanceMode::Normal;
+    rep.environment.performance_config = 0x00020001U;
     rep.environment.hos_version = "20.0.0";
     rep.environment.firmware_version = "20.0.0";
     rep.environment.allowed_core_mask = "0x000000000000003F";
@@ -168,19 +181,25 @@ BenchmarkReport make_sample_report() {
     mem_lat.metrics.sample_count = 1U;
     mem_lat.raw_samples = {{2500000ULL, 1.25, 0, 0, 2600000ULL, 100000ULL}};
     mem_lat.validation = ValidationReport{true, true, "0", "0", "verified"};
-    mem_lat.memory_meta = MemoryWorkloadMeta{
-        64ULL * 1024ULL,
-        64U,
-        "dependent_random_chase",
-        "sweep_point",
-        0ULL,
-        0ULL,
-        2000000ULL,
-        100000ULL,
-        2600000ULL,
-        2500000ULL,
-        32ULL,
-    };
+    MemoryWorkloadMeta mm{};
+    mm.working_set_bytes = 64ULL * 1024ULL;
+    mm.alignment_bytes = 64U;
+    mm.access_pattern = "dependent_random_chase";
+    mm.regime_hint = "sweep_point";
+    mm.payload_bytes_per_sample = 0ULL;
+    mm.bus_traffic_bytes_per_sample = 0ULL;
+    mm.logical_rw_bytes_per_sample = 128ULL;
+    mm.traffic_accounting_model = "logical_payload_only";
+    mm.steps_per_sample = 2000000ULL;
+    mm.control_loop_ns = 100000ULL;
+    mm.raw_median_batch_ns = 2600000ULL;
+    mm.net_median_batch_ns = 2500000ULL;
+    mm.min_timer_resolution_ns = 32ULL;
+    mem_lat.memory_meta = mm;
+    mem_lat.affinity.pin_supported = true;
+    mem_lat.affinity.verified = true;
+    mem_lat.affinity.worker_observations.push_back(WorkerAffinityObservation{
+        0U, 0, 0U, 0U, true, true, true, false, std::nullopt});
     rep.results.push_back(mem_lat);
 
     rep.inferences.push_back(CacheTransitionInference{
@@ -244,7 +263,16 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.profile, orig.profile);
     KB_EXPECT_EQ(parsed.status, RunStatus::Cancelled);
     KB_EXPECT_EQ(parsed.build_info.zstd_version, "1.5.7");
+    KB_EXPECT_EQ(parsed.build_info.libounce_version, "libounce-test");
+    KB_EXPECT_EQ(parsed.build_info.ouncevk_version, "ouncevk-test");
+    KB_EXPECT_EQ(parsed.environment.performance_config, std::optional<std::uint32_t>(0x00020001U));
     KB_EXPECT_EQ(parsed.probes.launch_context.kind, LaunchContextKind::Ns2Native);
+    KB_EXPECT_EQ(parsed.probes.launch_context.program_id_classification, "retail_app");
+    KB_EXPECT_EQ(parsed.probes.launch_context.runtime_policy.permitted_core_count, 6U);
+    KB_EXPECT_TRUE(parsed.probes.kaihen_status.ok());
+    KB_EXPECT_EQ(parsed.probes.kaihen_status.value->build_identity, std::optional<std::string>("kaiHEN-1.0"));
+    KB_EXPECT_TRUE(parsed.probes.remaining_memory_bytes.ok());
+    KB_EXPECT_EQ(parsed.probes.display_scaling.mode, DisplayScalingMode::Upscaled720pTo1080p);
     KB_EXPECT_FALSE(parsed.probes.soc_temp_mc.ok());
     KB_EXPECT_EQ(parsed.probes.soc_temp_mc.raw_result, 0x4A01U);
     KB_EXPECT_EQ(parsed.results.size(), 4U);
@@ -259,6 +287,11 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.results[3].suite, "memory");
     KB_EXPECT_TRUE(parsed.results[3].memory_meta.has_value());
     KB_EXPECT_EQ(parsed.results[3].memory_meta->working_set_bytes, 64ULL * 1024ULL);
+    KB_EXPECT_EQ(parsed.results[3].memory_meta->logical_rw_bytes_per_sample, std::optional<std::uint64_t>(128ULL));
+    KB_EXPECT_EQ(parsed.results[3].memory_meta->traffic_accounting_model, "logical_payload_only");
+    KB_EXPECT_TRUE(parsed.results[3].affinity.pin_supported);
+    KB_EXPECT_TRUE(parsed.results[3].affinity.verified);
+    KB_EXPECT_EQ(parsed.results[3].affinity.worker_observations.size(), 1U);
     KB_EXPECT_EQ(*parsed.results[3].memory_meta->control_loop_ns, 100000ULL);
     KB_EXPECT_EQ(*parsed.results[3].raw_samples[0].control_loop_ns, 100000ULL);
     KB_EXPECT_EQ(parsed.inferences.size(), 1U);
