@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gpu/vulkan_probe.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -127,6 +129,7 @@ struct SystemProbeSnapshot {
     std::uint32_t vk_api_version{0};
     std::uint32_t vk_driver_version{0};
     std::string vk_device_name{};
+    std::optional<gpu::VulkanCapabilityReport> gpu_capabilities{};
 
     LaunchContext launch_context{};
 };

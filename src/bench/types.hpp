@@ -151,6 +151,9 @@ struct BuildInfo {
     std::string optimization_flags{};
     std::string workload_catalog_version{"cpu-v1.0"};
     std::string zstd_version{};
+    std::string shader_compiler{};
+    std::string shader_flags{};
+    std::string shader_catalog_digest{};
 };
 
 struct EnvironmentInfo {

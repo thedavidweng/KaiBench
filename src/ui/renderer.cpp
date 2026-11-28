@@ -111,6 +111,51 @@ OverviewCardDisplay derive_cpu_card(const bench::BenchmarkReport* report, bool m
     };
 }
 
+OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
+                                    const platform::SystemProbeSnapshot& snap) {
+    if (report == nullptr) {
+        return OverviewCardDisplay{
+            "\xE2\x80\x94",
+            snap.vulkan_available ? "Not tested" : "Unavailable",
+            false,
+        };
+    }
+
+    std::size_t completed_count = 0U;
+    std::size_t matching_total = 0U;
+    for (const auto& r : report->results) {
+        if (r.suite != "gpu") {
+            continue;
+        }
+        ++matching_total;
+        if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
+            ++completed_count;
+        }
+    }
+
+    if (matching_total == 0U) {
+        return OverviewCardDisplay{
+            "\xE2\x80\x94",
+            snap.vulkan_available ? "Not tested" : "Unavailable",
+            false,
+        };
+    }
+    if (completed_count == 0U) {
+        if (report->status == bench::RunStatus::Cancelled) {
+            return OverviewCardDisplay{"\xE2\x80\x94", "Cancelled", false};
+        }
+        return OverviewCardDisplay{"\xE2\x80\x94", "Unavailable / Failed", false};
+    }
+
+    const bool full = (report->status == bench::RunStatus::Completed) &&
+                      (completed_count == matching_total);
+    return OverviewCardDisplay{
+        full ? "Measured" : "Partial",
+        "Score pending \xC2\xB7 GPU",
+        true,
+    };
+}
+
 void draw_shell(Canvas& canvas,
                 const AppState& state,
                 const platform::SystemProbeSnapshot& snap) {
@@ -200,6 +245,8 @@ void draw_progress_view(Canvas& canvas,
     const char* progress_heading = "Running CPU Benchmark";
     if (state.active_run_suite == "memory") {
         progress_heading = "Running Memory Benchmark";
+    } else if (state.active_run_suite == "gpu") {
+        progress_heading = "Running GPU Benchmark";
     } else if (state.active_run_suite == "full") {
         progress_heading = "Running Full Benchmark";
     }
@@ -319,7 +366,7 @@ void draw_overview_page(Canvas& canvas,
     const std::array<OverviewCardDisplay, 3> cards = {
         derive_cpu_card(latest_report, /*multi_core=*/false),
         derive_cpu_card(latest_report, /*multi_core=*/true),
-        OverviewCardDisplay{"\xE2\x80\x94", "Not tested", false},
+        derive_gpu_card(latest_report, snap),
     };
     for (std::size_t i = 0; i < kCardTitles.size(); ++i) {
         const std::int32_t card_x = kContentX + static_cast<std::int32_t>(i) * 151;
@@ -560,6 +607,39 @@ void draw_memory_page(Canvas& canvas,
     draw_info_rows(canvas, 222, rows, state.content_scroll, kMaxVisibleMemoryRows);
 }
 
+void draw_gpu_page(Canvas& canvas,
+                   AppState& state,
+                   const platform::SystemProbeSnapshot& snap,
+                   const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+
+    const std::vector<InfoRow> rows = build_gpu_result_rows(snap, latest_report);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    draw_text(canvas, kContentX, 64, "GPU Vulkan", 18, kTextPrimary, true);
+    std::string timing_badge = "[unavailable]";
+    if (snap.vulkan_available) {
+        if (snap.gpu_capabilities.has_value()) {
+            timing_badge = "[" + snap.gpu_capabilities->recommended_timing_method + "]";
+        } else {
+            timing_badge = "[wall_clock_fence]";
+        }
+    }
+    const std::string subtitle =
+        "Offscreen compute & bandwidth \xC2\xB7 Timing: " + timing_badge;
+    draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
+
+    const bool quick_focused =
+        (state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunQuick);
+    const bool std_focused =
+        (state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunStandard);
+    draw_suite_profile_buttons(canvas, quick_focused, std_focused);
+
+    draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
+}
+
 void draw_system_info_page(Canvas& canvas,
                            AppState& state,
                            const platform::SystemProbeSnapshot& snap) {
@@ -782,6 +862,186 @@ std::vector<InfoRow> build_memory_result_rows(const platform::SystemProbeSnapsho
     return rows;
 }
 
+std::vector<InfoRow> build_gpu_result_rows(const platform::SystemProbeSnapshot& snap,
+                                           const bench::BenchmarkReport* report) {
+    std::vector<InfoRow> rows;
+
+    if (snap.gpu_capabilities.has_value()) {
+        const auto& caps = *snap.gpu_capabilities;
+        if (!caps.available) {
+            std::string msg = "Unavailable (" + gpu::format_vk_result(caps.init_result) + ") \xE2\x80\x94 no CPU fallback";
+            if (caps.fatal_error.has_value() && !caps.fatal_error->reason.empty()) {
+                msg += " (" + caps.fatal_error->reason + ")";
+            }
+            rows.push_back(InfoRow{"Vulkan Status", msg, true, false});
+            rows.push_back(InfoRow{"Timing Method", "[unavailable] (no Vulkan device)", true, false});
+        } else {
+            std::string dev = caps.device_name.empty() ? "OunceVK Device" : caps.device_name;
+            dev += " (" + std::string(gpu::vulkan_device_type_label(caps.device_type)) +
+                   ", VK " + gpu::format_vk_api_version(caps.device_api_version) + ")";
+            rows.push_back(InfoRow{"Vulkan Device", dev, false, true});
+
+            std::string drv = caps.driver_name.empty() ? "Driver" : caps.driver_name;
+            if (!caps.driver_info.empty()) {
+                drv += " " + caps.driver_info;
+            }
+            if (!caps.conformance_version.empty()) {
+                drv += " (conf " + caps.conformance_version + ")";
+            }
+            rows.push_back(InfoRow{"Driver", drv, false, false});
+
+            if (caps.timestamps_supported) {
+                char ts_buf[96];
+                std::snprintf(ts_buf,
+                              sizeof(ts_buf),
+                              "[vk_timestamp] validBits=%u period=%.2f ns",
+                              caps.timestamp_valid_bits,
+                              static_cast<double>(caps.timestamp_period_ns));
+                rows.push_back(InfoRow{"Timing Method", ts_buf, false, true});
+            } else {
+                rows.push_back(InfoRow{
+                    "Timing Method",
+                    "[wall_clock_fence] (timestamps unavailable \xE2\x80\x94 separate group)",
+                    true,
+                    false,
+                });
+            }
+
+            for (const auto& h : caps.memory_heaps) {
+                std::string lbl = "Heap " + std::to_string(h.heap_index) +
+                                  (h.is_device_local ? " (DevLocal)" : " (Host)");
+                std::string val = "Cap " + platform::format_bytes_mib(h.capacity_bytes);
+                if (h.budget_bytes.has_value()) {
+                    val += " | Budget " + platform::format_bytes_mib(*h.budget_bytes);
+                } else {
+                    val += " | Budget N/A";
+                }
+                if (h.usage_bytes.has_value()) {
+                    val += " | Used " + platform::format_bytes_mib(*h.usage_bytes);
+                }
+                if (caps.is_unified_memory && h.is_device_local) {
+                    val += " [Unified]";
+                }
+                rows.push_back(InfoRow{lbl, val, false, false});
+            }
+
+            const bool fp16_ok =
+                caps.features.shader_float16 && caps.features.storage_buffer_16bit_access;
+            rows.push_back(InfoRow{
+                "FP16 Compute",
+                fp16_ok ? "Enabled (shaderFloat16 + 16bitStorage)"
+                        : "Gated/Unsupported (requires shaderFloat16)",
+                !fp16_ok,
+                fp16_ok,
+            });
+
+            const bool rt_ok = caps.ray_tracing.ray_tracing_pipeline_supported ||
+                               caps.ray_tracing.ray_query_supported;
+            rows.push_back(InfoRow{
+                "Ray Tracing Probe",
+                rt_ok ? "Supported (probe-only)" : "Not supported (probe-only)",
+                false,
+                rt_ok,
+            });
+
+            for (const auto& se : caps.sub_errors) {
+                rows.push_back(InfoRow{
+                    "Vk Probe Error",
+                    se.context + ": " + se.code + " (" + se.reason + ")",
+                    true,
+                    false,
+                });
+            }
+        }
+    } else {
+        rows.push_back(InfoRow{
+            "Vulkan Status",
+            format_vulkan_summary(snap),
+            !snap.vulkan_available,
+            snap.vulkan_available,
+        });
+        rows.push_back(InfoRow{
+            "Timing Method",
+            snap.vulkan_available ? "[wall_clock_fence]" : "[unavailable]",
+            true,
+            false,
+        });
+    }
+
+    rows.push_back(InfoRow{
+        "GPU Clock (clkrst)",
+        snap.gpu_clock_hz.ok() ? platform::format_hz_mhz(*snap.gpu_clock_hz.value)
+                               : platform::format_probe_result(snap.gpu_clock_hz),
+        !snap.gpu_clock_hz.ok(),
+        false,
+    });
+
+    bool has_gpu_results = false;
+    if (report != nullptr) {
+        for (const auto& r : report->results) {
+            if (r.suite == "gpu") {
+                has_gpu_results = true;
+                break;
+            }
+        }
+    }
+
+    if (!has_gpu_results) {
+        rows.push_back(InfoRow{
+            "Benchmarks",
+            "Not tested (Select Quick or Standard)",
+            false,
+            false,
+        });
+        return rows;
+    }
+
+    rows.push_back(InfoRow{
+        "Last GPU Run",
+        std::string(bench::run_profile_id(report->profile)) + " / " +
+            bench::run_status_id(report->status) + " (" + report->run_id + ")",
+        report->status != bench::RunStatus::Completed,
+        report->status == bench::RunStatus::Completed,
+    });
+
+    for (const auto& r : report->results) {
+        if (r.suite != "gpu") {
+            continue;
+        }
+        if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
+            std::string val = format_double_2(*r.metrics.median_value) + " " + r.metrics.unit +
+                              " [" + r.timing_method + "]";
+            if (r.metrics.cv_percent.has_value()) {
+                val += " CV " + format_double_1(*r.metrics.cv_percent) + "%";
+            }
+            rows.push_back(InfoRow{r.display_name, val, false, true});
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            std::string val = "SKIPPED_INSUFFICIENT_MEMORY (req " +
+                              platform::format_bytes_mib(r.required_bytes);
+            if (r.available_bytes.has_value()) {
+                val += " / avail " + platform::format_bytes_mib(*r.available_bytes);
+            }
+            val += ")";
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        } else if (r.status == bench::SubtestStatus::Cancelled) {
+            rows.push_back(InfoRow{r.display_name, "CANCELLED", true, false});
+        } else {
+            std::string val = std::string(bench::subtest_status_id(r.status));
+            if (r.error.has_value()) {
+                if (!r.error->code.empty()) {
+                    val += " (" + r.error->code + ")";
+                }
+                if (!r.error->reason.empty()) {
+                    val += ": " + r.error->reason;
+                }
+            }
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        }
+    }
+
+    return rows;
+}
+
 std::vector<InfoRow> build_system_info_rows(const platform::SystemProbeSnapshot& snap) {
     std::vector<InfoRow> rows;
     rows.reserve(20U);
@@ -964,25 +1224,9 @@ void render_app_frame(Canvas& canvas,
         case PageId::Cpu:
             draw_cpu_page(canvas, state, snap, latest_report);
             break;
-        case PageId::Gpu: {
-            std::vector<InfoRow> rows = {
-                {"GPU Vulkan", "\xE2\x80\x94 (Not tested)", false, false},
-                {"OunceVK Probe", format_vulkan_summary(snap), !snap.vulkan_available, snap.vulkan_available},
-                {"GPU Clock",
-                 snap.gpu_clock_hz.ok() ? platform::format_hz_mhz(*snap.gpu_clock_hz.value)
-                                        : platform::format_probe_result(snap.gpu_clock_hz),
-                 !snap.gpu_clock_hz.ok(),
-                 false},
-            };
-            draw_subsystem_placeholder_page(canvas,
-                                            state,
-                                            snap,
-                                            "GPU Vulkan",
-                                            "Offscreen Vulkan compute & graphics suite",
-                                            rows,
-                                            "Status: Not tested (GPU suite lands in P0-05/P0-06)");
+        case PageId::Gpu:
+            draw_gpu_page(canvas, state, snap, latest_report);
             break;
-        }
         case PageId::Memory:
             draw_memory_page(canvas, state, snap, latest_report);
             break;

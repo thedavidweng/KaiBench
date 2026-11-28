@@ -244,6 +244,138 @@ void append_probe_field(std::string& out,
     out += "}";
 }
 
+void append_vulkan_error(std::string& out, const gpu::VulkanErrorRecord& err) {
+    out += "{\"domain\":";
+    append_escaped(out, err.domain);
+    out += ",\"vk_result\":" + std::to_string(err.vk_result);
+    out += ",\"code\":";
+    append_escaped(out, err.code);
+    out += ",\"reason\":";
+    append_escaped(out, err.reason);
+    out += ",\"context\":";
+    append_escaped(out, err.context);
+    out += "}";
+}
+
+const char* vk_device_type_id(gpu::VulkanDeviceType t) noexcept {
+    switch (t) {
+        case gpu::VulkanDeviceType::Other: return "other";
+        case gpu::VulkanDeviceType::IntegratedGpu: return "integrated_gpu";
+        case gpu::VulkanDeviceType::DiscreteGpu: return "discrete_gpu";
+        case gpu::VulkanDeviceType::VirtualGpu: return "virtual_gpu";
+        case gpu::VulkanDeviceType::Cpu: return "cpu";
+        case gpu::VulkanDeviceType::Unknown: return "unknown";
+    }
+    return "unknown";
+}
+
+gpu::VulkanDeviceType parse_vk_device_type(const std::string& s) noexcept {
+    if (s == "other") return gpu::VulkanDeviceType::Other;
+    if (s == "integrated_gpu") return gpu::VulkanDeviceType::IntegratedGpu;
+    if (s == "discrete_gpu") return gpu::VulkanDeviceType::DiscreteGpu;
+    if (s == "virtual_gpu") return gpu::VulkanDeviceType::VirtualGpu;
+    if (s == "cpu") return gpu::VulkanDeviceType::Cpu;
+    return gpu::VulkanDeviceType::Unknown;
+}
+
+void append_vulkan_capabilities(std::string& out, const gpu::VulkanCapabilityReport& caps) {
+    out += "{\"available\":";
+    out += (caps.available ? "true" : "false");
+    out += ",\"init_result\":" + std::to_string(caps.init_result);
+    out += ",\"fatal_error\":";
+    if (caps.fatal_error.has_value()) {
+        append_vulkan_error(out, *caps.fatal_error);
+    } else {
+        out += "null";
+    }
+    out += ",\"instance_api_version\":" + std::to_string(caps.instance_api_version);
+    out += ",\"device_count\":" + std::to_string(caps.device_count);
+    out += ",\"device_api_version\":" + std::to_string(caps.device_api_version);
+    out += ",\"driver_version\":" + std::to_string(caps.driver_version);
+    out += ",\"vendor_id\":" + std::to_string(caps.vendor_id);
+    out += ",\"device_id\":" + std::to_string(caps.device_id);
+    out += ",\"device_type\":";
+    append_escaped(out, vk_device_type_id(caps.device_type));
+    out += ",\"device_name\":";
+    append_escaped(out, caps.device_name);
+    out += ",\"driver_id\":" + std::to_string(caps.driver_id);
+    out += ",\"driver_name\":";
+    append_escaped(out, caps.driver_name);
+    out += ",\"driver_info\":";
+    append_escaped(out, caps.driver_info);
+    out += ",\"conformance_version\":";
+    append_escaped(out, caps.conformance_version);
+    out += ",\"is_unified_memory\":";
+    out += (caps.is_unified_memory ? "true" : "false");
+    out += ",\"memory_budget_ext_supported\":";
+    out += (caps.memory_budget_ext_supported ? "true" : "false");
+    out += ",\"selected_compute_queue_family\":";
+    append_opt_u32(out, caps.selected_compute_queue_family);
+    out += ",\"timestamp_valid_bits\":" + std::to_string(caps.timestamp_valid_bits);
+    out += ",\"timestamp_period_ns\":";
+    append_opt_double(out, static_cast<double>(caps.timestamp_period_ns));
+    out += ",\"timestamps_supported\":";
+    out += (caps.timestamps_supported ? "true" : "false");
+    out += ",\"recommended_timing_method\":";
+    append_escaped(out, caps.recommended_timing_method);
+
+    out += ",\"features\":{";
+    out += "\"shader_float64\":"; out += (caps.features.shader_float64 ? "true" : "false");
+    out += ",\"shader_int64\":"; out += (caps.features.shader_int64 ? "true" : "false");
+    out += ",\"shader_int16\":"; out += (caps.features.shader_int16 ? "true" : "false");
+    out += ",\"shader_float16\":"; out += (caps.features.shader_float16 ? "true" : "false");
+    out += ",\"storage_buffer_16bit_access\":"; out += (caps.features.storage_buffer_16bit_access ? "true" : "false");
+    out += ",\"uniform_and_storage_buffer_16bit_access\":"; out += (caps.features.uniform_and_storage_buffer_16bit_access ? "true" : "false");
+    out += ",\"subgroup_size_control\":"; out += (caps.features.subgroup_size_control ? "true" : "false");
+    out += "}";
+
+    out += ",\"ray_tracing\":{";
+    out += "\"acceleration_structure_ext\":"; out += (caps.ray_tracing.acceleration_structure_ext ? "true" : "false");
+    out += ",\"ray_tracing_pipeline_ext\":"; out += (caps.ray_tracing.ray_tracing_pipeline_ext ? "true" : "false");
+    out += ",\"ray_query_ext\":"; out += (caps.ray_tracing.ray_query_ext ? "true" : "false");
+    out += ",\"acceleration_structure_supported\":"; out += (caps.ray_tracing.acceleration_structure_supported ? "true" : "false");
+    out += ",\"ray_tracing_pipeline_supported\":"; out += (caps.ray_tracing.ray_tracing_pipeline_supported ? "true" : "false");
+    out += ",\"ray_query_supported\":"; out += (caps.ray_tracing.ray_query_supported ? "true" : "false");
+    out += "}";
+
+    out += ",\"memory_heaps\":[";
+    for (std::size_t i = 0; i < caps.memory_heaps.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        const auto& h = caps.memory_heaps[i];
+        out += "{\"heap_index\":" + std::to_string(h.heap_index);
+        out += ",\"flags\":" + std::to_string(h.flags);
+        out += ",\"is_device_local\":"; out += (h.is_device_local ? "true" : "false");
+        out += ",\"capacity_bytes\":" + std::to_string(h.capacity_bytes);
+        out += ",\"budget_bytes\":"; append_opt_u64(out, h.budget_bytes);
+        out += ",\"usage_bytes\":"; append_opt_u64(out, h.usage_bytes);
+        out += "}";
+    }
+    out += "]";
+
+    out += ",\"queue_families\":[";
+    for (std::size_t i = 0; i < caps.queue_families.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        const auto& q = caps.queue_families[i];
+        out += "{\"family_index\":" + std::to_string(q.family_index);
+        out += ",\"queue_flags\":" + std::to_string(q.queue_flags);
+        out += ",\"queue_count\":" + std::to_string(q.queue_count);
+        out += ",\"timestamp_valid_bits\":" + std::to_string(q.timestamp_valid_bits);
+        out += ",\"supports_compute\":"; out += (q.supports_compute ? "true" : "false");
+        out += ",\"supports_graphics\":"; out += (q.supports_graphics ? "true" : "false");
+        out += ",\"supports_transfer\":"; out += (q.supports_transfer ? "true" : "false");
+        out += "}";
+    }
+    out += "]";
+
+    out += ",\"extensions_count\":" + std::to_string(caps.extensions.size());
+    out += ",\"sub_errors\":[";
+    for (std::size_t i = 0; i < caps.sub_errors.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        append_vulkan_error(out, caps.sub_errors[i]);
+    }
+    out += "]}";
+}
+
 // Minimal strict JSON DOM parser
 struct JsonValue;
 using JsonArray = std::vector<JsonValue>;
@@ -684,6 +816,12 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     append_escaped(out, report.build_info.workload_catalog_version);
     out += ",\"zstd_version\":";
     append_escaped(out, report.build_info.zstd_version);
+    out += ",\"shader_compiler\":";
+    append_escaped(out, report.build_info.shader_compiler);
+    out += ",\"shader_flags\":";
+    append_escaped(out, report.build_info.shader_flags);
+    out += ",\"shader_catalog_digest\":";
+    append_escaped(out, report.build_info.shader_catalog_digest);
     out += "}";
 
     // environment
@@ -785,6 +923,12 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     out += ",\n    \"vk_device_count\": " + std::to_string(report.probes.vk_device_count);
     out += ",\n    \"vk_device_name\": ";
     append_escaped(out, report.probes.vk_device_name);
+    out += ",\n    \"vulkan_capabilities\": ";
+    if (report.probes.gpu_capabilities.has_value()) {
+        append_vulkan_capabilities(out, *report.probes.gpu_capabilities);
+    } else {
+        out += "null";
+    }
     out += "\n  }";
 
     // results
@@ -1024,6 +1168,9 @@ bool deserialize_report_json_v1(std::string_view json_text,
             rep.build_info.optimization_flags = get_str(*bi, "optimization_flags");
             rep.build_info.workload_catalog_version = get_str(*bi, "workload_catalog_version");
             rep.build_info.zstd_version = get_str(*bi, "zstd_version");
+            rep.build_info.shader_compiler = get_str(*bi, "shader_compiler");
+            rep.build_info.shader_flags = get_str(*bi, "shader_flags");
+            rep.build_info.shader_catalog_digest = get_str(*bi, "shader_catalog_digest");
         }
     }
 
@@ -1088,6 +1235,115 @@ bool deserialize_report_json_v1(std::string_view json_text,
             }
             rep.probes.vk_device_count = static_cast<std::uint32_t>(get_u64(*probes, "vk_device_count", 0ULL));
             rep.probes.vk_device_name = get_str(*probes, "vk_device_name");
+            if (const auto* vc_v = find_key(*probes, "vulkan_capabilities")) {
+                if (const auto* vc = vc_v->as_obj()) {
+                    auto parse_vk_err = [](const JsonObject& eo) {
+                        gpu::VulkanErrorRecord r;
+                        r.domain = get_str(eo, "domain", "vulkan");
+                        r.vk_result = get_opt_i32(eo, "vk_result").value_or(0);
+                        r.code = get_str(eo, "code");
+                        r.reason = get_str(eo, "reason");
+                        r.context = get_str(eo, "context");
+                        return r;
+                    };
+                    gpu::VulkanCapabilityReport caps{};
+                    caps.available = get_bool(*vc, "available", false);
+                    caps.init_result = get_opt_i32(*vc, "init_result").value_or(0);
+                    if (const auto* fe_v = find_key(*vc, "fatal_error")) {
+                        if (const auto* fe = fe_v->as_obj()) {
+                            caps.fatal_error = parse_vk_err(*fe);
+                        }
+                    }
+                    caps.instance_api_version = static_cast<std::uint32_t>(get_u64(*vc, "instance_api_version", 0ULL));
+                    caps.device_count = static_cast<std::uint32_t>(get_u64(*vc, "device_count", 0ULL));
+                    caps.device_api_version = static_cast<std::uint32_t>(get_u64(*vc, "device_api_version", 0ULL));
+                    caps.driver_version = static_cast<std::uint32_t>(get_u64(*vc, "driver_version", 0ULL));
+                    caps.vendor_id = static_cast<std::uint32_t>(get_u64(*vc, "vendor_id", 0ULL));
+                    caps.device_id = static_cast<std::uint32_t>(get_u64(*vc, "device_id", 0ULL));
+                    caps.device_type = parse_vk_device_type(get_str(*vc, "device_type"));
+                    caps.device_name = get_str(*vc, "device_name");
+                    caps.driver_id = static_cast<std::uint32_t>(get_u64(*vc, "driver_id", 0ULL));
+                    caps.driver_name = get_str(*vc, "driver_name");
+                    caps.driver_info = get_str(*vc, "driver_info");
+                    caps.conformance_version = get_str(*vc, "conformance_version");
+                    caps.is_unified_memory = get_bool(*vc, "is_unified_memory", false);
+                    caps.memory_budget_ext_supported = get_bool(*vc, "memory_budget_ext_supported", false);
+                    caps.selected_compute_queue_family = get_opt_u32(*vc, "selected_compute_queue_family");
+                    caps.timestamp_valid_bits = static_cast<std::uint32_t>(get_u64(*vc, "timestamp_valid_bits", 0ULL));
+                    if (const auto tp = get_opt_double(*vc, "timestamp_period_ns")) {
+                        caps.timestamp_period_ns = static_cast<float>(*tp);
+                    }
+                    caps.timestamps_supported = get_bool(*vc, "timestamps_supported", false);
+                    caps.recommended_timing_method = get_str(*vc, "recommended_timing_method", "wall_clock_fence");
+                    if (const auto* fv = find_key(*vc, "features")) {
+                        if (const auto* fo = fv->as_obj()) {
+                            caps.features.shader_float64 = get_bool(*fo, "shader_float64", false);
+                            caps.features.shader_int64 = get_bool(*fo, "shader_int64", false);
+                            caps.features.shader_int16 = get_bool(*fo, "shader_int16", false);
+                            caps.features.shader_float16 = get_bool(*fo, "shader_float16", false);
+                            caps.features.storage_buffer_16bit_access = get_bool(*fo, "storage_buffer_16bit_access", false);
+                            caps.features.uniform_and_storage_buffer_16bit_access =
+                                get_bool(*fo, "uniform_and_storage_buffer_16bit_access", false);
+                            caps.features.subgroup_size_control = get_bool(*fo, "subgroup_size_control", false);
+                        }
+                    }
+                    if (const auto* rtv = find_key(*vc, "ray_tracing")) {
+                        if (const auto* rto = rtv->as_obj()) {
+                            caps.ray_tracing.acceleration_structure_ext = get_bool(*rto, "acceleration_structure_ext", false);
+                            caps.ray_tracing.ray_tracing_pipeline_ext = get_bool(*rto, "ray_tracing_pipeline_ext", false);
+                            caps.ray_tracing.ray_query_ext = get_bool(*rto, "ray_query_ext", false);
+                            caps.ray_tracing.acceleration_structure_supported =
+                                get_bool(*rto, "acceleration_structure_supported", false);
+                            caps.ray_tracing.ray_tracing_pipeline_supported =
+                                get_bool(*rto, "ray_tracing_pipeline_supported", false);
+                            caps.ray_tracing.ray_query_supported = get_bool(*rto, "ray_query_supported", false);
+                        }
+                    }
+                    if (const auto* hv = find_key(*vc, "memory_heaps")) {
+                        if (const auto* ha = hv->as_arr()) {
+                            for (const auto& elem : *ha) {
+                                if (const auto* ho = elem.as_obj()) {
+                                    gpu::VulkanMemoryHeapInfo hi{};
+                                    hi.heap_index = static_cast<std::uint32_t>(get_u64(*ho, "heap_index", 0ULL));
+                                    hi.flags = static_cast<std::uint32_t>(get_u64(*ho, "flags", 0ULL));
+                                    hi.is_device_local = get_bool(*ho, "is_device_local", false);
+                                    hi.capacity_bytes = get_u64(*ho, "capacity_bytes", 0ULL);
+                                    hi.budget_bytes = get_opt_u64(*ho, "budget_bytes");
+                                    hi.usage_bytes = get_opt_u64(*ho, "usage_bytes");
+                                    caps.memory_heaps.push_back(hi);
+                                }
+                            }
+                        }
+                    }
+                    if (const auto* qv = find_key(*vc, "queue_families")) {
+                        if (const auto* qa = qv->as_arr()) {
+                            for (const auto& elem : *qa) {
+                                if (const auto* qo = elem.as_obj()) {
+                                    gpu::VulkanQueueFamilyInfo qi{};
+                                    qi.family_index = static_cast<std::uint32_t>(get_u64(*qo, "family_index", 0ULL));
+                                    qi.queue_flags = static_cast<std::uint32_t>(get_u64(*qo, "queue_flags", 0ULL));
+                                    qi.queue_count = static_cast<std::uint32_t>(get_u64(*qo, "queue_count", 0ULL));
+                                    qi.timestamp_valid_bits = static_cast<std::uint32_t>(get_u64(*qo, "timestamp_valid_bits", 0ULL));
+                                    qi.supports_compute = get_bool(*qo, "supports_compute", false);
+                                    qi.supports_graphics = get_bool(*qo, "supports_graphics", false);
+                                    qi.supports_transfer = get_bool(*qo, "supports_transfer", false);
+                                    caps.queue_families.push_back(qi);
+                                }
+                            }
+                        }
+                    }
+                    if (const auto* sev = find_key(*vc, "sub_errors")) {
+                        if (const auto* sea = sev->as_arr()) {
+                            for (const auto& elem : *sea) {
+                                if (const auto* seo = elem.as_obj()) {
+                                    caps.sub_errors.push_back(parse_vk_err(*seo));
+                                }
+                            }
+                        }
+                    }
+                    rep.probes.gpu_capabilities = std::move(caps);
+                }
+            }
         }
     }
 

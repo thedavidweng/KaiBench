@@ -32,6 +32,11 @@ struct InfoRow {
     const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* report);
 
+/// Builds the GPU Vulkan capability and benchmark detail rows (heaps/budget, VkResult errors, timing badge).
+[[nodiscard]] std::vector<InfoRow> build_gpu_result_rows(
+    const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* report);
+
 /// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
 void render_app_frame(Canvas& canvas,
                       AppState& state,
