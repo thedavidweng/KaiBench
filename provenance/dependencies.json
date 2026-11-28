@@ -43,6 +43,16 @@
       "mesa_version": "26.2.2"
     },
     {
+      "name": "kaihen-client-headers",
+      "upstream": "https://github.com/ouncebrew/kaihen",
+      "pinned_commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
+      "package_version": "20261127.1-1",
+      "license": "ISC",
+      "phase": "P0",
+      "status": "active_build_headers",
+      "reuse_decision": "Use kaihen.h and kaihen/protocol.h for the existing read-only HEN status probe. The build image extracts only these headers."
+    },
+    {
       "name": "zstd",
       "upstream": "https://github.com/meta/zstd",
       "pinned_commit": "916e8e70b33317d469a41ee837e47317807815c8",
