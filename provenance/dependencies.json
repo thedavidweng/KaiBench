@@ -1,22 +1,25 @@
 {
   "schema_version": "1.0",
-  "audit_date": "2026-11-27",
+  "audit_date": "2026-11-28",
   "toolchain": {
-    "container_image": "ounce-devkit:latest",
-    "container_digest": "sha256:73b3c839dad66030d90bf43c41fa6405cc956726dad109df17c4aa220a70acff",
-    "compiler": "aarch64-none-elf-g++ (GCC 15.2.0)",
+    "container_image": "kaibench-ns2:latest",
+    "container_digest": "sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282",
+    "compiler": "devkitA64 r29.2-1 (GCC 15.2.0)",
     "cpu_flags": "-mcpu=cortex-a78c+crypto -mtp=soft -ftls-model=local-exec",
-    "cmake_toolchain_file": "/opt/devkitpro/libounce/cmake/Switch2.cmake"
+    "cmake_toolchain_file": "/opt/devkitpro/libounce/cmake/Switch2.cmake",
+    "base_image": "devkitpro/devkita64:20260219",
+    "cmake_version": "4.5.1",
+    "ninja_version": "1.13.2"
   },
   "dependencies": [
     {
-      "name": "ounce-devkit",
-      "upstream": "https://github.com/ouncebrew/ounce-devkit",
-      "pinned_commit": "707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b",
-      "license": "MIT",
+      "name": "devkitA64",
+      "upstream": "https://github.com/devkitPro/buildscripts",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "phase": "P0",
       "status": "active_toolchain",
-      "reuse_decision": "Use official Switch 2 cross-compilation toolchain, Switch2.cmake, and devkitPro tools (elf2nro, nacptool, glslangValidator)."
+      "reuse_decision": "Use the last published official devkitA64 OCI image for the compiler and Switch tools. Install pinned libounce and OunceVK release packages for the NS2 toolchain.",
+      "package_version": "r29.2-1"
     },
     {
       "name": "libounce",
@@ -25,52 +28,55 @@
       "license": "ISC (bundles mimalloc under MIT)",
       "phase": "P0",
       "status": "active_static_lib",
-      "reuse_decision": "Primary NS2 platform library (-lnx): SVC probes, HID/touch, NWindow, linear Framebuffer, vi2, timers, filesystem."
+      "reuse_decision": "Primary NS2 platform library (-lnx): SVC probes, HID/touch, NWindow, linear Framebuffer, vi2, timers, filesystem.",
+      "package_version": "20261127-1"
     },
     {
       "name": "ouncevk",
       "upstream": "https://github.com/ouncebrew/ouncevk",
       "pinned_commit": "97d70925dcd8ccab07f308e9dfd0ee5812e4a01c",
-      "package_version": "26.2.2",
+      "package_version": "20261123.1-1",
       "license": "MIT AND Zlib",
       "phase": "P0",
       "status": "active_static_lib",
-      "reuse_decision": "Use libvulkan.a (-lvulkan) for Vulkan 1.0-1.4 probes and offscreen GPU workloads. Do not use libouncevk-gl.a/EGL/Zink for UI."
+      "reuse_decision": "Use libvulkan.a (-lvulkan) for Vulkan 1.0-1.4 probes and offscreen GPU workloads. Do not use libouncevk-gl.a/EGL/Zink for UI.",
+      "mesa_version": "26.2.2"
     },
     {
       "name": "zstd",
-      "upstream": "https://github.com/facebook/zstd",
-      "pinned_commit": "e50cdb0d407f5db512ed377fbee6c9ba473fea8e",
-      "package_version": "1.5.7-1",
+      "upstream": "https://github.com/meta/zstd",
+      "pinned_commit": "916e8e70b33317d469a41ee837e47317807815c8",
+      "package_version": "1.6.0",
       "license": "BSD-3-Clause",
       "phase": "P0",
       "status": "active_static_lib",
-      "reuse_decision": "Linked statically via devkitPro switch-libzstd portlib (elected BSD-3-Clause license) for P0 CPU compression/decompression workloads with lossless round-trip verification."
+      "reuse_decision": "Build a static library from the pinned upstream release for lossless compression and decompression on host and NS2 (BSD-3-Clause)."
     },
     {
       "name": "glslang-tools",
       "upstream": "https://github.com/KhronosGroup/glslang",
-      "package_version": "11:12.0.0",
+      "package_version": "16.6.0",
       "compiler_flags": "-V --target-env vulkan1.2",
       "license": "BSD-3-Clause AND Apache-2.0 AND MIT",
       "phase": "P0",
       "status": "active_build_tool",
-      "reuse_decision": "Offline GLSL-to-SPIR-V compiler inside ounce-devkit:latest; precompiled SPIR-V binaries embedded in shaders/generated/compiled_shaders.hpp.",
+      "reuse_decision": "Use the official prebuilt glslang release to regenerate and verify the SPIR-V embedded in shaders/generated/compiled_shaders.hpp.",
       "shader_digests": {
-        "fma_fp32.spv": "65f3136a04085925c51d5411162a9e15f04b877acdf6566dcdd37789d639d92e",
-        "fma_fp16.spv": "d69103cdc66b9b5439a8dcdae98f6149d26aad16d81254863328c69205f89d2b",
-        "buffer_bw.spv": "d46ef26c8c8d13f4a699d0057a5007bd615e1d5f5ae23992762137dcb90a71ed",
-        "gfx_geom_vert.spv": "bb7da05c348c8d31fdc6f6d2202512deabecb03adc355dff22dccdda0292d42e",
+        "fma_fp32.spv": "aeae296397b892be1220ac3ab2d8619c947ec0f4c6dafdedfdffc145170ec1f4",
+        "fma_fp16.spv": "8884b0790a1f007021967349346c75d4755ed14a9cb0594c99b091c78d1e31ec",
+        "buffer_bw.spv": "622fbd58d8b37b74abf00b6349186131aeab23387b050474c5bfd6d2e32674b6",
+        "gfx_geom_vert.spv": "64af903a89e0dd5e589ed2cc177d5a11ddd940506804fe5a0005ba632130098c",
         "gfx_geom_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
-        "gfx_quad_vert.spv": "5b9c9e040ed971b7d73a3306241cdd5ad44308c94f653cb15ad75b9d773d7eda",
-        "gfx_fill_frag.spv": "d93d4625226c5b4f5adef1c777f5fe0839946ffcb762d15d13c24d7cf9d62043",
-        "gfx_texture_frag.spv": "85f54560197e230ec8e0b3f267b9c80cf4e5b561d55832b22d51e9f9022df440",
-        "gfx_pbr_vert.spv": "0b220166e574f92bfbeabc9424f77c8bc34d3da1663a6289b35533dd0b43ff78",
+        "gfx_quad_vert.spv": "20674bee4256f9ab05545ea2006c5756a99b3b2f335fd49141c042daff6e7169",
+        "gfx_fill_frag.spv": "cffe170b4e05ef7b663ec6d149f64d567a6121eec429e479dd09aeae80bc22b9",
+        "gfx_texture_frag.spv": "bdfe731c1741c5073a4822b5cea3ee3ab134c8f7611b76db9feea279501243e0",
+        "gfx_pbr_vert.spv": "68aa0c7a0cc5a92b23469b5511e3a25ad475791ef975325e1468f705ed6a67b0",
         "gfx_pbr_frag.spv": "7fb33d9a3f447f7a41687016ca137c7777efa1e894e3840f9cd0411e9a381e63",
-        "gfx_draw_vert.spv": "ff9113a7f5981f3fd03c8a2a9955e442548928da6edd3e02bfc2898f61f8b22e",
+        "gfx_draw_vert.spv": "4a2b15d27c3839419efc379cb92338fbebcfaa7b00379f4c6708fd5000e94657",
         "gfx_draw_frag.spv": "64fa5d93591cf64f8946fc7e9315bc45c847ea360251da82b23b3b0306a66990",
-        "catalog_sha256": "6461c56597712fe3900cab9af4cd4ac00e73f427e5debd7c4855329374d61d47"
-      }
+        "catalog_sha256": "7aa507b52c4aede7b27bcaf63d221203744a1248f2c169c89c47508cba73df6a"
+      },
+      "pinned_commit": "e1b562a8bed273a02f30b59b66a5d499793cede5"
     },
     {
       "name": "nxdiag",
