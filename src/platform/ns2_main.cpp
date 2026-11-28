@@ -51,6 +51,12 @@ std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
     if ((hid_buttons & HidNpadButton_Plus) != 0ULL) {
         nav |= Plus;
     }
+    if ((hid_buttons & HidNpadButton_X) != 0ULL) {
+        nav |= X;
+    }
+    if ((hid_buttons & HidNpadButton_Y) != 0ULL) {
+        nav |= Y;
+    }
 
     const std::uint32_t stick_mask =
         kaibench::ui::translate_left_stick(left_stick.x, left_stick.y);
@@ -109,8 +115,25 @@ int main(int argc, char* argv[]) {
     kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
     kaibench::ui::AppState app_state{};
 
+    const std::string report_dir = kaibench::report::default_report_directory();
+    auto reload_history = [&](std::vector<kaibench::report::SavedReportEntry>& out_entries) {
+        out_entries = kaibench::report::list_saved_reports(report_dir).entries;
+        std::vector<std::string> ids;
+        ids.reserve(out_entries.size());
+        for (const auto& e : out_entries) {
+            ids.push_back(e.report.run_id);
+        }
+        app_state.set_history_run_ids(std::move(ids));
+    };
+
+    std::vector<kaibench::report::SavedReportEntry> history_entries;
+    reload_history(history_entries);
+
     kaibench::bench::BenchmarkRunner runner;
     std::optional<kaibench::bench::BenchmarkReport> last_report;
+    if (!history_entries.empty()) {
+        last_report = history_entries.front().report;
+    }
     bool was_running = false;
     std::uint32_t last_rendered_step = 0xFFFFFFFFU;
     bool last_rendered_cancel = false;
@@ -158,6 +181,7 @@ int main(int argc, char* argv[]) {
 
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
             hooks.refresh_probes = [&gpu_caps]() { return refresh_probes(gpu_caps); };
+            hooks.gpu_backend = gpu_backend;
 
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
@@ -166,31 +190,24 @@ int main(int argc, char* argv[]) {
             cfg.report_dir = kaibench::report::default_report_directory();
             cfg.persist_to_disk = true;
 
-            if (cfg.suite == "gpu" || cfg.suite == "full") {
-                hooks.build_suite = [suite_name = cfg.suite, gpu_backend](
-                                        kaibench::bench::RunProfile p,
-                                        const std::vector<std::int32_t>& cores) {
-                    if (suite_name == "gpu") {
-                        return kaibench::bench::build_p0_gpu_full_suite(p, gpu_backend, gpu_backend);
-                    }
-                    auto cpu = kaibench::bench::build_p0_cpu_suite(p, cores);
-                    auto mem = kaibench::bench::build_p0_memory_suite(p, cores);
-                    auto gpu = kaibench::bench::build_p0_gpu_full_suite(p, gpu_backend, gpu_backend);
-                    cpu.insert(cpu.end(),
-                               std::make_move_iterator(mem.begin()),
-                               std::make_move_iterator(mem.end()));
-                    cpu.insert(cpu.end(),
-                               std::make_move_iterator(gpu.begin()),
-                               std::make_move_iterator(gpu.end()));
-                    return cpu;
-                };
-            }
-
             if (runner.start(cfg, probes, std::move(hooks))) {
                 app_state.benchmark_running = true;
                 was_running = true;
                 last_rendered_step = 0xFFFFFFFFU;
                 last_rendered_cancel = false;
+            }
+        }
+
+        if (app_state.pending_clear_history && !runner.is_running()) {
+            app_state.pending_clear_history = false;
+            const auto cleared = kaibench::report::clear_app_owned_reports(report_dir);
+            reload_history(history_entries);
+            last_report.reset();
+            if (cleared.ok) {
+                app_state.cta_notice =
+                    "Cleared " + std::to_string(cleared.removed_count) + " KaiBench reports";
+            } else {
+                app_state.cta_notice = "Clear history completed with errors";
             }
         }
 
@@ -201,6 +218,7 @@ int main(int argc, char* argv[]) {
             was_running = false;
             app_state.benchmark_running = false;
             probes = refresh_probes(gpu_caps);
+            reload_history(history_entries);
             const auto prog_done = runner.snapshot_progress();
             if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
                 app_state.cta_notice = "Cancelled (partial report saved)";
@@ -255,7 +273,8 @@ int main(int argc, char* argv[]) {
                     app_state,
                     probes,
                     is_running_now ? &prog : nullptr,
-                    last_report.has_value() ? &(*last_report) : nullptr);
+                    last_report.has_value() ? &(*last_report) : nullptr,
+                    &history_entries);
             }
             framebufferEnd(&fb);
         } else if (is_running_now) {

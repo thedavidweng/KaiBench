@@ -2,11 +2,12 @@
 
 #include "bench/runner.hpp"
 #include "platform/system_probes.hpp"
+#include "report/comparison.hpp"
+#include "report/report_store.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace kaibench::ui {
@@ -37,11 +38,29 @@ struct InfoRow {
     const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* report);
 
+/// Builds History list rows showing date/time, profile, launch context, mode, status, and A/B badges.
+[[nodiscard]] std::vector<InfoRow> build_history_list_rows(
+    const std::vector<report::SavedReportEntry>& entries,
+    const std::string& selected_a_id,
+    const std::string& selected_b_id);
+
+/// Builds Comparison rows for A vs B (context/env diff, partial notice, comparable metrics, incomparable guards).
+[[nodiscard]] std::vector<InfoRow> build_comparison_rows(
+    const report::ReportComparison& cmp);
+
+/// Builds honest P1 planned/unavailable Storage rows with zero fake metrics.
+[[nodiscard]] std::vector<InfoRow> build_storage_placeholder_rows();
+
+/// Builds honest P1 planned/unavailable Stress Test rows using real thermal probe status only.
+[[nodiscard]] std::vector<InfoRow> build_stress_test_placeholder_rows(
+    const platform::SystemProbeSnapshot& snap);
+
 /// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
 void render_app_frame(Canvas& canvas,
                       AppState& state,
                       const platform::SystemProbeSnapshot& snap,
                       const bench::RunnerProgress* progress = nullptr,
-                      const bench::BenchmarkReport* latest_report = nullptr);
+                      const bench::BenchmarkReport* latest_report = nullptr,
+                      const std::vector<report::SavedReportEntry>* history_entries = nullptr);
 
 }  // namespace kaibench::ui

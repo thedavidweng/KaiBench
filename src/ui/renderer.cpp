@@ -14,6 +14,8 @@ namespace {
 constexpr std::size_t kMaxVisibleInfoRows = 8U;
 constexpr std::size_t kMaxVisibleCpuRows = 6U;
 constexpr std::size_t kMaxVisibleMemoryRows = 4U;
+constexpr std::size_t kMaxVisibleHistoryRows = 6U;
+constexpr std::size_t kMaxVisibleCompareRows = 7U;
 constexpr std::int32_t kContentX = 175;
 constexpr std::int32_t kContentW = 443;
 
@@ -77,6 +79,8 @@ OverviewCardDisplay derive_cpu_card(const bench::BenchmarkReport* report, bool m
     }
 
     std::size_t completed_count = 0U;
+    std::size_t skipped_mem_count = 0U;
+    std::size_t unsupported_count = 0U;
     std::size_t matching_total = 0U;
     for (const auto& r : report->results) {
         if (r.suite != "cpu") {
@@ -89,6 +93,10 @@ OverviewCardDisplay derive_cpu_card(const bench::BenchmarkReport* report, bool m
         ++matching_total;
         if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
             ++completed_count;
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            ++skipped_mem_count;
+        } else if (r.status == bench::SubtestStatus::Unsupported) {
+            ++unsupported_count;
         }
     }
 
@@ -96,13 +104,19 @@ OverviewCardDisplay derive_cpu_card(const bench::BenchmarkReport* report, bool m
         if (report->status == bench::RunStatus::Cancelled) {
             return OverviewCardDisplay{"\xE2\x80\x94", "Cancelled", false};
         }
+        if (skipped_mem_count > 0U && skipped_mem_count == matching_total) {
+            return OverviewCardDisplay{"\xE2\x80\x94", "Skipped (Low Mem)", false};
+        }
+        if (unsupported_count > 0U && unsupported_count == matching_total) {
+            return OverviewCardDisplay{"\xE2\x80\x94", "Unavailable", false};
+        }
         if (matching_total > 0U) {
             return OverviewCardDisplay{"\xE2\x80\x94", "Unavailable / Failed", false};
         }
         return OverviewCardDisplay{"\xE2\x80\x94", "Not tested", false};
     }
 
-    const bool full = (report->status == bench::RunStatus::Completed) &&
+    const bool full = (report->status != bench::RunStatus::Cancelled) &&
                       (completed_count == matching_total);
     return OverviewCardDisplay{
         full ? "Measured" : "Partial",
@@ -122,6 +136,8 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
     }
 
     std::size_t completed_count = 0U;
+    std::size_t skipped_mem_count = 0U;
+    std::size_t unsupported_count = 0U;
     std::size_t matching_total = 0U;
     std::string gfx_res;
     for (const auto& r : report->results) {
@@ -134,6 +150,10 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
             if (gfx_res.empty() && r.resolution.has_value()) {
                 gfx_res = *r.resolution;
             }
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            ++skipped_mem_count;
+        } else if (r.status == bench::SubtestStatus::Unsupported) {
+            ++unsupported_count;
         }
     }
 
@@ -148,10 +168,16 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
         if (report->status == bench::RunStatus::Cancelled) {
             return OverviewCardDisplay{"\xE2\x80\x94", "Cancelled", false};
         }
+        if (skipped_mem_count > 0U && skipped_mem_count == matching_total) {
+            return OverviewCardDisplay{"\xE2\x80\x94", "Skipped (Low Mem)", false};
+        }
+        if (unsupported_count > 0U) {
+            return OverviewCardDisplay{"\xE2\x80\x94", "Unavailable", false};
+        }
         return OverviewCardDisplay{"\xE2\x80\x94", "Unavailable / Failed", false};
     }
 
-    const bool full = (report->status == bench::RunStatus::Completed) &&
+    const bool full = (report->status != bench::RunStatus::Cancelled) &&
                       (completed_count == matching_total);
     std::string sub = "Score pending \xC2\xB7 ";
     if (gfx_res == "1920x1080") {
@@ -407,13 +433,15 @@ void draw_overview_page(Canvas& canvas,
         draw_text_clipped(
             canvas, kContentX, 297, kContentW, state.cta_notice, 10, kContextDotWarn, false);
     } else {
-        draw_text(canvas,
-                  kContentX,
-                  297,
-                  "Standard profile \xC2\xB7 CPU / GPU / Memory",
-                  10,
-                  kTextTertiary,
-                  false);
+        std::string prof_line =
+            std::string(state.overview_profile == bench::RunProfile::Quick ? "Quick profile"
+                                                                         : "Standard profile") +
+            " \xC2\xB7 CPU / GPU / Memory \xC2\xB7 (X) Switch";
+        if (latest_report != nullptr) {
+            prof_line += " \xC2\xB7 Last: ";
+            prof_line += bench::run_status_id(latest_report->status);
+        }
+        draw_text_clipped(canvas, kContentX, 297, kContentW, prof_line, 10, kTextTertiary, false);
     }
 }
 
@@ -697,6 +725,209 @@ void draw_subsystem_placeholder_page(Canvas& canvas,
     draw_text_clipped(canvas, 201, 124, kContentW - 36, status_note, 10, kContextText, false);
 
     draw_info_rows(canvas, 158, rows, 0U, 6U);
+}
+
+const report::SavedReportEntry* find_saved_entry(
+    const std::vector<report::SavedReportEntry>& entries,
+    const std::string& run_id) {
+    if (run_id.empty()) {
+        return nullptr;
+    }
+    for (const auto& e : entries) {
+        if (e.report.run_id == run_id) {
+            return &e;
+        }
+    }
+    return nullptr;
+}
+
+void draw_history_page(Canvas& canvas,
+                       AppState& state,
+                       const std::vector<report::SavedReportEntry>* history_entries) {
+    using namespace palette;
+
+    std::vector<report::SavedReportEntry> empty_entries;
+    const auto& entries = (history_entries != nullptr) ? *history_entries : empty_entries;
+
+    std::vector<std::string> synced_ids;
+    synced_ids.reserve(entries.size());
+    for (const auto& e : entries) {
+        synced_ids.push_back(e.report.run_id);
+    }
+    if (state.history_run_ids != synced_ids) {
+        state.set_history_run_ids(std::move(synced_ids));
+    }
+
+    if (state.history_view_mode == HistoryViewMode::Compare) {
+        const auto* ent_a = find_saved_entry(entries, state.selected_run_a_id);
+        const auto* ent_b = find_saved_entry(entries, state.selected_run_b_id);
+        if (ent_a == nullptr || ent_b == nullptr) {
+            state.history_view_mode = HistoryViewMode::List;
+        } else {
+            const report::ReportComparison cmp =
+                report::compare_reports(ent_a->report, ent_b->report);
+            const std::vector<InfoRow> rows = build_comparison_rows(cmp);
+            state.max_content_scroll =
+                rows.size() > kMaxVisibleCompareRows ? (rows.size() - kMaxVisibleCompareRows) : 0U;
+            state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+            draw_text(canvas, kContentX, 64, "Run Comparison (A vs B)", 18, kTextPrimary, true);
+            canvas.fill_logical_rounded_rect(528, 62, 90, 22, 4, kContextStrip);
+            canvas.draw_logical_rounded_border(528, 62, 90, 22, 4, kCardBorder);
+            draw_text_centered(canvas, 528, 68, 90, "Back (B)", 10, kTextPrimary, true);
+
+            std::string sub = cmp.context.classification_label + " \xC2\xB7 " +
+                              std::to_string(cmp.comparable_count) + " comparable, " +
+                              std::to_string(cmp.incomparable_count + cmp.missing_count) +
+                              " incomparable";
+            draw_text_clipped(canvas, kContentX, 89, kContentW, sub, 10, kTextSecondary, false);
+
+            canvas.fill_logical_rounded_rect(kContentX, 112, kContentW, 34, 5, kContextStrip);
+            const bool warn_dot =
+                cmp.context.has_partial_or_cancelled_run ||
+                cmp.context.experiment_class == report::ComparisonExperimentClass::UncontrolledDifferences ||
+                cmp.context.experiment_class ==
+                    report::ComparisonExperimentClass::CrossContextWithUncontrolledDiffs;
+            canvas.fill_logical_circle(
+                188, 129, 4, warn_dot ? kContextDotWarn : kContextDotGreen);
+            const std::string banner =
+                "A: " + ent_a->report.run_id + " (" +
+                platform::launch_context_short_id(ent_a->report.probes.launch_context.kind) +
+                ") vs B: " + ent_b->report.run_id + " (" +
+                platform::launch_context_short_id(ent_b->report.probes.launch_context.kind) + ")";
+            draw_text_clipped(
+                canvas, 201, 124, kContentW - 36, banner, 10, kContextText, false);
+
+            draw_info_rows(canvas, 154, rows, state.content_scroll, kMaxVisibleCompareRows);
+            return;
+        }
+    }
+
+    // HistoryViewMode::List
+    const std::vector<InfoRow> rows =
+        build_history_list_rows(entries, state.selected_run_a_id, state.selected_run_b_id);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleHistoryRows ? (rows.size() - kMaxVisibleHistoryRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    draw_text(canvas, kContentX, 64, "History", 18, kTextPrimary, true);
+    const std::string sub =
+        std::to_string(entries.size()) + " saved JSON v1 report" +
+        (entries.size() == 1U ? "" : "s") +
+        " \xC2\xB7 Select Run A & Run B to compare";
+    draw_text_clipped(canvas, kContentX, 89, kContentW, sub, 10, kTextSecondary, false);
+
+    if (state.confirm_clear_history) {
+        canvas.fill_logical_rounded_rect(175, 112, 216, 34, 5, kCtaBg);
+        canvas.draw_logical_rounded_border(175, 112, 216, 34, 5, kCtaFocusOutline);
+        draw_text_centered(
+            canvas, 175, 123, 216, "Confirm Clear (A)", 11, kCtaText, true);
+
+        canvas.fill_logical_rounded_rect(401, 112, 217, 34, 5, kContextStrip);
+        canvas.draw_logical_rounded_border(401, 112, 217, 34, 5, kCardBorder);
+        draw_text_centered(canvas, 401, 123, 217, "Cancel (B)", 11, kTextPrimary, true);
+
+        canvas.fill_logical_rounded_rect(kContentX, 152, kContentW, 20, 4, kCardBg);
+        draw_text_clipped(
+            canvas,
+            kContentX + 8,
+            157,
+            kContentW - 16,
+            "Delete ONLY app-owned KaiBench JSON reports? Unrelated files stay untouched.",
+            9,
+            kContextDotWarn,
+            false);
+    } else {
+        const bool cmp_focused =
+            (state.focus_zone == FocusZone::Content &&
+             state.history_focus == HistoryFocusItem::CompareBtn);
+        const bool clr_focused =
+            (state.focus_zone == FocusZone::Content &&
+             state.history_focus == HistoryFocusItem::ClearBtn);
+        const bool cmp_ready = !state.selected_run_a_id.empty() &&
+                               !state.selected_run_b_id.empty() &&
+                               state.selected_run_a_id != state.selected_run_b_id;
+
+        canvas.fill_logical_rounded_rect(
+            175, 112, 216, 34, 5, cmp_focused ? kCtaBg : kContextStrip);
+        canvas.draw_logical_rounded_border(
+            175, 112, 216, 34, 5, cmp_focused ? kCtaFocusOutline : kCardBorder);
+        draw_text_centered(
+            canvas,
+            175,
+            123,
+            216,
+            "Compare A vs B",
+            11,
+            cmp_focused ? kCtaText : (cmp_ready ? kContextDotGreen : kTextMuted),
+            true);
+
+        canvas.fill_logical_rounded_rect(
+            401, 112, 217, 34, 5, clr_focused ? kCtaBg : kContextStrip);
+        canvas.draw_logical_rounded_border(
+            401, 112, 217, 34, 5, clr_focused ? kCtaFocusOutline : kCardBorder);
+        draw_text_centered(
+            canvas,
+            401,
+            123,
+            217,
+            "Clear History",
+            11,
+            clr_focused ? kCtaText : kTextPrimary,
+            true);
+
+        canvas.fill_logical_rounded_rect(kContentX, 152, kContentW, 20, 4, kCardBg);
+        const std::string sel_line =
+            state.cta_notice.empty()
+                ? ("A: " + (state.selected_run_a_id.empty() ? "-" : state.selected_run_a_id) +
+                   "   |   B: " + (state.selected_run_b_id.empty() ? "-" : state.selected_run_b_id))
+                : state.cta_notice;
+        draw_text_clipped(
+            canvas,
+            kContentX + 8,
+            157,
+            kContentW - 16,
+            sel_line,
+            9,
+            state.cta_notice.empty() ? kTextSecondary : kContextDotWarn,
+            false);
+    }
+
+    if (rows.empty()) {
+        canvas.fill_logical_rounded_rect(kContentX, 178, kContentW, 42, 5, kCardBg);
+        canvas.draw_logical_rounded_border(kContentX, 178, kContentW, 42, 5, kCardBorder);
+        draw_text_centered(
+            canvas,
+            kContentX + 10,
+            193,
+            kContentW - 20,
+            "No saved JSON v1 runs in " + report::default_report_directory(),
+            10,
+            kTextMuted,
+            false);
+        return;
+    }
+
+    const std::size_t count =
+        std::min(kMaxVisibleHistoryRows, rows.size() - state.content_scroll);
+    for (std::size_t i = 0U; i < count; ++i) {
+        const std::size_t idx = state.content_scroll + i;
+        const InfoRow& row = rows[idx];
+        const std::int32_t y = 178 + static_cast<std::int32_t>(i) * 24;
+        const bool is_cursor =
+            (state.focus_zone == FocusZone::Content &&
+             state.history_focus == HistoryFocusItem::RunsList &&
+             state.history_cursor == idx);
+        canvas.fill_logical_rounded_rect(kContentX, y, kContentW, 21, 4, kCardBg);
+        canvas.draw_logical_rounded_border(
+            kContentX, y, kContentW, 21, 4, is_cursor ? kNavFocusBorder : kCardBorder);
+        draw_text_clipped(
+            canvas, kContentX + 10, y + 6, 176, row.label, 9,
+            is_cursor ? kTextPrimary : kTextSecondary, is_cursor);
+        const Color val_color =
+            row.is_warning ? kContextDotWarn : (row.is_ok ? kContextDotGreen : kTextPrimary);
+        draw_text_clipped(canvas, kContentX + 190, y + 6, 243, row.value, 9, val_color, false);
+    }
 }
 
 }  // namespace
@@ -1251,11 +1482,93 @@ std::vector<InfoRow> build_system_info_rows(const platform::SystemProbeSnapshot&
     return rows;
 }
 
+std::vector<InfoRow> build_history_list_rows(
+    const std::vector<report::SavedReportEntry>& entries,
+    const std::string& selected_a_id,
+    const std::string& selected_b_id) {
+    std::vector<InfoRow> rows;
+    rows.reserve(entries.size());
+    for (const auto& ent : entries) {
+        const auto& rep = ent.report;
+        std::string badge;
+        if (rep.run_id == selected_a_id) {
+            badge += "[A] ";
+        } else if (rep.run_id == selected_b_id) {
+            badge += "[B] ";
+        }
+        const std::string label = badge + ent.display_datetime;
+        const std::string val =
+            std::string(bench::run_profile_id(rep.profile)) + " \xC2\xB7 " +
+            platform::launch_context_short_id(rep.probes.launch_context.kind) + " \xC2\xB7 " +
+            platform::operation_mode_label(rep.environment.operation_mode) + " \xC2\xB7 " +
+            bench::run_status_id(rep.status);
+        const bool is_ok = (rep.status == bench::RunStatus::Completed);
+        const bool is_warn = (rep.status != bench::RunStatus::Completed);
+        rows.push_back(InfoRow{label, val, is_warn, is_ok});
+    }
+    return rows;
+}
+
+std::vector<InfoRow> build_comparison_rows(const report::ReportComparison& cmp) {
+    std::vector<InfoRow> rows;
+    if (cmp.context.has_partial_or_cancelled_run && !cmp.context.partial_notice.empty()) {
+        rows.push_back(InfoRow{"Run Completeness", cmp.context.partial_notice, true, false});
+    }
+    rows.push_back(InfoRow{"Cause Attribution", cmp.context.attribution_note, false, false});
+    for (const auto& env : cmp.context.env_items) {
+        rows.push_back(InfoRow{
+            env.label,
+            env.value_a + "  vs  " + env.value_b,
+            env.uncontrolled_diff,
+            env.intentional_axis && !env.uncontrolled_diff,
+        });
+    }
+    for (const auto& item : cmp.items) {
+        const bool comparable = (item.status == report::ComparisonStatus::Comparable);
+        rows.push_back(InfoRow{
+            item.display_name,
+            item.summary_line,
+            !comparable,
+            comparable,
+        });
+    }
+    return rows;
+}
+
+std::vector<InfoRow> build_storage_placeholder_rows() {
+    return {
+        {"Sequential R/W", "\xE2\x80\x94 (Not implemented in P0)", false, false},
+        {"Random 4 KiB IOPS", "\xE2\x80\x94 (Not implemented in P0)", false, false},
+        {"Target Scope (P1)", "App-owned temp file only; explicit write opt-in", false, false},
+        {"Cache Semantics", "Uncached vs buffered I/O labeled; zero NAND/save writes", false, false},
+    };
+}
+
+std::vector<InfoRow> build_stress_test_placeholder_rows(
+    const platform::SystemProbeSnapshot& snap) {
+    return {
+        {"Sustained Load", "\xE2\x80\x94 (Not implemented in P0)", false, false},
+        {"SoC Temp",
+         snap.soc_temp_mc.ok() ? platform::format_temp_mc(*snap.soc_temp_mc.value)
+                               : platform::format_probe_result(snap.soc_temp_mc),
+         !snap.soc_temp_mc.ok(),
+         false},
+        {"PCB Temp",
+         snap.pcb_temp_mc.ok() ? platform::format_temp_mc(*snap.pcb_temp_mc.value)
+                               : platform::format_probe_result(snap.pcb_temp_mc),
+         !snap.pcb_temp_mc.ok(),
+         false},
+        {"Safety Policy (P1)", "5/10/20m presets; disabled without validated sensors", false, false},
+        {"System Limits", "No clock/fan/thermal overrides or unattended loops", false, false},
+    };
+}
+
 void render_app_frame(Canvas& canvas,
                       AppState& state,
                       const platform::SystemProbeSnapshot& snap,
                       const bench::RunnerProgress* progress,
-                      const bench::BenchmarkReport* latest_report) {
+                      const bench::BenchmarkReport* latest_report,
+                      const std::vector<report::SavedReportEntry>* history_entries) {
     draw_shell(canvas, state, snap);
 
     if (progress != nullptr && is_active_runner_state(progress->state)) {
@@ -1277,10 +1590,7 @@ void render_app_frame(Canvas& canvas,
             draw_memory_page(canvas, state, snap, latest_report);
             break;
         case PageId::Storage: {
-            std::vector<InfoRow> rows = {
-                {"Sequential R/W", "\xE2\x80\x94 (Not implemented in P0)", false, false},
-                {"Random 4 KiB IOPS", "\xE2\x80\x94 (Not implemented in P0)", false, false},
-            };
+            const auto rows = build_storage_placeholder_rows();
             draw_subsystem_placeholder_page(canvas,
                                             state,
                                             snap,
@@ -1291,14 +1601,7 @@ void render_app_frame(Canvas& canvas,
             break;
         }
         case PageId::StressTest: {
-            std::vector<InfoRow> rows = {
-                {"Sustained Load", "\xE2\x80\x94 (Not implemented in P0)", false, false},
-                {"SoC Temp",
-                 snap.soc_temp_mc.ok() ? platform::format_temp_mc(*snap.soc_temp_mc.value)
-                                       : platform::format_probe_result(snap.soc_temp_mc),
-                 !snap.soc_temp_mc.ok(),
-                 false},
-            };
+            const auto rows = build_stress_test_placeholder_rows(snap);
             draw_subsystem_placeholder_page(canvas,
                                             state,
                                             snap,
@@ -1308,27 +1611,9 @@ void render_app_frame(Canvas& canvas,
                                             "Status: Planned for P1 (unavailable in P0)");
             break;
         }
-        case PageId::History: {
-            std::vector<InfoRow> rows = {
-                {"Last Saved Run",
-                 latest_report != nullptr
-                     ? (latest_report->run_id + " (" + bench::run_status_id(latest_report->status) + ")")
-                     : "0 local reports in sdmc:/config/KaiBench/",
-                 false,
-                 latest_report != nullptr},
-                {"A/B Comparison", "\xE2\x80\x94 (History comparison lands in P0-07)", false, false},
-            };
-            draw_subsystem_placeholder_page(canvas,
-                                            state,
-                                            snap,
-                                            "History",
-                                            "Local JSON benchmark history & context comparison",
-                                            rows,
-                                            latest_report != nullptr
-                                                ? "Status: Latest JSON v1 saved to sdmc:/config/KaiBench/"
-                                                : "Status: No saved runs yet");
+        case PageId::History:
+            draw_history_page(canvas, state, history_entries);
             break;
-        }
         case PageId::SystemInfo:
             draw_system_info_page(canvas, state, snap);
             break;

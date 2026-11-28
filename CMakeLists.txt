@@ -28,6 +28,7 @@ add_library(kaibench_core STATIC
     src/gpu/vulkan_backend.cpp
     src/gpu/vulkan_probe.cpp
     src/platform/system_probes.cpp
+    src/report/comparison.cpp
     src/report/json_v1.cpp
     src/report/report_store.cpp
     src/ui/app_state.cpp
@@ -290,5 +291,53 @@ else()
             -Werror=return-type
         )
         add_test(NAME gpu_graphics_tests COMMAND kaibench_gpu_graphics_tests)
+
+        add_executable(kaibench_history_store_tests
+            tests/history_store_tests.cpp
+        )
+        target_link_libraries(kaibench_history_store_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_history_store_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME history_store_tests COMMAND kaibench_history_store_tests)
+
+        add_executable(kaibench_full_benchmark_tests
+            tests/full_benchmark_tests.cpp
+        )
+        target_link_libraries(kaibench_full_benchmark_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_full_benchmark_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME full_benchmark_tests COMMAND kaibench_full_benchmark_tests)
+
+        add_executable(kaibench_comparison_tests
+            tests/comparison_tests.cpp
+        )
+        target_link_libraries(kaibench_comparison_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_comparison_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME comparison_tests COMMAND kaibench_comparison_tests)
+
+        add_executable(kaibench_history_ui_tests
+            tests/history_ui_tests.cpp
+        )
+        target_link_libraries(kaibench_history_ui_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_history_ui_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME history_ui_tests COMMAND kaibench_history_ui_tests)
     endif()
 endif()

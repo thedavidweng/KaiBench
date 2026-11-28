@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <map>
 #include <thread>
 
@@ -20,28 +21,60 @@ namespace kaibench::bench {
 
 namespace {
 
+std::atomic<std::uint64_t> g_run_sequence{0ULL};
+
 std::uint64_t host_steady_now_ns() noexcept {
     const auto tp = std::chrono::steady_clock::now().time_since_epoch();
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(tp).count());
 }
 
-std::string build_run_id(std::uint64_t counter) {
+void capture_wall_utc(std::string& iso_out, std::uint64_t& epoch_out) {
     const std::time_t t = std::time(nullptr);
+    epoch_out = (t > 0) ? static_cast<std::uint64_t>(t) : 0ULL;
     std::tm tm_utc{};
     gmtime_r(&t, &tm_utc);
-    char buf[48];
+    char buf[80];
     std::snprintf(buf,
                   sizeof(buf),
-                  "kb-%04d%02d%02d-%02d%02d%02d-%04llu",
+                  "%04d-%02d-%02dT%02d:%02d:%02dZ",
                   tm_utc.tm_year + 1900,
                   tm_utc.tm_mon + 1,
                   tm_utc.tm_mday,
                   tm_utc.tm_hour,
                   tm_utc.tm_min,
-                  tm_utc.tm_sec,
-                  static_cast<unsigned long long>(counter));
-    return std::string(buf);
+                  tm_utc.tm_sec);
+    iso_out = buf;
+}
+
+std::string build_run_id(std::uint64_t counter, const std::string& report_dir, bool avoid_collision) {
+    const std::time_t t = std::time(nullptr);
+    std::tm tm_utc{};
+    gmtime_r(&t, &tm_utc);
+    for (std::uint64_t attempt = 0ULL; attempt < 1000ULL; ++attempt) {
+        const std::uint64_t seq = counter + attempt;
+        char buf[48];
+        std::snprintf(buf,
+                      sizeof(buf),
+                      "kb-%04d%02d%02d-%02d%02d%02d-%04llu",
+                      tm_utc.tm_year + 1900,
+                      tm_utc.tm_mon + 1,
+                      tm_utc.tm_mday,
+                      tm_utc.tm_hour,
+                      tm_utc.tm_min,
+                      tm_utc.tm_sec,
+                      static_cast<unsigned long long>(seq));
+        std::string candidate(buf);
+        if (!avoid_collision || report_dir.empty()) {
+            return candidate;
+        }
+        std::error_code ec;
+        const std::filesystem::path target = std::filesystem::path(report_dir) / (candidate + ".json");
+        if (!std::filesystem::exists(target, ec)) {
+            return candidate;
+        }
+    }
+    return "kb-run-" + std::to_string(counter);
 }
 
 BuildInfo collect_build_info() {
@@ -82,17 +115,18 @@ BuildInfo collect_build_info() {
 
 std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
                                                    RunProfile profile,
-                                                   const std::vector<std::int32_t>& permitted_cores) {
+                                                   const std::vector<std::int32_t>& permitted_cores,
+                                                   const std::shared_ptr<gpu::IGpuBackend>& gpu_backend) {
     if (suite_id == "memory") {
         return build_p0_memory_suite(profile, permitted_cores);
     }
     if (suite_id == "gpu") {
-        return build_p0_gpu_full_suite(profile, nullptr, nullptr);
+        return build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
     }
     if (suite_id == "full") {
         auto cpu = build_p0_cpu_suite(profile, permitted_cores);
         auto mem = build_p0_memory_suite(profile, permitted_cores);
-        auto gpu = build_p0_gpu_full_suite(profile, nullptr, nullptr);
+        auto gpu = build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
         cpu.insert(cpu.end(),
                    std::make_move_iterator(mem.begin()),
                    std::make_move_iterator(mem.end()));
@@ -317,22 +351,29 @@ void BenchmarkRunner::execute_run(RunConfig config,
         hooks.timing_method = "steady_clock";
     }
 
-    std::uint64_t seq = 0;
+    const std::uint64_t seq = g_run_sequence.fetch_add(1ULL, std::memory_order_relaxed) + 1ULL;
     {
         std::lock_guard<std::mutex> lk(mtx_);
-        seq = ++run_counter_;
+        ++run_counter_;
     }
 
     const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
     const std::vector<CpuWorkloadOps> suite =
-        hooks.build_suite ? hooks.build_suite(config.profile, permitted_cores)
-                          : build_suite_for_config(config.suite, config.profile, permitted_cores);
+        hooks.build_suite
+            ? hooks.build_suite(config.profile, permitted_cores)
+            : build_suite_for_config(config.suite, config.profile, permitted_cores, hooks.gpu_backend);
+
+    const std::string resolved_dir =
+        config.report_dir.empty() ? report::default_report_directory() : config.report_dir;
 
     BenchmarkReport rep{};
     rep.schema_version = "1.0";
-    rep.run_id = config.run_id_override.empty() ? build_run_id(seq) : config.run_id_override;
+    rep.run_id = config.run_id_override.empty()
+                     ? build_run_id(seq, resolved_dir, config.persist_to_disk)
+                     : config.run_id_override;
     rep.suite = config.suite;
     rep.profile = config.profile;
+    capture_wall_utc(rep.created_at_utc, rep.created_at_epoch_s);
     rep.started_at_ns = hooks.now_ns();
     rep.build_info = collect_build_info();
     if (config.suite == "memory") {

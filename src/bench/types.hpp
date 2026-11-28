@@ -197,6 +197,8 @@ struct BenchmarkReport {
     std::string suite{"cpu"};
     RunProfile profile{RunProfile::Quick};
     RunStatus status{RunStatus::Failed};
+    std::string created_at_utc{};
+    std::uint64_t created_at_epoch_s{0};
     std::uint64_t started_at_ns{0};
     std::uint64_t finished_at_ns{0};
     BuildInfo build_info{};
