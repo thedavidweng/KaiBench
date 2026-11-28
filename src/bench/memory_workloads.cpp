@@ -17,7 +17,7 @@ namespace kaibench::bench {
 namespace {
 
 constexpr std::uint32_t kCacheLineBytes = 64U;
-constexpr std::uint32_t kChasePollIntervalIters = 1024U;
+constexpr std::uint32_t kChasePollIntervalIters = 4096U;
 constexpr std::size_t kSeqBufferBytes = 32ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kSeqWordCount = kSeqBufferBytes / sizeof(std::uint64_t);
 constexpr std::uint64_t kPreflightOverheadBytes = 64ULL * 1024ULL;
@@ -48,6 +48,10 @@ AlignedPtr<T> alloc_aligned_64(std::size_t count) {
     const std::size_t bytes = count * sizeof(T);
     void* raw = ::operator new(bytes, std::align_val_t{kCacheLineBytes}, std::nothrow);
     if (raw == nullptr) {
+        return nullptr;
+    }
+    if ((reinterpret_cast<std::uintptr_t>(raw) % kCacheLineBytes) != 0U) {
+        ::operator delete(raw, std::align_val_t{kCacheLineBytes});
         return nullptr;
     }
     return AlignedPtr<T>(static_cast<T*>(raw));
@@ -228,13 +232,12 @@ std::vector<std::uint32_t> build_sattolo_cycle_indices(std::size_t count, std::u
 std::optional<double> compute_latency_ns_per_step(std::uint64_t raw_batch_ns,
                                                   std::uint64_t control_loop_ns,
                                                   std::uint64_t total_steps) noexcept {
-    if (total_steps == 0ULL) {
+    if (total_steps == 0ULL || raw_batch_ns == 0ULL || raw_batch_ns <= control_loop_ns) {
         return std::nullopt;
     }
-    const std::uint64_t net_ns =
-        (raw_batch_ns > control_loop_ns) ? (raw_batch_ns - control_loop_ns) : 0ULL;
+    const std::uint64_t net_ns = raw_batch_ns - control_loop_ns;
     const double val = static_cast<double>(net_ns) / static_cast<double>(total_steps);
-    if (!std::isfinite(val)) {
+    if (!std::isfinite(val) || val <= 0.0) {
         return std::nullopt;
     }
     return val;
@@ -305,7 +308,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         meta.working_set_bytes = kSeqBufferBytes;
         meta.alignment_bytes = kCacheLineBytes;
         meta.access_pattern = "sequential_read";
-        meta.regime_hint = "stream_dram";
+        meta.regime_hint = "stream_logical_rw_excl_rfo";
         meta.payload_bytes_per_sample = bytes_per_sample;
         meta.bus_traffic_bytes_per_sample = bytes_per_sample;
 
@@ -319,7 +322,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             "aligned64_stream",
             "single_core",
             "MiB/s",
-            "bus_bytes",
+            "logical_rw_bytes",
             1U,
             warmups,
             samples,
@@ -385,7 +388,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         meta.working_set_bytes = kSeqBufferBytes;
         meta.alignment_bytes = kCacheLineBytes;
         meta.access_pattern = "sequential_write";
-        meta.regime_hint = "stream_dram";
+        meta.regime_hint = "stream_logical_rw_excl_rfo";
         meta.payload_bytes_per_sample = bytes_per_sample;
         meta.bus_traffic_bytes_per_sample = bytes_per_sample;
 
@@ -399,7 +402,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             "aligned64_stream",
             "single_core",
             "MiB/s",
-            "bus_bytes",
+            "logical_rw_bytes",
             1U,
             warmups,
             samples,
@@ -482,7 +485,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         meta.working_set_bytes = kSeqBufferBytes * 2ULL;
         meta.alignment_bytes = kCacheLineBytes;
         meta.access_pattern = "sequential_copy";
-        meta.regime_hint = "stream_dram";
+        meta.regime_hint = "stream_logical_rw_excl_rfo";
         meta.payload_bytes_per_sample = payload_bytes;
         meta.bus_traffic_bytes_per_sample = bus_bytes;
 
@@ -496,7 +499,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             "aligned64_memcpy",
             "single_core",
             "MiB/s",
-            "bus_bytes",
+            "logical_rw_bytes",
             1U,
             warmups,
             samples,
@@ -606,15 +609,14 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
         const std::uint64_t ws_bytes = ws_begin[idx];
         const std::size_t node_count = static_cast<std::size_t>(ws_bytes / kCacheLineBytes);
 
-        // Use enough batches to cover the full cycle and finish away from node zero.
-        constexpr std::uint32_t kOuterIters = 16385U;
-        const std::uint32_t minimum_batches =
-            (ws_bytes <= 256ULL * 1024ULL) ? 5U : ((ws_bytes <= 4ULL * 1024ULL * 1024ULL) ? 3U : 1U);
-        const auto full_cycle_batches = static_cast<std::uint32_t>((node_count + 16U * kOuterIters - 1U) /
-                                                                  (16U * kOuterIters));
-        const std::uint32_t sub_batches = std::max(minimum_batches, full_cycle_batches);
+        // Keep every slice bounded well below 500 ms (including unoptimized host builds)
+        // while exceeding the 32 ns armGetSystemTick resolution by >= 100x and avoiding node 0.
+        const std::uint32_t outer_iters =
+            (ws_bytes > 1024ULL * 1024ULL) ? 8193U : 16385U;
+        const std::uint32_t sub_batches =
+            (ws_bytes <= 256ULL * 1024ULL) ? 4U : ((ws_bytes <= 1024ULL * 1024ULL) ? 2U : 1U);
         const std::uint64_t total_steps =
-            static_cast<std::uint64_t>(sub_batches) * kOuterIters * 16ULL;
+            static_cast<std::uint64_t>(sub_batches) * outer_iters * 16ULL;
 
         const std::uint64_t req_bytes =
             ws_bytes + static_cast<std::uint64_t>(node_count) * sizeof(std::uint32_t) +
@@ -650,7 +652,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             "memory",
             meta,
         };
-        w.prepare = [node_count, sub_batches, total_steps, idx](
+        w.prepare = [node_count, sub_batches, outer_iters, total_steps, idx](
                         std::string& err) -> std::unique_ptr<PreparedWorkload> {
             auto p = std::make_unique<ChasePrepared>();
             p->nodes = alloc_aligned_64<ChaseNode>(node_count);
@@ -660,7 +662,7 @@ std::vector<CpuWorkloadOps> build_p0_memory_suite(RunProfile profile,
             }
             p->node_count = node_count;
             p->sub_batches = sub_batches;
-            p->outer_iters = kOuterIters;
+            p->outer_iters = outer_iters;
             p->total_steps = total_steps;
 
             const std::uint64_t seed = 0x534154544F4C4F30ULL + static_cast<std::uint64_t>(idx) * 0x9e3779b9ULL;

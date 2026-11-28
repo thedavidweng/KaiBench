@@ -39,6 +39,18 @@ struct PreparedWorkload {
     virtual ~PreparedWorkload() = default;
 };
 
+struct WorkerCoreSample {
+    std::uint32_t worker_index{0};
+    std::optional<std::int32_t> target_core{};
+    std::optional<std::uint32_t> observed_core_before{};
+    std::optional<std::uint32_t> observed_core_after{};
+    bool pin_requested{false};
+    bool pin_attempted{false};
+    bool pin_succeeded{false};
+    bool migrated{false};
+    std::optional<StructuredError> error{};
+};
+
 struct SliceExecution {
     bool ok{false};
     std::uint64_t work_completed{0};
@@ -56,6 +68,10 @@ struct SliceExecution {
     std::vector<std::uint64_t> frame_durations_ns{};
     std::string color_format{};
     std::string depth_format{};
+    std::optional<std::uint64_t> cpu_record_ns{};
+    std::optional<std::uint64_t> cpu_queue_submit_ns{};
+    std::uint32_t sample_count_msaa{1U};
+    std::vector<WorkerCoreSample> worker_observations{};
 };
 
 struct CpuWorkloadOps {
@@ -67,6 +83,12 @@ struct CpuWorkloadOps {
                                  const std::atomic<bool>& cancel_flag)> run_slice{};
     std::function<ValidationReport(const PreparedWorkload& state, const SliceExecution& exec)> validate{};
     std::function<std::uint64_t(PreparedWorkload& state)> run_control_slice{};
+    std::function<bool(PreparedWorkload& state,
+                       const std::vector<std::int32_t>& target_cores,
+                       const std::function<void(std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&)>& worker_pin_fn,
+                       const std::function<std::optional<std::uint32_t>()>& observe_cpu_fn,
+                       std::vector<WorkerCoreSample>* setup_observations_out,
+                       std::string& error_out)> setup_workers{};
 };
 
 /// Builds the P0 CPU workload suite for the requested profile and permitted core list.

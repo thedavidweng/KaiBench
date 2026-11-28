@@ -8,7 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -32,11 +35,16 @@ void noop_pin(std::int32_t target_core,
     pin_ok = true;
 }
 
-KB_TEST(sha256_matches_nist_abc_vector) {
+KB_TEST(sha256_matches_nist_abc_and_multiblock_vectors) {
     const std::string msg = "abc";
     const std::string digest =
         sha256_hex(reinterpret_cast<const std::uint8_t*>(msg.data()), msg.size());
     KB_EXPECT_EQ(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    const std::string multi = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    const std::string multi_digest =
+        sha256_hex(reinterpret_cast<const std::uint8_t*>(multi.data()), multi.size());
+    KB_EXPECT_EQ(multi_digest, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 }
 
 KB_TEST(quick_and_standard_profiles_meet_warmup_sample_floors_and_bounded_slice) {
@@ -68,15 +76,27 @@ KB_TEST(quick_and_standard_profiles_meet_warmup_sample_floors_and_bounded_slice)
         }
         if (w.spec.test_id == "cpu.int.mt.max") {
             KB_EXPECT_EQ(w.spec.unit, "GOPS");
+            KB_EXPECT_EQ(w.spec.workload_mode, "max_permitted_cores");
+            KB_EXPECT_EQ(w.spec.scaling_group, "");
         }
         if (w.spec.test_id == "cpu.fp32.single") saw_fp32 = true;
         if (w.spec.test_id == "cpu.fp64.single") saw_fp64 = true;
         if (w.spec.test_id == "cpu.neon.single") saw_neon = true;
         if (w.spec.test_id == "cpu.sha256.single") saw_sha256 = true;
-        if (w.spec.test_id == "cpu.zstd.compress.single") saw_zstd_c = true;
+        if (w.spec.test_id == "cpu.zstd.compress.single") {
+            saw_zstd_c = true;
+            KB_EXPECT_TRUE(w.spec.required_bytes > 1024ULL * 1024ULL);
+        }
         if (w.spec.test_id == "cpu.zstd.decompress.single") saw_zstd_d = true;
-        if (w.spec.test_id == "cpu.matmul.single") saw_matmul = true;
-        if (w.spec.test_id == "cpu.neon.mt.4t") saw_mt_4t = true;
+        if (w.spec.test_id == "cpu.matmul.single") {
+            saw_matmul = true;
+            KB_EXPECT_EQ(w.spec.backend, "blocked_fp32");
+        }
+        if (w.spec.test_id == "cpu.neon.mt.4t") {
+            saw_mt_4t = true;
+            KB_EXPECT_EQ(w.spec.workload_mode, "fixed_per_worker");
+            KB_EXPECT_EQ(w.spec.scaling_group, "cpu.neon.mt.fixed_per_worker");
+        }
     }
     KB_EXPECT_TRUE(saw_int && saw_fp32 && saw_fp64 && saw_neon && saw_sha256 &&
                    saw_zstd_c && saw_zstd_d && saw_matmul && saw_mt_4t);
@@ -164,6 +184,95 @@ KB_TEST(multithreaded_cancel_does_not_deadlock_on_barrier) {
         const auto exec = slice.get();
         KB_EXPECT_FALSE(exec.ok);
         KB_EXPECT_EQ(exec.error_reason, "Cancelled");
+    }
+}
+
+KB_TEST(persistent_mt_workers_exclude_pinning_from_slices_and_capture_per_worker_cores) {
+    const std::vector<std::int32_t> cores = {0, 2, 4};
+    const auto quick_suite = build_p0_cpu_suite(RunProfile::Quick, cores);
+
+    const CpuWorkloadOps* mt_3t = nullptr;
+    for (const auto& w : quick_suite) {
+        if (w.spec.test_id == "cpu.neon.mt.3t") {
+            mt_3t = &w;
+            break;
+        }
+    }
+    KB_EXPECT_TRUE(mt_3t != nullptr);
+    KB_EXPECT_TRUE(static_cast<bool>(mt_3t->setup_workers));
+
+    std::string prep_err;
+    auto prepared = mt_3t->prepare(prep_err);
+    KB_EXPECT_TRUE(prepared != nullptr);
+
+    std::atomic<std::uint32_t> pin_calls{0};
+    std::mutex tid_mtx;
+    std::set<std::thread::id> setup_tids;
+    std::set<std::thread::id> slice_tids;
+    const auto tracking_pin = [&](std::int32_t target_core, std::uint32_t& before_cpu,
+                                  std::uint32_t& after_cpu, bool& pin_ok, StructuredError& err) {
+        ++pin_calls;
+        {
+            std::lock_guard<std::mutex> lk(tid_mtx);
+            setup_tids.insert(std::this_thread::get_id());
+        }
+        noop_pin(target_core, before_cpu, after_cpu, pin_ok, err);
+    };
+    std::atomic<std::uint32_t> obs_calls{0};
+    const auto observe_with_migration = [&]() -> std::optional<std::uint32_t> {
+        {
+            std::lock_guard<std::mutex> lk(tid_mtx);
+            slice_tids.insert(std::this_thread::get_id());
+        }
+        const std::uint32_t seq = obs_calls.fetch_add(1U, std::memory_order_relaxed);
+        // Simulate migration between before and after observations on worker threads
+        return seq % 2U == 0U ? 0U : 5U;
+    };
+
+    std::vector<WorkerCoreSample> setup_obs;
+    std::string setup_err;
+    KB_EXPECT_TRUE(mt_3t->setup_workers(*prepared, cores, tracking_pin, observe_with_migration, &setup_obs, setup_err));
+    KB_EXPECT_EQ(pin_calls.load(), 3U);
+    KB_EXPECT_EQ(setup_obs.size(), 3U);
+    KB_EXPECT_EQ(setup_tids.size(), 3U);
+
+    // Run 2 slices: pin_fn must NOT be called again, and same persistent worker threads execute
+    std::atomic<bool> cancel{false};
+    for (int s = 0; s < 2; ++s) {
+        slice_tids.clear();
+        const SliceExecution exec = mt_3t->run_slice(*prepared, cores, tracking_pin, cancel);
+        KB_EXPECT_TRUE(exec.ok);
+        KB_EXPECT_EQ(pin_calls.load(), 3U);  // Zero pin calls inside timed slices
+        KB_EXPECT_EQ(exec.worker_observations.size(), 3U);
+        KB_EXPECT_EQ(slice_tids, setup_tids);
+        bool any_migrated = false;
+        for (const auto& obs : exec.worker_observations) {
+            KB_EXPECT_TRUE(obs.pin_requested);
+            KB_EXPECT_TRUE(obs.pin_succeeded);
+            KB_EXPECT_TRUE(obs.observed_core_before.has_value());
+            KB_EXPECT_TRUE(obs.observed_core_after.has_value());
+            if (obs.migrated) {
+                any_migrated = true;
+            }
+        }
+        KB_EXPECT_TRUE(any_migrated);
+    }
+
+    // Empty target_cores must never fabricate core IDs
+    auto prepared_empty = mt_3t->prepare(prep_err);
+    KB_EXPECT_TRUE(prepared_empty != nullptr);
+    std::atomic<std::uint32_t> empty_pin_calls{0};
+    const auto empty_pin = [&](std::int32_t, std::uint32_t&, std::uint32_t&, bool&, StructuredError&) {
+        ++empty_pin_calls;
+    };
+    const SliceExecution exec_empty = mt_3t->run_slice(*prepared_empty, {}, empty_pin, cancel);
+    KB_EXPECT_TRUE(exec_empty.ok);
+    KB_EXPECT_EQ(empty_pin_calls.load(), 0U);
+    KB_EXPECT_EQ(exec_empty.worker_observations.size(), 3U);
+    for (const auto& obs : exec_empty.worker_observations) {
+        KB_EXPECT_FALSE(obs.pin_requested);
+        KB_EXPECT_FALSE(obs.pin_succeeded);
+        KB_EXPECT_FALSE(obs.target_core.has_value());
     }
 }
 

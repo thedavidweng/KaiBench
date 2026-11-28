@@ -107,10 +107,14 @@ KB_TEST(aggregate_samples_odd_and_even_median_and_cv) {
     KB_EXPECT_EQ(*agg_even.median_duration_ns, 250ULL);
 }
 
-KB_TEST(aggregate_samples_ignores_non_finite_and_handles_empty) {
+KB_TEST(aggregate_samples_ignores_non_finite_nonpositive_and_invalid_calibrated) {
     const std::vector<SampleRecord> bad = {
         {100, std::numeric_limits<double>::quiet_NaN(), 0, 0},
         {100, std::numeric_limits<double>::infinity(), 0, 0},
+        {100, 0.0, 0, 0},
+        {100, -1.5, 0, 0},
+        {0, 12.0, 0, 0, 10000ULL, 10000ULL},
+        {500, 5.0, 0, 0, 10000ULL, 12000ULL},
         {0, std::nullopt, 0, 0},
     };
     const AggregatedMetrics empty_agg = aggregate_samples(bad, 100ULL, "flops", "GFLOP/s", 1U);
