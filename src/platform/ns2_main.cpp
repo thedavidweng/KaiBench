@@ -1,17 +1,22 @@
+#include "platform/system_probes.hpp"
+#include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 #include "ui/display_coexistence.hpp"
+#include "ui/renderer.hpp"
 
 #include <switch.h>
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
-#include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
 
 constexpr std::uint32_t kFbWidth = 1280;
 constexpr std::uint32_t kFbHeight = 720;
+constexpr std::uint32_t kProbeRefreshIntervalFrames = 60U;
 
 struct VulkanSpikeProbe {
     VkInstance instance{VK_NULL_HANDLE};
@@ -36,8 +41,7 @@ VulkanSpikeProbe run_offscreen_ouncevk_probe(kaibench::ui::CoexistenceCoordinato
     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create_info.pApplicationInfo = &app_info;
 
-    // P0 coexistence contract: create an offscreen-only VkInstance without
-    // VK_NN_vi_surface or swapchain presentation while Framebuffer owns Vi2Layer.
+    // P0 coexistence contract: offscreen-only VkInstance without VK_NN_vi_surface.
     probe.init_result = vkCreateInstance(&create_info, nullptr, &probe.instance);
     coord.begin_vulkan_offscreen(static_cast<std::int32_t>(probe.init_result));
 
@@ -55,40 +59,50 @@ VulkanSpikeProbe run_offscreen_ouncevk_probe(kaibench::ui::CoexistenceCoordinato
     return probe;
 }
 
-void draw_phase0_spike_frame(kaibench::ui::Canvas& canvas,
-                             const kaibench::ui::CoexistenceCoordinator& coord) {
-    using namespace kaibench::ui::palette;
-
-    canvas.clear(kCanvasBg);
-
-    // Header (48 logical units high)
-    canvas.fill_logical_rect(0, 0, 640, 48, kHeaderBg);
-    canvas.fill_logical_rect(0, 48, 640, 1, kDivider);
-
-    // Sidebar selection + vertical divider
-    canvas.fill_logical_rect(15, 60, 129, 27, kNavSelected);
-    canvas.fill_logical_rect(157, 61, 1, 256, kDivider);
-
-    // Launch-context strip + status dot (green when OunceVK offscreen initialized, amber otherwise)
-    canvas.fill_logical_rect(175, 112, 443, 34, kContextStrip);
-    const kaibench::ui::Color dot_color =
-        (coord.vulkan_state() == kaibench::ui::VulkanContextState::ActiveOffscreen)
-            ? kContextDotGreen
-            : kContextDotWarn;
-    canvas.fill_logical_rect(184, 125, 8, 8, dot_color);
-
-    // Three summary cards (141 x 76, 10-unit gaps)
-    for (std::int32_t i = 0; i < 3; ++i) {
-        const std::int32_t x = 175 + i * 151;
-        canvas.fill_logical_rect(x, 158, 141, 76, kCardBg);
-        canvas.draw_logical_border(x, 158, 141, 76, kCardBorder);
+std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
+                                     const HidAnalogStickState& left_stick,
+                                     std::uint32_t& prev_stick_mask) {
+    using namespace kaibench::ui::NavButton;
+    std::uint32_t nav = 0U;
+    if ((hid_buttons & HidNpadButton_Up) != 0ULL) {
+        nav |= Up;
+    }
+    if ((hid_buttons & HidNpadButton_Down) != 0ULL) {
+        nav |= Down;
+    }
+    if ((hid_buttons & HidNpadButton_Left) != 0ULL) {
+        nav |= Left;
+    }
+    if ((hid_buttons & HidNpadButton_Right) != 0ULL) {
+        nav |= Right;
+    }
+    if ((hid_buttons & HidNpadButton_A) != 0ULL) {
+        nav |= A;
+    }
+    if ((hid_buttons & HidNpadButton_B) != 0ULL) {
+        nav |= B;
+    }
+    if ((hid_buttons & HidNpadButton_Plus) != 0ULL) {
+        nav |= Plus;
     }
 
-    // Primary CTA bar
-    canvas.fill_logical_rect(175, 246, 443, 39, kCtaBg);
+    const std::uint32_t stick_mask =
+        kaibench::ui::translate_left_stick(left_stick.x, left_stick.y);
+    nav |= (stick_mask & ~prev_stick_mask);
+    prev_stick_mask = stick_mask;
+    return nav;
+}
 
-    // Footer divider
-    canvas.fill_logical_rect(0, 323, 640, 1, kDivider);
+kaibench::platform::SystemProbeSnapshot refresh_probes(const VulkanSpikeProbe& vk_probe) {
+    const std::string dev_name =
+        vk_probe.has_device_props ? std::string(vk_probe.primary_props.deviceName) : std::string{};
+    return kaibench::platform::collect_system_probes(
+        vk_probe.init_result == VK_SUCCESS,
+        static_cast<std::int32_t>(vk_probe.init_result),
+        vk_probe.device_count,
+        vk_probe.has_device_props ? vk_probe.primary_props.apiVersion : 0U,
+        vk_probe.has_device_props ? vk_probe.primary_props.driverVersion : 0U,
+        dev_name);
 }
 
 }  // namespace
@@ -100,6 +114,13 @@ int main(int argc, char* argv[]) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad{};
     padInitializeDefault(&pad);
+    PadRepeater dpad_repeater{};
+    padRepeaterInitialize(&dpad_repeater, 15, 4);
+
+    const bool logical_touch_range =
+        R_SUCCEEDED(hidSetTouchScreenOutputRanges(kaibench::ui::Canvas::kLogicalWidth,
+                                                  kaibench::ui::Canvas::kLogicalHeight));
+    hidInitializeTouchScreen();
 
     kaibench::ui::CoexistenceCoordinator coord;
     NWindow* win = nwindowGetDefault();
@@ -113,24 +134,60 @@ int main(int argc, char* argv[]) {
     }
 
     VulkanSpikeProbe vk_probe = run_offscreen_ouncevk_probe(coord);
+    kaibench::platform::SystemProbeSnapshot probes = refresh_probes(vk_probe);
+    kaibench::ui::AppState app_state{};
+
+    std::uint32_t prev_stick_mask = 0U;
+    std::uint32_t frame_counter = 0U;
 
     while (appletMainLoop()) {
         padUpdate(&pad);
+        const std::uint64_t k_cur = padGetButtons(&pad);
         const std::uint64_t k_down = padGetButtonsDown(&pad);
-        if ((k_down & HidNpadButton_Plus) != 0ULL) {
+
+        constexpr std::uint64_t kDpadMask =
+            HidNpadButton_Up | HidNpadButton_Down | HidNpadButton_Left | HidNpadButton_Right;
+        padRepeaterUpdate(&dpad_repeater, k_cur & kDpadMask);
+        const std::uint64_t k_effective = k_down | padRepeaterGetButtons(&dpad_repeater);
+
+        const HidAnalogStickState left_stick = padGetStickPos(&pad, 0);
+        const std::uint32_t nav_buttons =
+            map_hid_buttons_to_nav(k_effective, left_stick, prev_stick_mask);
+        if (nav_buttons != 0U) {
+            app_state.apply_buttons(nav_buttons);
+        }
+
+        HidTouchScreenState touch_state{};
+        if (hidGetTouchScreenStates(&touch_state, 1) > 0 && touch_state.count > 0) {
+            const std::int32_t raw_x = static_cast<std::int32_t>(touch_state.touches[0].x);
+            const std::int32_t raw_y = static_cast<std::int32_t>(touch_state.touches[0].y);
+            const std::int32_t lx = logical_touch_range ? raw_x : (raw_x / 2);
+            const std::int32_t ly = logical_touch_range ? raw_y : (raw_y / 2);
+            app_state.apply_touch(kaibench::ui::TouchInput{true, lx, ly});
+        } else {
+            app_state.apply_touch(kaibench::ui::TouchInput{false, 0, 0});
+        }
+
+        if (app_state.should_exit) {
             break;
+        }
+
+        ++frame_counter;
+        if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
+            probes = refresh_probes(vk_probe);
         }
 
         if (fb_open && coord.can_present_ui()) {
             u32 stride_bytes = 0;
             void* fb_ptr = framebufferBegin(&fb, &stride_bytes);
             if (fb_ptr != nullptr && stride_bytes >= kFbWidth * sizeof(std::uint32_t)) {
-                const auto stride_pixels = static_cast<std::int32_t>(stride_bytes / sizeof(std::uint32_t));
+                const auto stride_pixels =
+                    static_cast<std::int32_t>(stride_bytes / sizeof(std::uint32_t));
                 kaibench::ui::Canvas canvas(static_cast<std::uint32_t*>(fb_ptr),
                                             static_cast<std::int32_t>(kFbWidth),
                                             static_cast<std::int32_t>(kFbHeight),
                                             stride_pixels);
-                draw_phase0_spike_frame(canvas, coord);
+                kaibench::ui::render_app_frame(canvas, app_state, probes);
             }
             framebufferEnd(&fb);
         }

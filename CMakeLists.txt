@@ -10,8 +10,12 @@ option(KAIBENCH_BUILD_TESTS "Build host unit tests" ON)
 option(KAIBENCH_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on host builds" OFF)
 
 add_library(kaibench_core STATIC
+    src/platform/system_probes.cpp
+    src/ui/app_state.cpp
     src/ui/canvas.cpp
     src/ui/display_coexistence.cpp
+    src/ui/font.cpp
+    src/ui/renderer.cpp
 )
 
 target_include_directories(kaibench_core PUBLIC
@@ -30,6 +34,11 @@ if(NINTENDO_SWITCH2)
 
     add_executable(KaiBench
         src/platform/ns2_main.cpp
+        src/platform/ns2_probes.cpp
+    )
+
+    target_include_directories(KaiBench PRIVATE
+        "/opt/devkitpro/portlibs/switch2/include"
     )
 
     target_link_libraries(KaiBench PRIVATE
@@ -87,5 +96,41 @@ else()
             -Werror=return-type
         )
         add_test(NAME canvas_tests COMMAND kaibench_canvas_tests)
+
+        add_executable(kaibench_probes_tests
+            tests/probes_tests.cpp
+        )
+        target_link_libraries(kaibench_probes_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_probes_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME probes_tests COMMAND kaibench_probes_tests)
+
+        add_executable(kaibench_navigation_tests
+            tests/navigation_tests.cpp
+        )
+        target_link_libraries(kaibench_navigation_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_navigation_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME navigation_tests COMMAND kaibench_navigation_tests)
+
+        add_executable(kaibench_renderer_tests
+            tests/renderer_tests.cpp
+        )
+        target_link_libraries(kaibench_renderer_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_renderer_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME renderer_tests COMMAND kaibench_renderer_tests)
     endif()
 endif()
