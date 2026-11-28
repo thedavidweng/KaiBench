@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -242,6 +243,82 @@ KB_TEST(selects_graphics_queue_family_and_validates_graphics_timestamps_independ
 
     KB_EXPECT_EQ(rep.selected_graphics_queue_family, std::optional<std::uint32_t>(0U));
     KB_EXPECT_EQ(rep.graphics_timestamp_valid_bits, 0U);
+    KB_EXPECT_FALSE(rep.graphics_timestamps_supported);
+    KB_EXPECT_EQ(rep.graphics_recommended_timing_method, "wall_clock_fence");
+}
+
+KB_TEST(timestamp_delta_masks_valid_bits_handles_wraparound_and_scales_period) {
+    // 32-bit timestamp counter with upper garbage bits + wraparound (0xFFFFFFF0 -> 0x00000010 = 32 ticks)
+    {
+        const std::uint64_t raw_start = 0xDEAD0000FFFFFFF0ULL;
+        const std::uint64_t raw_end = 0xBEEF000000000010ULL;
+        const auto ns = compute_vulkan_timestamp_delta_ns(raw_start, raw_end, 32U, 1000.0f);
+        KB_EXPECT_EQ(ns, std::optional<std::uint64_t>(32000ULL));
+    }
+
+    // 36-bit timestamp counter wraparound + fractional timestampPeriod
+    {
+        const std::uint64_t raw_start = 0xABC0000FFFFFFFF0ULL;
+        const std::uint64_t raw_end = 0x1230000000000010ULL;
+        const auto ns = compute_vulkan_timestamp_delta_ns(raw_start, raw_end, 36U, 16.276042f);
+        KB_EXPECT_EQ(ns, std::optional<std::uint64_t>(521ULL));
+    }
+
+    // 64-bit wraparound
+    {
+        const std::uint64_t raw_start = 0xFFFFFFFFFFFFFFF0ULL;
+        const std::uint64_t raw_end = 0x0000000000000010ULL;
+        const auto ns = compute_vulkan_timestamp_delta_ns(raw_start, raw_end, 64U, 2.0f);
+        KB_EXPECT_EQ(ns, std::optional<std::uint64_t>(64ULL));
+    }
+
+    // Masked values equal even when upper garbage bits differ -> nullopt (zero delta)
+    KB_EXPECT_FALSE(
+        compute_vulkan_timestamp_delta_ns(0x1111000000001234ULL, 0x2222000000001234ULL, 32U, 1.0f)
+            .has_value());
+
+    // Invalid bit widths & invalid timestampPeriod values -> nullopt
+    KB_EXPECT_FALSE(compute_vulkan_timestamp_delta_ns(10ULL, 20ULL, 0U, 1.0f).has_value());
+    KB_EXPECT_FALSE(compute_vulkan_timestamp_delta_ns(10ULL, 20ULL, 65U, 1.0f).has_value());
+    KB_EXPECT_FALSE(compute_vulkan_timestamp_delta_ns(10ULL, 20ULL, 64U, 0.0f).has_value());
+    KB_EXPECT_FALSE(compute_vulkan_timestamp_delta_ns(10ULL, 20ULL, 64U, -5.0f).has_value());
+    KB_EXPECT_FALSE(
+        compute_vulkan_timestamp_delta_ns(
+            10ULL, 20ULL, 64U, std::numeric_limits<float>::quiet_NaN())
+            .has_value());
+    KB_EXPECT_FALSE(
+        compute_vulkan_timestamp_delta_ns(
+            10ULL, 20ULL, 64U, std::numeric_limits<float>::infinity())
+            .has_value());
+}
+
+KB_TEST(probe_rejects_out_of_range_timestamp_valid_bits_per_queue_family) {
+    FakeVulkanProbeDriver driver = make_ns2_like_driver();
+    driver.queues.clear();
+
+    VulkanQueueFamilyInfo q_gfx{};
+    q_gfx.family_index = 0U;
+    q_gfx.queue_flags = 0x05U;
+    q_gfx.queue_count = 1U;
+    q_gfx.timestamp_valid_bits = 65U;  // invalid (> 64)
+    q_gfx.supports_graphics = true;
+    q_gfx.supports_transfer = true;
+    driver.queues.push_back(q_gfx);
+
+    VulkanQueueFamilyInfo q_cmp{};
+    q_cmp.family_index = 1U;
+    q_cmp.queue_flags = 0x02U;
+    q_cmp.queue_count = 1U;
+    q_cmp.timestamp_valid_bits = 36U;  // valid 36-bit counter
+    q_cmp.supports_compute = true;
+    driver.queues.push_back(q_cmp);
+
+    const VulkanCapabilityReport rep = probe_vulkan_capabilities(driver);
+    KB_EXPECT_TRUE(rep.available);
+    KB_EXPECT_TRUE(rep.timestamps_supported);
+    KB_EXPECT_EQ(rep.timestamp_valid_bits, 36U);
+    KB_EXPECT_EQ(rep.recommended_timing_method, "vk_timestamp");
+
     KB_EXPECT_FALSE(rep.graphics_timestamps_supported);
     KB_EXPECT_EQ(rep.graphics_recommended_timing_method, "wall_clock_fence");
 }

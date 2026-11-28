@@ -171,6 +171,20 @@ public:
 
 [[nodiscard]] const char* vulkan_device_type_label(VulkanDeviceType type) noexcept;
 
+/// Returns true iff queue_family has a nonzero queue count, 1 <= timestamp_valid_bits <= 64,
+/// and timestamp_period_ns is finite and strictly positive.
+[[nodiscard]] bool queue_family_supports_timestamps(const VulkanQueueFamilyInfo& queue_family,
+                                                   float timestamp_period_ns) noexcept;
+
+/// Computes elapsed GPU nanoseconds from two raw 64-bit timestamp query values,
+/// applying timestampValidBits masking, counter wraparound, and timestampPeriod scaling.
+/// Returns std::nullopt on invalid bit width, invalid period, zero delta, or overflow.
+[[nodiscard]] std::optional<std::uint64_t> compute_vulkan_timestamp_delta_ns(
+    std::uint64_t raw_start,
+    std::uint64_t raw_end,
+    std::uint32_t timestamp_valid_bits,
+    float timestamp_period_ns) noexcept;
+
 /// Runs a read-only offscreen Vulkan capability probe through the supplied driver seam.
 [[nodiscard]] VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
                                                              bool retain_instance = false);
