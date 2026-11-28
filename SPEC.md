@@ -1,0 +1,230 @@
+# KaiBench — Nintendo Switch 2 performance benchmark and diagnostics
+
+Status: proposed, ready for agent implementation planning. Scope: standalone NRO, NS2-first. Design reference: `design/overview.svg` (editable), `design/overview.png` (1280 × 720). This spec follows [to-spec](https://github.com/mattpocock/skills/blob/main/skills/engineering/to-spec/SKILL.md). Requirements are authoritative; suggested implementation choices may change with evidence. No project repository or issue tracker was supplied.
+
+## Problem Statement
+
+Switch 2 homebrew users and developers cannot reliably tell what resources their application actually receives, how much performance it delivers, or whether a change in launcher, operating mode, firmware, SDK or graphics stack is responsible for a regression. In particular, kaiHEN's upstream native-title launch path and okaihen's Switch 1 compatibility-title launch path may run the same NRO under different process policies. Published silicon specifications are not measurements of a running application. A successful launch does not establish equivalent memory, CPU affinity, GPU access or performance. Existing Switch 1 diagnostic and stress tools provide useful prior art but use graphics and system-service assumptions that must be verified on NS2. Developers need reproducible, portable results rather than screenshots, anecdotal FPS, or a synthetic score without methodology.
+
+## Solution
+
+Build KaiBench: an offline, standalone, controller-first benchmark and diagnostic NRO for Nintendo Switch 2, inspired by Geekbench, 3DMark and AIDA64 but with original, transparent workloads and scoring. Start with read-only probes and repeatable CPU, memory and Vulkan tests. Make launch-context comparison a first-class feature: run the exact same NRO from NS1 and NS2 title contexts, save independent reports and compare like-for-like metrics. Show an understated, dark, two-pane dashboard with explicit status, progress and results. GPU workload geometry is purely technical, not a cinematic demonstration; the approved dashboard is the visual direction for every page. Preserve extensibility for storage, sustained performance, capability diagnostics and eventual NS1-native builds, without making them blockers for the first useful release.
+
+## User Stories
+
+1. As a player, I want to launch KaiBench directly from hbmenu, so that I need no installer or background service.
+2. As a player, I want one prominent Run Full Benchmark action, so that I can obtain meaningful results without configuration.
+3. As a player, I want to see detected hardware and handheld/docked state, so that I know the test environment.
+4. As a developer, I want to see the actual Program ID and inferred launch context, so that I distinguish NS1 compatibility and NS2 native titles.
+5. As a developer, I want unknown launch contexts clearly labeled, so that heuristics are not mistaken for kernel facts.
+6. As a developer, I want process memory budget and current consumption separately, so that I know how much memory my app can actually use.
+7. As a developer, I want the NRO heap capacity and current allocator usage distinguished from process limits, so that I do not confuse virtual space and available RAM.
+8. As a developer, I want allowed CPU core and thread-affinity masks, so that I can plan worker parallelism.
+9. As a developer, I want actual observed processor IDs, so that a declared mask can be verified against scheduling behavior.
+10. As a developer, I want single-threaded CPU tests, so that I can measure serial throughput.
+11. As a developer, I want multithreaded tests over every permitted thread count, so that I can characterize scaling rather than presume 3 or 6 cores.
+12. As a developer, I want integer, scalar floating point and NEON results, so that I can distinguish compute characteristics.
+13. As a developer, I want compression, decompression and image-decoding workloads, so that I can measure practical application workloads.
+14. As a developer, I want verified output for each workload, so that optimized-away or incorrect calculations never count as fast results.
+15. As a developer, I want read/write/copy bandwidth and dependent random-access latency, so that I understand memory bottlenecks.
+16. As a developer, I want a working-set-size latency curve, so that I can infer cache transitions without assuming cache sizes.
+17. As a developer, I want Vulkan API, driver, device, feature and extension information, so that I can establish available graphics capabilities.
+18. As a developer, I want GPU heap sizes, types and budget where supported, so that I can distinguish advertised capacity and actual budget on unified memory.
+19. As a developer, I want GPU compute throughput and buffer bandwidth, so that I can evaluate compute workloads independently of graphics.
+20. As a developer, I want fixed-resolution offscreen graphics tests, so that refresh rate and display resolution do not determine the score.
+21. As a developer, I want separate onscreen frame-pacing measurements, so that I can diagnose presentation bottlenecks.
+22. As a developer, I want GPU timestamps where supported and a labeled completion-time fallback, so that submission time is not reported as GPU execution time.
+23. As a player, I want a restrained progress page with cancellation, so that the experience stays understandable without an elaborate 3D demo.
+24. As a player, I want controller and touch navigation, so that the interface feels appropriate on a console.
+25. As a player, I want readable text and clear focus indicators in handheld and docked mode, so that I can navigate without guessing.
+26. As a player, I want missing tests to show an em dash or a reason, so that nonexistent scores are never presented as zero.
+27. As a developer, I want every failed or unsupported query to retain its Result/VkResult, so that I can investigate missing capabilities.
+28. As a developer, I want supported temperature, CPU/GPU/EMC clock and performance-mode readings, so that I can identify possible throttling or policy differences.
+29. As a developer, I want reported/requested clocks distinguished from measured throughput, so that telemetry is not misrepresented as instantaneous hardware frequency.
+30. As a player, I want individual suites and a quick profile, so that I can retest a single subsystem.
+31. As a player, I want standard profile history, so that my past results survive a reboot.
+32. As a developer, I want to compare the same binary launched from different title contexts, so that I can isolate the effect of the launch environment.
+33. As a developer, I want benchmark and build version, profile, firmware, driver and operating mode in every report, so that comparisons are auditable.
+34. As a developer, I want nonmatching workload or timing definitions marked incomparable, so that percentages are not misleading.
+35. As a developer, I want raw measurements and sample distributions, so that I can inspect variance and reproduce conclusions.
+36. As a player, I want independent CPU, graphics, compute and memory scores once a real reference exists, so that the strengths of each subsystem remain visible.
+37. As a developer, I want versioned reference results and weights, so that a score remains reproducible across builds.
+38. As a player, I want all data stored locally, so that a benchmark does not collect personal information.
+39. As a developer, I want machine-readable JSON reports and a stable schema, so that automation can compare runs without OCR.
+40. As a developer, I want a desktop comparison utility, so that I can integrate results into performance regression workflows.
+41. As a developer, I want optional argument-driven runs where hbloader supports them, so that an external test harness can launch repeatable tests.
+42. As a player, I want a non-destructive SD benchmark with verified data, so that I can evaluate storage without risking saves.
+43. As a developer, I want SD cache effects explicitly labeled, so that filesystem-cache speed is not mistaken for media speed.
+44. As a player, I want opt-in bounded sustained-load tests with a clear stop action, so that I can measure thermal stability without changing system settings.
+45. As a developer, I want unsupported sensors to disable unsafe assumptions, so that a stress test never implies thermal monitoring that does not exist.
+46. As a developer, I want JIT and video-decoder capability probes separately from benchmark scores, so that unavailable APIs are not conflated with low performance.
+47. As a maintainer, I want standard devkit packaging, reproducible builds, release artifacts and small dependencies, so that maintenance remains sustainable.
+48. As a maintainer, I want third-party licensing and provenance recorded, so that reuse remains legally distributable.
+49. As a maintainer, I want platform-specific behavior behind narrow boundaries, so that NS1-native support can be considered later without a rewrite.
+50. As a player, I want an optional shareable results image later, so that I can share real results without revealing personal information.
+
+## Implementation Decisions
+
+### Product contract and scope
+
+- Product name KaiBench; release artifact `KaiBench.nro`. Independent homebrew project, not an official Nintendo/ouncebrew product. NS2 via kaiHEN and compatible forks is the initial target. Do not implement or bundle exploit acquisition, game redirection, donor generation, or CFW installation; KaiBench runs inside an already established environment.
+- Initial release (P0): Overview, CPU, GPU, Memory, History, System Info; a standard profile, quick profile, individual suites, capability reporting, cancellation, JSON, local comparisons, and real NS1/NS2 context qualification. Storage and Stress Test remain in the approved navigation; if not implemented yet, show an honest unavailable/planned page, not inert UI or invented results. P1 adds storage, sustained tests, stable baseline/scoring, developer automation and optional JIT/video capability probes. P2 may add PNG sharing, NS1-native backend and a separate opt-in public database.
+- The same NS2 NRO should be tested in both launch contexts. An unsupported GPU path in one context is a meaningful capability result, not a reason to fake a score or require an NS1 binary. Report the limitation and pursue a supported fallback only as a separately identified benchmark. Never silently substitute CPU or a different graphics API for Vulkan.
+
+### Approved UI design — normative visual reference
+
+![Approved KaiBench Overview](design/overview.png)
+
+The first Overview mockup from the conversation is explicitly approved. The attached SVG is its editable reference; the PNG is the fixed visual target. The previous 3D city/scene mockup is rejected and must NOT be implemented as a product UI. Preserve the visual hierarchy, restrained colors, spacing and sidebar composition instead of reimagining the app as a gaming dashboard. The mockup depicts one example context, not a hard-coded hardware reading.
+
+- Logical canvas 640 × 360 (16:9), scaled to 1280 × 720 and supported output sizes with safe margins. Use an adaptive logical layout, not a screenshot embedded as a UI. Rounded outer corners are presentation-only; fullscreen app fills the viewport. Use the same approved composition at 1080p and other modes with appropriate scaling; adjust readable typography if needed, record deviations. Font: legible system or redistributable sans-serif; use tabular numeric figures for metric values if available.
+- Header 48 logical units high: KaiBench at x22, y30; version and device at right. Sidebar x15–144, divider x157; selected Overview at y60; CPU, GPU, Memory, Storage, Stress Test, History, System Info in that order, 28-unit row spacing. Main content starts x175, ends x618. Footer divider y323 with local-only status on left, controller hints on right.
+- Overview heading and context metadata, followed by a compact launch-context strip (x175 y112, 443 × 34), three equally sized score cards (141 × 76, 10-unit gaps; x175,326,477; y158), one prominent light Run Full Benchmark button (x175 y246, 443 × 39), and profile subtitle. The cards are Single-Core, Multi-Core, GPU Vulkan. Before valid scoring show an em dash and Not tested; after raw measurements but before a published baseline show a measured/score-pending state and expose real units in detail view. Never place an arbitrary raw value in a normalized score slot without labeling it.
+- Palette: canvas #101114, header #191b20, divider #303239, selected navigation #343842, context strip #262a32, card #1d2026, card border #30343b, primary text #f7f7f7, secondary #a9aeb9, tertiary #969eaa, CTA #f1f3f5 / #15171a. Context dot #79dda9 when positively identified; use text and neutral/warning indicators for unknown/unavailable. Status color must not be the only signal. Flat surfaces, subtle borders, small 5–6-unit radius. No gradients, neon, glassmorphism, glowing gauges, gratuitous animations, oversized charts or decorative 3D scenes.
+- Detail pages use the same shell; display summary, compact metric rows, units, result status and optional simple line/bar charts only where useful (CPU scaling, memory latency, history, sustained frame times). GPU page displays test name, progress, current FPS or execution time, capability flags and results; the measured rendering target can be offscreen. No cinematic camera, procedural city, scenic assets or branding animation. Onscreen workload view, if necessary for presentation measurements, is a simple technical scene with minimal overlay; keep results UI visually consistent.
+- D-pad/left stick navigate; A selects/starts; B backs out or cancels with safe cleanup; + exits from idle or after cancellation. Touch provides equivalent navigation and controls. Keep active navigation selection distinct from keyboard/controller focus; first run focus is predictable and visible. Footer hints reflect current actions. History supports selecting two runs and comparison; no destructive overwrite. Handle layout clipping, long title names, missing telemetry, partial runs, and disconnected controllers. Avoid incidental UI GPU/CPU load while timing. During measurement, freeze/reduce redraw and telemetry sampling as needed; progress updates occur outside timed intervals or through a separately disclosed non-interfering path.
+
+### Architecture and stack
+
+- Prefer modern C++ (C++20 if toolchain supports it), CMake with official ounce-devkit toolchain or standard devkit Makefile if simpler. Use libounce for platform calls, libkaihen only where needed, OunceVK for Vulkan, and a thin SDL2/native graphics UI path. Choose one UI renderer after a bring-up spike; avoid competing UI frameworks or game engines. Prefer mature compatible libraries, minimal dependencies and a single canonical build. Reuse existing algorithms and infrastructure when license, correctness and NS2 compatibility permit; do not blindly fork a NS1 application's graphics or system assumptions.
+- Modules: application/navigation, UI, benchmark runner, CPU, memory, GPU, platform/capabilities, telemetry, report/history, comparison, scoring; optional storage and sustained suites. Keep the benchmark runner independent of UI and persistence; all workloads produce typed measurements. One platform boundary supplies capabilities and telemetry; one GPU backend owns Vulkan resources. Use the highest useful test seams: public runner with deterministic fake workload/platform data, report/comparison API, and actual app rendering/interaction. No sprawling mock interfaces.
+- Prefer offline precompiled SPIR-V; pin shader compiler, build flags and shader digests; use actual SDK packages and record resolved versions/commit IDs. Build reproducibly in official devkit-compatible CI, no forced clock changes, no system patches, no root-required dependencies. Keep release install consistent with hbmenu: `sdmc:/switch/KaiBench/KaiBench.nro`; app-owned writable configuration/results under `sdmc:/config/KaiBench/`. Confirm current hbmenu conventions against upstream during bring-up; these are installation/data contracts, not source layout mandates.
+
+### Launch context and hardware probes
+
+The established source evidence: [okaihen HEN documentation](https://github.com/HerXayah/okaihen/blob/main/hen/README.md), [game title classification](https://github.com/HerXayah/okaihen/blob/main/hen/source/game_title.hpp), [upstream PR #18](https://github.com/ouncebrew/kaihen/pull/18) and [PR #19](https://github.com/ouncebrew/kaihen/pull/19) describe compatibility-title launches retaining the launched title's Program ID and `main.npdm` policy. This does not establish exact CPU core counts, memory budget, GPU clock or driver availability. Native/compatibility results must be measured; donor origin is not a proxy for launch policy.
+
+| Probe | Candidate interface / evidence |
+|---|---|
+| Current process Program ID | `svcGetInfo`, `InfoType_ProgramId`; classify verified application ID ranges 0x01/0x04 with explicit unknown fallback |
+| Core affinity | `InfoType_CoreMask`, `svcGetThreadCoreMask`, `svcGetCurrentProcessorNumber`; verify worker affinity and actual observed cores |
+| Process memory | `InfoType_TotalMemorySize`, `InfoType_UsedMemorySize`, optional non-system variants; query resource-limit values separately |
+| Address space / heap | `InfoType_AddressSpaceSize`, heap region size, `envGetHeapOverrideSize`, allocator statistics when supported; distinguish region capacity, mapped/allocated heap, and available budget |
+| Monotonic timing | `armGetSystemTick`, `armGetSystemTickFreq` with frequency and conversion checked |
+| Clocks | `clkrstGetClockRate`, optional `pcvGetClockRate` if compatible; label source and semantics, not inferred actual clocks |
+| Power mode | `apmGetPerformanceMode`, operation mode API if verified, distinguish handheld/docked from performance configuration |
+| Temperature | `tsGetTemperatureMilliC` or supported equivalent; identify sensor/location and sampling intervals |
+| Vulkan features | physical device properties/features, queue families, memory types/heaps, memory budget extension if supported, supported extensions, timestamp validity and period |
+| Firmware / HEN / build | verified system API, kaiHEN protocol/status where available, compiled-in SDK and workload provenance; unknown when not observable |
+| JIT and video decode | P1 capability checks only using documented APIs, optional bounded verified sample; no score unless dedicated workload is defined |
+
+Header declarations in libounce were inspected for SVC, clock, temperature and APM interfaces; NS2 implementation behavior and service reachability have not been qualified on hardware. Every probe is individually guarded and returns a status, source, value/unit when valid, and error details when applicable. Optional probes fail locally without crashing or blocking unrelated suites. Avoid sweeping mutating service calls. No private identifiers, console serials, account IDs, game content dumps or device fingerprint collection.
+
+### Benchmark engine and measurement protocol
+
+- State model: idle → preflight → warmup → measure → validate → persist → completed; cancel/error paths unwind and record a partial result. One active benchmark per process, bounded allocation and runtime, explicit progress, stable test IDs, cooperative cancellation and resource cleanup. GPU work must be bounded per submission; use bounded fence waits, handle device lost and stop further GPU tests where necessary. No fake success on timeout. UI reports cancelled, unsupported, invalid or failed as distinct outcomes.
+- Profiles: quick (short diagnostic), standard (fixed workload definitions for comparable runs), individual suites; sustained is separate opt-in. Proposed standard uses fixed deterministic datasets and seeds, a warmup followed by at least three timed samples per workload and correctness verification, with a target of a few minutes total. Calibrate iteration counts and bounded buffer sizes on actual hardware before freezing workload version; do not silently reduce workload complexity in low-resource contexts. Adaptive batch counts are permitted only with documented equivalent work and recorded counts. Where insufficient resources prevent the same workload, mark unavailable or use a separately versioned smaller profile.
+- Monotonic wall-clock intervals and actual completed work; allocate, generate input, initialize pipelines and warm caches outside timed windows unless a test explicitly measures setup. Validate outputs after measurement; protect against dead-code elimination using observable checksums and reference outputs. Pin compiler optimization/ISA flags for a workload version; avoid unsafe math flags changing semantics without disclosure. Record raw samples, median, dispersion/CV, duration, work count and units. Use median for comparable throughput and explicitly define latency percentiles. Do not discard outliers unless a versioned methodology predefines the reason and records them. Report environment changes (mode switch, sleep/resume, unexpected background activity if observable) and invalidate affected comparisons. Default UI does not render animated workload overlays during timed intervals.
+
+### CPU suite
+
+- P0: deterministic integer and scalar FP32/FP64 throughput, NEON SIMD, SHA-256, Zstandard compression/decompression, matrix multiplication and thread scaling; prioritize a small stable subset before expanding. P1 candidates: JPEG decode via libjpeg-turbo, CPU ray tracing, synchronization latency. Avoid duplicate tests unless they reveal distinct behavior. Use fixed datasets and workload-level correctness checks, lossless round-trip for compression, reference digest for hashing, tolerance rules for FP.
+- Single-thread and multithread runs for parallelizable workloads, with worker counts from 1 to actual permitted logical cores, no hard-coded generations. Use start barrier, affinity where supported, independent inputs or disjoint output buffers, deterministic reduction. Record requested versus effective affinity, observed cores and worker counts; report inability to pin. Parallel throughput is aggregate completed work / elapsed time, scaling is ratio to single-thread. Distinguish fixed-size and fixed-per-worker workload definitions; never compare them as one test.
+
+### Memory suite
+
+- P0 sequential read/write/copy, dependent randomized pointer chase, working-set sweep, bounded heap capability and process resource inventory. Use sizes spanning cache and main-memory regimes, fixed alignment and deterministic seed, data dependencies preventing prefetch from trivially invalidating random access. Allocate within a documented conservative cap based on available allocator/process budget, leave safety headroom, never intentionally exhaust the console. Record working set, transfer accounting (e.g. copy payload bytes versus bus traffic), threads and memory access pattern. Separate cached and large-working-set measurements. Report observed cache transitions as inference, not exact hardware specifications. P1: CPU/GPU concurrent bandwidth and resource-budget experiments, only with bounded allocations and clear accounting.
+
+### GPU suite
+
+- P0 Vulkan capability probe, device/queue initialization, offscreen fixed-resolution graphics, compute FP32 and GPU buffer throughput. Graphics progression: geometry throughput, fill-rate, texture sampling, simple lighting/PBR workload, draw-call submission overhead as a separate CPU-side metric. Compute: arithmetic and bandwidth kernels; FP16 only when feature and arithmetic path are verified; validate output against reference data/tolerance. Optional particles, onscreen frame pacing and richer fixed workloads later. Ray tracing capability probe only initially; no promise that hardware or driver exposes it.
+- Standard offscreen render target: proposed 1920 × 1080; quick may use 1280 × 720 and optional 4K is distinct. Freeze resolution, sample count, color/depth formats, shader code, primitive counts, texture settings, precision, render passes and command/batch structure per workload. Offscreen must not depend on display presentation or VSync. Use an elementary reproducible technical workload, not a complex 3D scene shown for entertainment.
+- Time GPU execution with supported timestamp queries, respecting timestampValidBits and timestampPeriod; wait for completion and read valid results. If not available, use wall-clock submit-to-fence completion and label it end-to-end, not GPU-only; treat timing methods as separate comparability groups. Validate rendering by deterministic readback/checksums or specified tolerances outside timing, with clear failure handling. GPU tests must not silently measure no-op shaders, unexecuted commands, or UI performance. Collect actual completed frames, mean throughput, median/p95/p99 frame intervals as applicable; separate CPU submission, GPU execution, and presentation metrics. Unified memory is not discrete VRAM; heap capacity, budget and allocation are distinct.
+
+### Storage and sustained workloads (P1)
+
+- Storage: app-owned temporary file only, explicit opt-in for writes, bounded size/write volume and free-space preflight; sequential and random 4 KiB read/write, IOPS, latency, data-integrity verification. Record sync/cache semantics and distinguish buffered results from verified uncached I/O; do not claim direct media throughput when cache cannot be bypassed. Remove only app-owned test files; recover interrupted runs conservatively. No raw-device, NAND, save or installed-game writes.
+- Sustained: optional 5/10/20-minute presets, separately identified CPU/GPU/mixed workloads, sample throughput/temperature/clock if accessible. Show stable summary and time-series, no claim of guaranteed safety. Conservative bounded runtime, user cancellation, stop on thermal/system warnings, temperature threshold only if sensor/units and safe policy are validated. If reliable thermal observations are unavailable, disable long/high-load stress by default and explain why. No overclock, undervolt, fan control, thermal bypass, resource-limit changes, or privileged tuning. No unattended indefinite stress.
+
+### Results, comparison and scoring
+
+- Versioned JSON contract includes schema version, suite/workload version, profile, run ID/time, build/SDK provenance, detected hardware and launch context with evidence, Program ID, OS/CFW/driver when obtainable, operation/performance mode, resource probes, dataset/shader fingerprints, test statuses, timing method, units, raw samples, summary metrics, errors, cancellation and environmental changes. Null and explicit statuses for unknown values; never serialize NaN/Infinity as JSON numbers. Store observations and inferences separately. Use atomic temporary-file-then-rename where supported, no destructive overwrite, partial results clearly identified and recoverable. JSON report is authoritative; CSV and share images are derived exports. No internet requirement, no account, no telemetry upload.
+- Compare runs by test ID, workload version, dataset, resolution, precision, backend, timing method, profile and measurement definition. Group compatible metrics; show raw A/B values and signed deltas plus B-normalized ratio when denominators are valid; reverse direction for lower-is-better latency, label it. Expose differing context, SDK, clocks and mode without automatically attributing cause. Distinguish intentional cross-context/mode comparisons from uncontrolled comparisons. A fixed-thread comparison and maximum-permitted-core comparison are distinct. Report unavailable or incomparable rather than manufacturing percentages. History filters and selection retain immutable results; clear-history is explicit, scoped to app-owned data.
+- Scores: only after a published real native NS2 baseline with fixed environment, suite version, required tests, units, normalization direction, weights and reference measurements. Category score = 1000 × weighted geometric mean of positive normalized ratios; throughput = measured/reference, latency = reference/measured. No reweighting on missing required tests. Independent Single-Core, Multi-Core, GPU Graphics, GPU Compute, Memory, optional Storage scores; no opaque overall score. No baseline = raw results with score pending. Score revisions versioned; no overwriting past baseline definitions. Illustrative design numbers are never included as actual data.
+- Desktop comparison utility (Python standard library unless a concrete need justifies dependency) consumes versioned JSON, produces human-readable and machine-readable comparisons; optional nonzero regression exit with configurable thresholds only for comparable workloads. P1 argument-driven run/probe/profile selection contingent on actual hbloader argument support; no mandatory network daemon. Support existing external automation through app-owned report files and existing FTP workflows, not bundled FTP or controller injection.
+
+### References and reuse research (required starting material)
+
+Before coding overlapping functionality, inspect the following repositories, their actual license files and dependencies, and document what can be reused, what needs a portability adapter, what should be reimplemented independently and why. Pin the chosen source revision; no requirement to vendor everything. The agent is free to select a better implementation after demonstrating equivalence and maintainability. Repository links are research inputs, not blanket endorsements or confirmed NS2 compatibility.
+
+| Reference | Required research / reuse opportunity |
+|---|---|
+| [ouncebrew/ounce-devkit](https://github.com/ouncebrew/ounce-devkit) | Primary build/packaging reference; examples of Vulkan, GLES and plugins; standard CMake/Makefile and devkitPro portlibs. |
+| [ouncebrew/libounce](https://github.com/ouncebrew/libounce) | Verify platform API implementation, SVC information, timers, clock/temperature/APM, HID and environment behavior against actual hardware. |
+| [ouncebrew/ouncevk](https://github.com/ouncebrew/ouncevk) | Vulkan/EGL/GLES backend named by ounce-devkit; source README retrieval was unsuccessful in earlier research; resolve current package/source documentation via devkit and examples before committing to features. |
+| [ouncebrew/kaihen](https://github.com/ouncebrew/kaihen) | Native launch semantics, libkaihen protocol/status/JIT, supported homebrew paths and lifecycle. |
+| [HerXayah/okaihen](https://github.com/HerXayah/okaihen) | NS1 launch path, resident HEN vs application process distinction; verify behavior without bundling CFW code. |
+| [ignotusbucius/kaihen-switch1-titles](https://github.com/ignotusbucius/kaihen-switch1-titles), [#18](https://github.com/ouncebrew/kaihen/pull/18), [#19](https://github.com/ouncebrew/kaihen/pull/19) | Hardware evidence and launch-context test setup. Do not distribute donor packages, game code or installation payloads. |
+| [switchbrew/libnx](https://github.com/switchbrew/libnx), [nx-hbmenu](https://github.com/switchbrew/nx-hbmenu), [nx-hbloader](https://github.com/switchbrew/nx-hbloader), [Switchbrew wiki](https://switchbrew.org/) | API ancestry and homebrew lifecycle/arguments/controls; NS1 behavior is reference only, not automatically NS2 behavior. |
+| [GGLinnk/nxdiag](https://github.com/GGLinnk/nxdiag) | Highest-priority prior art. Inspect CPU integer/FP/NEON, affinity/scaling, bandwidth/pointer latency, SVC/service result model, JSON export, background runner, host renderer and shared nxdisplaylib. Evaluate selective reuse; its deko3d backend and libnx assumptions are not an NS2 GPU solution. |
+| [NaGaa95/TegraBurn-NX](https://github.com/NaGaa95/TegraBurn-NX) | CPU/GPU compute, path-tracing, bandwidth, sustained tests and telemetry. Follow its upstream Stress-NX/MembenchNX, Memtester GPU and Furmark-NX credits where useful. Exclude sys-clk dependencies, clock modifiers, forwarder installer and HBL thread swapper. |
+| [vkmark/vkmark](https://github.com/vkmark/vkmark) | Vulkan graphics workload structure, scene and timing methods; port workload ideas/compatible code without desktop windowing stack. |
+| [nihui/vkpeak](https://github.com/nihui/vkpeak) | Compute throughput methodology, FP32/FP16 kernels and feature gating; validate operations counted and shader output. |
+| [STREAM](https://www.cs.virginia.edu/stream/) | Memory bandwidth methodology and traffic accounting. Respect naming/publication conditions; do not claim official STREAM compliance unless met. |
+| [ssvb/tinymembench](https://github.com/ssvb/tinymembench) | Cache/DRAM latency and bandwidth methodology; check ARM implementation and licensing. |
+| [facebook/zstd](https://github.com/facebook/zstd) | Mature compression library and reproducible practical dataset workload; prefer devkit portlib where available. |
+| [libjpeg-turbo/libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo) | Practical image decode/NEON workload, optional portlib; validate output. |
+| [eembc/coremark-pro](https://github.com/eembc/coremark-pro) | CPU methodology reference only unless license/publication conditions reviewed and accepted; no implicit official CoreMark claims. |
+| [XorTroll/Plutonium](https://github.com/XorTroll/Plutonium) | Optional console UI reference; only reuse if confirmed compatible and can faithfully reproduce approved visual design with low dependency burden. |
+| [Khronos Vulkan specification](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html) | Normative Vulkan timing, synchronization, query validity, feature checks and memory semantics. |
+
+Prefer official SDK guidance, and verify current stable/compatible versions at implementation time. Record exact versions, licenses, source revisions and any modifications in release provenance. No copying proprietary benchmark code, trademarks, assets, Nintendo game binaries or donor packages. Select project's license only after assessing planned reuse; until then treat unverified third-party code as reference only.
+
+## Testing Decisions
+
+Test externally observable behavior at the highest practical seam, not internal function-call choreography. Prior art: NX Diag's probe verdict/report structure and host renderer; kaiHEN's host tests for launch classification/donor layout demonstrate the value of deterministic host tests, not a reason to copy CFW test code. The essential host seams are the public runner, report/compare interface, and renderer/application interaction; hardware tests establish real capability/performance.
+
+- Host/CI: deterministic fixture workloads with known output and failures; timing conversion, sample aggregation, lower-is-better comparison, baseline formula, missing/zero/invalid inputs, schema and serialization round-trip, partial/cancel/error persistence, history sorting and compatibility checks. Simulated platform cases include NS1, NS2, unknown, low memory, unavailable services, permission errors, sparse core masks, missing Vulkan timestamps and device loss. Test outcomes, not private implementation details. Use actual toolchain cross-build, warning checks and lightweight static analysis; verify release archive contains correct NRO, licenses and metadata. Host tests do not claim NS2 support or benchmark accuracy.
+- Visual acceptance: capture Overview at 1280 × 720 using a deterministic fixture matching the reference and compare side by side with the supplied PNG; same sidebar order, header/footer, card layout, CTA, hierarchy and palette. Allow renderer/font rasterization differences and accessibility-related text scaling, but no unapproved structural redesign. Capture handheld/docked layouts, selection/focus, empty/unsupported/partial states, progress/cancel, details and comparison. Test controller navigation and touch, no clipping, no decorative 3D screen. Use host rendering if practical, otherwise actual capture card/screenshots. Store reference and generated screenshots with review notes; no mandatory pixel-perfect match across GPU/font backends.
+- On hardware: record device model, exact NRO checksum, launch title/Program ID, CFW build, firmware, SDK/driver versions, mode, power/thermal observations and run order. Use owned supported titles and an already installed homebrew environment. At minimum test (A) a known working 64-bit NS1 title such as Seedsow Demo and (B) NS2 native title; same binary, firmware, mode and settings. Repeat standard profile at least 3 times per context with consistent warmup/cooldown and interleaved order where feasible; compare raw resources, single-core, fixed-thread multi-core, maximum-core scaling, memory and Vulkan availability/performance. Then repeat handheld/docked when possible, separately. Record exact errors and skip reasons. Also test second NS1 title if available; do not imply all titles work from one example. Test native and compatible context on same fork first to avoid confounding launcher differences; compare different HEN builds as a separate experiment.
+- Performance acceptance: all required completed workloads verify correctness, meaningful nonzero work and monotonic elapsed time. Aim for CV ≤3% across standard CPU/GPU repeat runs under controlled conditions, as an investigation target rather than an automatic failure when hardware scheduling/thermal variability differs; report unstable data and methodology. No choosing best run to meet target. Confirm offscreen test can exceed display refresh and is not throttled by presentation; verify GPU timing semantics and no UI-induced contamination. Check missing capabilities do not prevent CPU/memory tests; cancelled runs never publish complete scores. Verify allocations remain bounded and no writes outside app-owned paths. Stress/thermal behavior requires separate opt-in hardware validation before release.
+- Release gate: P0 is not "hardware verified" until both launch contexts have a documented run outcome, successful supported CPU/memory tests and explicit GPU results or actual failure evidence; if NS1 Vulkan unavailable, mark limitation in README and release notes rather than fabricate compatibility. A validated Vulkan workload must run on NS2 native for P0 full benchmark release. Reports and capture evidence must accompany real hardware claims. If agent lacks console access, finish host work, generate a precise manual test checklist and mark hardware gates pending; never invent run results or silently waive requirements.
+
+## Out of Scope
+
+- Exploit acquisition, CFW development, title takeover, donor creation or sharing, game installation, piracy, online ban evasion and privileged resource escalation.
+- Overclocking, undervolting, fan settings, disabling thermal limits, modifying system files, NAND, saves, or OS configuration.
+- Porting proprietary Geekbench/3DMark, claiming their scores are comparable, or using their assets/branding.
+- Cinematic GPU benchmark presentation, elaborate 3D city scenes, decorative game-engine UI, large downloads or unnecessary dependencies.
+- Mandatory account/backend/cloud leaderboard, background daemon, collecting device serials or personal identifiers. Public leaderboard and share images are P2 only.
+- Guaranteed support for every firmware/title, 32-bit NS1 launch contexts, every Vulkan extension or video hardware feature. Native NS1 build is a future distinct target; don't promise cross-backend GPU score comparability.
+
+## Further Notes
+
+### Suggested ticket slicing and sequencing
+
+These are outcome-oriented work items, not rigid source file assignments. Create actual tracker issues from these only when a repository/issue tracker is available; apply `ready-for-agent` as instructed by to-spec if configured. Prefer vertical slices with real NRO output. Research unknowns early; record decisions in concise ADRs only where valuable. Do not turn this spec into a sprawling architecture or require every P1/P2 feature before P0.
+
+| ID | Priority | Deliverable and acceptance | Depends on |
+|---|---|---|---|
+| KB-001 | P0 | SDK/build spike, cross-build NRO, launch smoke test; standard CI/package | — |
+| KB-002 | P0 | Reference/ownership/license audit, selected reusable code and provenance, NS2 portability findings | — |
+| KB-003 | P0 | Read-only platform probe with launch context, resource limits, explicit errors; standalone probe report | 001, 002 |
+| KB-004 | P0 | Runner with deterministic timing/validation/cancellation, typed metrics, host fixtures | 001 |
+| KB-005 | P0 | CPU single/multicore, affinity and scaling, representative real workloads; verified output | 003, 004 |
+| KB-006 | P0 | Memory bandwidth/latency and bounded resource diagnostics, units and methodology | 003, 004 |
+| KB-007 | P0 | Vulkan device bring-up, feature/queue/memory/timing probe with failure handling | 001, 003 |
+| KB-008 | P0 | Fixed-resolution offscreen graphics, correctness and completion timing | 004, 007 |
+| KB-009 | P0 | Compute and bandwidth workload; feature-gated precision and output validation | 004, 007 |
+| KB-010 | P0 | Versioned JSON, atomic persistence, history, compatible comparison | 003, 004 |
+| KB-012 | P0 | Approved dashboard and detail/history UI, controller/touch, screenshot acceptance | 001, 004, 010 |
+| KB-011 | P0 | Same-binary NS1/native comparison and repeatability on hardware; documented limits | 005–010, 012 |
+| KB-013 | P1 | Real baseline, weights, score version and missing-test policy | 011 |
+| KB-014 | P1 | Bounded verified app-owned storage benchmark, cache semantics | 004, 010 |
+| KB-015 | P1 | Sustained test, safe opt-in, verified telemetry, cancellation | 008, 009, 011 |
+| KB-016 | P1 | Optional documented JIT/video capability checks and support report | 003 |
+| KB-017 | P1 | CLI/argument path if supported; desktop JSON comparison automation | 010 |
+| KB-018 | P2 | PNG score/result sharing with real values only | 012, 013 |
+| KB-019 | P2 | Separate NS1-native build, shared compatible CPU/memory workloads | 011 |
+| KB-020 | P2 | Optional public score database with independent privacy design | 013, 018 |
+
+### Agent delivery expectations
+
+- Maintain an accurate README with install/run instructions, supported launch contexts and observed limitations; separate user instructions, methodology, schema/reference and contributor/build docs using an appropriately lightweight Diátaxis structure. Keep AGENTS.md short and authoritative on benchmark invariants, actual SDK commands, test gates and non-destructive constraints. No redundant build/lint/tool configurations. Use standard dependency update workflows; pin released benchmark revisions even when adopting newer SDKs.
+- Implement the smallest credible vertical slice first: build/launch → probes → simple correct CPU/memory measurements → local report → approved UI → Vulkan offscreen → comparison. Research may run in parallel. The agent may choose compatible libraries and refine workload parameters based on measured evidence; document material deviations. Do not silently redesign the approved UI or turn suggested dependencies into a mandatory stack without verifying compatibility.
+- Keep a machine-readable release/provenance record, sample reports labeled fixtures, and manual hardware checklist. Each issue includes acceptance criteria and explicit host-vs-hardware status. Do not report hardware validation when only cross-build or emulator/host tests ran.
+- Open decisions: precise supported OunceVK APIs, NS1-context Vulkan behavior, actual resource budgets/core masks, sensor semantics, UI backend and reusable code licensing, calibrated standard workload sizes, actual scoring baseline. The approved visual direction and offline/non-destructive/measurement-integrity constraints are not open decisions.
+
+### Tracker handoff
+
+The skill expects an issue tracker and triage vocabulary. No KaiBench repository was found in the connected installation by name and no destination was supplied, so this is a portable spec rather than a published issue. In the target repo, run `/setup-matt-pocock-skills` if the tracker/labels are not configured, add the two design references alongside the spec, and publish the spec to the configured tracker with `ready-for-agent`. No repository or issue has been created as part of this handoff.
