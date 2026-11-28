@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="${KAIBENCH_NRO_BUILD_DIR:-build-ns2}"
+DIST_DIR="${KAIBENCH_DIST_DIR:-${ROOT_DIR}/dist}"
+VERSION="${KAIBENCH_VERSION:-0.1.0}"
+ARCHIVE_NAME="KaiBench-v${VERSION}-ns2.tar.gz"
+ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
+
+verify_archive() {
+    local archive="$1"
+    test -f "${archive}"
+    test -f "${archive}.sha256"
+
+    local listing
+    listing="$(tar -tzf "${archive}")"
+    for required in \
+        "sdmc/switch/KaiBench/KaiBench.nro" \
+        "README.md" \
+        "THIRD_PARTY_LICENSES.md" \
+        "provenance/dependencies.json" \
+        "provenance/release-status.json" \
+        "SHA256SUMS"
+    do
+        if ! printf '%s\n' "${listing}" | grep -qx "${required}"; then
+            echo "Error: missing required archive entry '${required}' in ${archive}" >&2
+            exit 1
+        fi
+    done
+
+    local tmp_verify
+    tmp_verify="$(mktemp -d)"
+    trap 'rm -rf "${tmp_verify}"' RETURN
+    tar -xzf "${archive}" -C "${tmp_verify}"
+
+    python3 - "${tmp_verify}" "${archive}" << 'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+archive = pathlib.Path(sys.argv[2])
+
+nro = root / "sdmc" / "switch" / "KaiBench" / "KaiBench.nro"
+nro_bytes = nro.read_bytes()
+if len(nro_bytes) < 0x18 or nro_bytes[0x10:0x14] != b"NRO0":
+    raise SystemExit(f"Invalid NRO magic in {nro}: expected NRO0 at offset 0x10")
+
+sums_path = root / "SHA256SUMS"
+for line in sums_path.read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    expected_hash, rel_path = line.split(None, 1)
+    rel_path = rel_path.lstrip("./")
+    actual_hash = hashlib.sha256((root / rel_path).read_bytes()).hexdigest()
+    if actual_hash != expected_hash:
+        raise SystemExit(f"SHA256 mismatch for {rel_path}: {actual_hash} != {expected_hash}")
+
+json.loads((root / "provenance" / "dependencies.json").read_text(encoding="utf-8"))
+rel_status = json.loads((root / "provenance" / "release-status.json").read_text(encoding="utf-8"))
+if "hardware_verified" not in rel_status:
+    raise SystemExit("provenance/release-status.json missing hardware_verified field")
+
+archive_sum_line = pathlib.Path(str(archive) + ".sha256").read_text(encoding="utf-8").strip()
+expected_archive_hash = archive_sum_line.split()[0]
+actual_archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
+if actual_archive_hash != expected_archive_hash:
+    raise SystemExit(f"Archive SHA256 mismatch: {actual_archive_hash} != {expected_archive_hash}")
+
+print(f"Verified release package {archive.name}: NRO0 ({len(nro_bytes)} bytes) + SHA256SUMS OK")
+PY
+}
+
+if [[ "${1:-}" == "--verify" ]]; then
+    verify_archive "${2:-${ARCHIVE_PATH}}"
+    exit 0
+fi
+
+NRO_PATH="${ROOT_DIR}/${BUILD_DIR}/KaiBench.nro"
+if [[ ! -f "${NRO_PATH}" ]]; then
+    echo "Error: ${NRO_PATH} not found. Run ./scripts/build-nro.sh first." >&2
+    exit 1
+fi
+
+STAGE_DIR="$(mktemp -d)"
+trap 'rm -rf "${STAGE_DIR}"' EXIT
+
+mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance" "${DIST_DIR}"
+cp "${NRO_PATH}" "${STAGE_DIR}/sdmc/switch/KaiBench/KaiBench.nro"
+cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.md"
+cp "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${STAGE_DIR}/THIRD_PARTY_LICENSES.md"
+cp "${ROOT_DIR}/provenance/dependencies.json" "${STAGE_DIR}/provenance/dependencies.json"
+cp "${ROOT_DIR}/provenance/release-status.json" "${STAGE_DIR}/provenance/release-status.json"
+
+(
+    cd "${STAGE_DIR}"
+    python3 - << 'PY' > SHA256SUMS
+import hashlib
+import pathlib
+
+files = [
+    "sdmc/switch/KaiBench/KaiBench.nro",
+    "README.md",
+    "THIRD_PARTY_LICENSES.md",
+    "provenance/dependencies.json",
+    "provenance/release-status.json",
+]
+for rel in files:
+    digest = hashlib.sha256(pathlib.Path(rel).read_bytes()).hexdigest()
+    print(f"{digest}  {rel}")
+PY
+    tar -czf "${ARCHIVE_PATH}" \
+        sdmc/switch/KaiBench/KaiBench.nro \
+        README.md \
+        THIRD_PARTY_LICENSES.md \
+        provenance/dependencies.json \
+        provenance/release-status.json \
+        SHA256SUMS
+)
+
+python3 - "${ARCHIVE_PATH}" << 'PY' > "${ARCHIVE_PATH}.sha256"
+import hashlib
+import pathlib
+import sys
+
+p = pathlib.Path(sys.argv[1])
+print(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}")
+PY
+
+verify_archive "${ARCHIVE_PATH}"
+echo "Packaged: ${ARCHIVE_PATH}"

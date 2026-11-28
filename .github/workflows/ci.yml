@@ -14,23 +14,28 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libzstd-dev
 
-      - name: Configure and run host tests
+      - name: Validate shell scripts
+        run: bash -n scripts/build-nro.sh scripts/compile-shaders.sh scripts/package-release.sh
+
+      - name: Configure and run host tests (warnings as errors)
         run: |
-          cmake -B build-host -G Ninja -DKAIBENCH_BUILD_TESTS=ON
+          cmake -B build-host -G Ninja \
+            -DKAIBENCH_BUILD_TESTS=ON \
+            -DKAIBENCH_WARNINGS_AS_ERRORS=ON
           cmake --build build-host
           ctest --test-dir build-host --output-on-failure
 
       - name: Configure and run sanitizer tests (ASan + UBSan)
         run: |
-          cmake -B build-host-san -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON
+          cmake -B build-host-san -G Ninja \
+            -DKAIBENCH_BUILD_TESTS=ON \
+            -DKAIBENCH_ENABLE_SANITIZERS=ON \
+            -DKAIBENCH_WARNINGS_AS_ERRORS=ON
           cmake --build build-host-san
           ctest --test-dir build-host-san --output-on-failure
 
-      - name: Validate provenance JSON and reference assets
-        run: |
-          python3 -m json.tool provenance/dependencies.json > /dev/null
-          test -f design/overview.svg
-          test -f design/overview.png
+      - name: Validate JSON v1 fixtures, SPIR-V digests, provenance, and visual artifacts
+        run: python3 scripts/verify-ci.py
 
   nro-build:
     runs-on: ubuntu-latest
@@ -40,17 +45,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build KaiBench.nro
+      - name: Verify precompiled SPIR-V matches glslangValidator
+        run: KAIBENCH_STRICT_SPIRV_CHECK=1 ./scripts/compile-shaders.sh --check
+
+      - name: Build KaiBench.nro (warnings as errors)
         run: |
           . /opt/devkitpro/switch2vars.sh
           cmake -S . -B build-ns2 -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
-            -DKAIBENCH_BUILD_TESTS=OFF
+            -DKAIBENCH_BUILD_TESTS=OFF \
+            -DKAIBENCH_WARNINGS_AS_ERRORS=ON
           cmake --build build-ns2
           test -f build-ns2/KaiBench.nro
 
-      - name: Upload KaiBench.nro artifact
+      - name: Package and verify release archive
+        run: ./scripts/package-release.sh
+
+      - name: Upload KaiBench artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KaiBench-nro
-          path: build-ns2/KaiBench.nro
+          name: KaiBench-release
+          path: |
+            build-ns2/KaiBench.nro
+            dist/KaiBench-*.tar.gz
+            dist/KaiBench-*.tar.gz.sha256

@@ -270,6 +270,36 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     std::filesystem::remove_all(temp_dir);
 }
 
+#ifdef KAIBENCH_SOURCE_DIR
+KB_TEST(committed_sample_fixtures_parse_and_round_trip_cleanly) {
+    const std::filesystem::path fixtures_dir =
+        std::filesystem::path(KAIBENCH_SOURCE_DIR) / "docs" / "verification" / "fixtures";
+    KB_EXPECT_TRUE(std::filesystem::exists(fixtures_dir));
+
+    std::size_t count = 0U;
+    for (const auto& entry : std::filesystem::directory_iterator(fixtures_dir)) {
+        if (entry.path().extension() != ".json") {
+            continue;
+        }
+        ++count;
+        BenchmarkReport parsed{};
+        std::string err;
+        KB_EXPECT_TRUE(read_report_file(entry.path().string(), parsed, err));
+        KB_EXPECT_EQ(parsed.schema_version, "1.0");
+        KB_EXPECT_EQ(parsed.run_id.rfind("fixture-", 0), 0U);
+        KB_EXPECT_TRUE(!parsed.results.empty());
+
+        const std::string reserialized = serialize_report_json_v1(parsed);
+        BenchmarkReport round_tripped{};
+        KB_EXPECT_TRUE(deserialize_report_json_v1(reserialized, round_tripped, err));
+        KB_EXPECT_EQ(round_tripped.run_id, parsed.run_id);
+        KB_EXPECT_EQ(round_tripped.status, parsed.status);
+        KB_EXPECT_EQ(round_tripped.results.size(), parsed.results.size());
+    }
+    KB_EXPECT_TRUE(count >= 2U);
+}
+#endif
+
 }  // namespace
 
 int main() {

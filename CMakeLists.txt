@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KAIBENCH_BUILD_TESTS "Build host unit tests" ON)
 option(KAIBENCH_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on host builds" OFF)
+option(KAIBENCH_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 find_path(KAIBENCH_ZSTD_INCLUDE_DIR zstd.h
     HINTS /opt/devkitpro/portlibs/switch/include /opt/homebrew/opt/zstd/include /usr/local/include /usr/include
@@ -53,6 +54,7 @@ target_compile_options(kaibench_core PRIVATE
     -Wextra
     -Wpedantic
     -Werror=return-type
+    $<$<BOOL:${KAIBENCH_WARNINGS_AS_ERRORS}>:-Werror>
 )
 
 if(NINTENDO_SWITCH2)
@@ -79,6 +81,7 @@ if(NINTENDO_SWITCH2)
         -Wextra
         -Wpedantic
         -Werror=return-type
+        $<$<BOOL:${KAIBENCH_WARNINGS_AS_ERRORS}>:-Werror>
     )
 
     nx_generate_nacp(
@@ -176,6 +179,9 @@ else()
             tests/json_v1_tests.cpp
         )
         target_link_libraries(kaibench_json_v1_tests PRIVATE kaibench_core)
+        target_compile_definitions(kaibench_json_v1_tests PRIVATE
+            KAIBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        )
         target_compile_options(kaibench_json_v1_tests PRIVATE
             -Wall
             -Wextra
@@ -339,5 +345,18 @@ else()
             -Werror=return-type
         )
         add_test(NAME history_ui_tests COMMAND kaibench_history_ui_tests)
+
+        add_executable(kaibench_visual_parity_tests
+            tests/visual_parity_tests.cpp
+        )
+        target_link_libraries(kaibench_visual_parity_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_visual_parity_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+            $<$<BOOL:${KAIBENCH_WARNINGS_AS_ERRORS}>:-Werror>
+        )
+        add_test(NAME visual_parity_tests COMMAND kaibench_visual_parity_tests)
     endif()
 endif()
