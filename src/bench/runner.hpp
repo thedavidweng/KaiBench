@@ -2,6 +2,7 @@
 
 #include "bench/cpu_workloads.hpp"
 #include "bench/types.hpp"
+#include "gpu/vulkan_backend.hpp"
 #include "platform/system_probes.hpp"
 
 #include <atomic>
@@ -45,6 +46,7 @@ struct PlatformHooks {
     std::function<std::uint32_t()> current_processor_id{};
     std::function<platform::SystemProbeSnapshot()> refresh_probes{};
     std::function<std::vector<CpuWorkloadOps>(RunProfile, const std::vector<std::int32_t>&)> build_suite{};
+    std::shared_ptr<gpu::IGpuBackend> gpu_backend{};
     std::uint64_t safety_margin_bytes{32ULL * 1024ULL * 1024ULL};
     std::optional<std::uint64_t> override_available_bytes{};
 };

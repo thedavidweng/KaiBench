@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace kaibench::ui {
 
@@ -42,6 +43,17 @@ using CpuFocusItem = SuiteFocusItem;
 using GpuFocusItem = SuiteFocusItem;
 using MemoryFocusItem = SuiteFocusItem;
 
+enum class HistoryViewMode {
+    List = 0,
+    Compare = 1,
+};
+
+enum class HistoryFocusItem {
+    CompareBtn = 0,
+    ClearBtn = 1,
+    RunsList = 2,
+};
+
 namespace NavButton {
 inline constexpr std::uint32_t Up = 1U << 0U;
 inline constexpr std::uint32_t Down = 1U << 1U;
@@ -50,6 +62,8 @@ inline constexpr std::uint32_t Right = 1U << 3U;
 inline constexpr std::uint32_t A = 1U << 4U;
 inline constexpr std::uint32_t B = 1U << 5U;
 inline constexpr std::uint32_t Plus = 1U << 6U;
+inline constexpr std::uint32_t X = 1U << 7U;
+inline constexpr std::uint32_t Y = 1U << 8U;
 }  // namespace NavButton
 
 struct TouchInput {
@@ -63,6 +77,7 @@ struct AppState {
     FocusZone focus_zone{FocusZone::Content};
     std::size_t focused_nav_index{0U};
     OverviewFocusItem overview_focus{OverviewFocusItem::BenchmarkCta};
+    bench::RunProfile overview_profile{bench::RunProfile::Standard};
     CpuFocusItem cpu_focus{CpuFocusItem::RunQuick};
     GpuFocusItem gpu_focus{GpuFocusItem::RunQuick};
     MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
@@ -78,10 +93,21 @@ struct AppState {
     std::string active_run_suite{"cpu"};
     bool pending_cancel_request{false};
 
+    // History & Comparison UI state
+    HistoryViewMode history_view_mode{HistoryViewMode::List};
+    HistoryFocusItem history_focus{HistoryFocusItem::RunsList};
+    std::size_t history_cursor{0U};
+    std::vector<std::string> history_run_ids{};
+    std::string selected_run_a_id{};
+    std::string selected_run_b_id{};
+    bool confirm_clear_history{false};
+    bool pending_clear_history{false};
+
     // Touch gesture tracking
     bool prev_touch_active{false};
     std::int32_t touch_drag_last_y{0};
 
+    void set_history_run_ids(std::vector<std::string> ids);
     void apply_buttons(std::uint32_t buttons_pressed);
     void apply_touch(const TouchInput& touch);
 };

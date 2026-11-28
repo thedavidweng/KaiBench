@@ -800,6 +800,9 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     append_escaped(out, run_profile_id(report.profile));
     out += ",\n  \"status\": ";
     append_escaped(out, run_status_id(report.status));
+    out += ",\n  \"created_at_utc\": ";
+    append_escaped(out, report.created_at_utc);
+    out += ",\n  \"created_at_epoch_s\": " + std::to_string(report.created_at_epoch_s);
     out += ",\n  \"started_at_ns\": " + std::to_string(report.started_at_ns);
     out += ",\n  \"finished_at_ns\": " + std::to_string(report.finished_at_ns);
 
@@ -1207,6 +1210,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
     rep.suite = get_str(*obj, "suite", "cpu");
     rep.profile = parse_profile(get_str(*obj, "profile", "quick"));
     rep.status = parse_run_status(get_str(*obj, "status", "failed"));
+    rep.created_at_utc = get_str(*obj, "created_at_utc");
+    rep.created_at_epoch_s = get_u64(*obj, "created_at_epoch_s", 0ULL);
     rep.started_at_ns = get_u64(*obj, "started_at_ns", 0ULL);
     rep.finished_at_ns = get_u64(*obj, "finished_at_ns", 0ULL);
 
