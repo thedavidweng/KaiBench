@@ -448,6 +448,143 @@ KB_TEST(compute_oom_maps_to_skipped_insufficient_memory_with_vk_result) {
     KB_EXPECT_EQ(rep.results[2].status, SubtestStatus::Completed);
 }
 
+KB_TEST(validation_catches_single_element_corruption_in_middle_workgroups) {
+    class MiddleCorruptBackend final : public IGpuComputeBackend {
+    public:
+        explicit MiddleCorruptBackend(VulkanCapabilityReport caps) : caps_(std::move(caps)) {}
+        const VulkanCapabilityReport& capabilities() const noexcept override { return caps_; }
+        bool is_device_lost() const noexcept override { return false; }
+
+        GpuDispatchResult dispatch_compute(const GpuDispatchParams& params,
+                                           const std::vector<std::uint8_t>& input_bytes,
+                                           std::vector<std::uint8_t>& output_bytes,
+                                           const std::atomic<bool>&) override {
+            output_bytes.resize(input_bytes.size());
+            if (params.kernel == GpuKernelKind::Fp32Fma) {
+                const std::size_t n = input_bytes.size() / sizeof(float);
+                const auto* in_f = reinterpret_cast<const float*>(input_bytes.data());
+                auto* out_f = reinterpret_cast<float*>(output_bytes.data());
+                std::unordered_map<std::uint32_t, float> cache;
+                for (std::size_t i = 0; i < n; ++i) {
+                    std::uint32_t bits = 0U;
+                    std::memcpy(&bits, &in_f[i], sizeof(bits));
+                    auto [it, inserted] = cache.emplace(bits, 0.0f);
+                    if (inserted) {
+                        it->second = reference_fma_fp32_element(
+                            in_f[i], params.iterations, params.scale, params.bias);
+                    }
+                    out_f[i] = it->second;
+                }
+                // Corrupt element 65 (workgroup 1, missed by old 256-stride spot check)
+                if (n > 65U) {
+                    out_f[65] += 0.25f;
+                }
+            } else if (params.kernel == GpuKernelKind::Fp16Fma) {
+                const std::size_t n = input_bytes.size() / sizeof(std::uint16_t);
+                const auto* in_h = reinterpret_cast<const std::uint16_t*>(input_bytes.data());
+                auto* out_h = reinterpret_cast<std::uint16_t*>(output_bytes.data());
+                std::unordered_map<std::uint16_t, std::uint16_t> cache;
+                for (std::size_t i = 0; i < n; ++i) {
+                    auto [it, inserted] = cache.emplace(in_h[i], std::uint16_t{0});
+                    if (inserted) {
+                        it->second = float32_to_fp16_bits(reference_fma_fp16_element(
+                            fp16_bits_to_float32(in_h[i]), params.iterations, params.scale, params.bias));
+                    }
+                    out_h[i] = it->second;
+                }
+                if (n > 65U) {
+                    out_h[65] = float32_to_fp16_bits(fp16_bits_to_float32(out_h[65]) + 0.02f);
+                }
+            } else {
+                const std::size_t n = input_bytes.size() / sizeof(float);
+                const auto* in_f = reinterpret_cast<const float*>(input_bytes.data());
+                auto* out_f = reinterpret_cast<float*>(output_bytes.data());
+                const float total_bias = params.bias * static_cast<float>(params.passes);
+                for (std::size_t i = 0; i < n; ++i) {
+                    out_f[i] = in_f[i] + total_bias;
+                }
+            }
+            return GpuDispatchResult{true, 0, false, false, false, "vk_timestamp", 20'000'000ULL, std::nullopt};
+        }
+
+    private:
+        VulkanCapabilityReport caps_;
+    };
+
+    const auto snap = make_probe_snap();
+    auto backend = std::make_shared<MiddleCorruptBackend>(make_gpu_caps(true, true, true));
+    const BenchmarkReport rep = run_gpu_with_backend(backend, snap);
+    KB_EXPECT_EQ(rep.status, RunStatus::Partial);
+    KB_EXPECT_EQ(rep.results.size(), 3U);
+    KB_EXPECT_EQ(rep.results[0].test_id, "gpu.compute.fp32.fma");
+    KB_EXPECT_EQ(rep.results[0].status, SubtestStatus::Failed);
+    KB_EXPECT_FALSE(rep.results[0].validation.passed);
+    KB_EXPECT_EQ(rep.results[1].test_id, "gpu.compute.fp16.fma");
+    KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::Failed);
+    KB_EXPECT_FALSE(rep.results[1].validation.passed);
+    KB_EXPECT_EQ(rep.results[2].test_id, "gpu.bandwidth.buffer");
+    KB_EXPECT_EQ(rep.results[2].status, SubtestStatus::Completed);
+}
+
+KB_TEST(comparability_group_key_isolates_graphics_formats_msaa_dimensions_and_shader_digests) {
+    WorkloadResult base{};
+    base.test_id = "gpu.graphics.pbr";
+    base.workload_version = "1.0";
+    base.dataset_digest = "spv:aaa+bbb:1920x1080:s1";
+    base.resolution = "1920x1080";
+    base.precision = "rgba8_unorm_d32f";
+    base.backend = "vulkan_ouncevk";
+    base.timing_method = "vk_timestamp";
+    base.profile = RunProfile::Standard;
+    base.workload_mode = "offscreen_graphics";
+    base.thread_count = 1U;
+    base.comparable = true;
+    base.status = SubtestStatus::Completed;
+    base.metrics.unit = "FPS";
+    base.metrics.work_unit = "frames";
+    GraphicsWorkloadMeta gm{};
+    gm.width = 1920U;
+    gm.height = 1080U;
+    gm.sample_count_msaa = 1U;
+    gm.color_format = "R8G8B8A8_UNORM";
+    gm.depth_format = "D32_SFLOAT";
+    gm.presentation_mode = "offscreen_only";
+    gm.vertex_shader_sha256 = "vert_sha_1";
+    gm.fragment_shader_sha256 = "frag_sha_1";
+    base.graphics_meta = gm;
+
+    KB_EXPECT_TRUE(are_workloads_comparable(base, base));
+
+    auto diff_depth = base;
+    diff_depth.graphics_meta->depth_format = "D16_UNORM";
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_depth));
+
+    auto diff_color = base;
+    diff_color.graphics_meta->color_format = "B8G8R8A8_UNORM";
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_color));
+
+    auto diff_msaa = base;
+    diff_msaa.graphics_meta->sample_count_msaa = 4U;
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_msaa));
+
+    auto diff_dims = base;
+    diff_dims.graphics_meta->width = 1280U;
+    diff_dims.graphics_meta->height = 720U;
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_dims));
+
+    auto diff_vsha = base;
+    diff_vsha.graphics_meta->vertex_shader_sha256 = "vert_sha_2";
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_vsha));
+
+    auto diff_fsha = base;
+    diff_fsha.graphics_meta->fragment_shader_sha256 = "frag_sha_2";
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_fsha));
+
+    auto diff_pres = base;
+    diff_pres.graphics_meta->presentation_mode = "onscreen_swapchain";
+    KB_EXPECT_FALSE(are_workloads_comparable(base, diff_pres));
+}
+
 }  // namespace
 
 int main() {

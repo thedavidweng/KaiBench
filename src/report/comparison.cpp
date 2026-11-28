@@ -56,9 +56,23 @@ std::string format_driver_summary(const SystemProbeSnapshot& p) {
 
 std::string format_sdk_summary(const BuildInfo& b) {
     std::string s = b.app_version + " / " + b.compiler;
+    if (!b.libounce_version.empty()) s += " / " + b.libounce_version;
+    if (!b.ouncevk_version.empty()) s += " / " + b.ouncevk_version;
     if (!b.optimization_flags.empty()) s += " / " + b.optimization_flags;
     if (!b.shader_catalog_digest.empty()) {
         s += " / shd:" + b.shader_catalog_digest.substr(0, std::min<std::size_t>(8U, b.shader_catalog_digest.size()));
+    }
+    return s;
+}
+
+std::string format_program_id_summary(const SystemProbeSnapshot& p) {
+    if (!p.program_id.ok()) {
+        return "unavailable";
+    }
+    std::string s = format_hex64(*p.program_id.value);
+    if (!p.launch_context.program_id_classification.empty() &&
+        p.launch_context.program_id_classification != "unavailable") {
+        s += " (" + p.launch_context.program_id_classification + ")";
     }
     return s;
 }
@@ -112,6 +126,15 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
     const std::string lc_a = launch_context_short_id(a.probes.launch_context.kind);
     const std::string lc_b = launch_context_short_id(b.probes.launch_context.kind);
     add_item("Launch Context", lc_a, lc_b, true, false);
+
+    const std::string pid_a = format_program_id_summary(a.probes);
+    const std::string pid_b = format_program_id_summary(b.probes);
+    add_item("Title / Program ID", pid_a, pid_b, true, false);
+    if (a.probes.launch_context.kind == LaunchContextKind::Ns1Compat ||
+        b.probes.launch_context.kind == LaunchContextKind::Ns1Compat) {
+        ctx.title_scope_note =
+            "NS1 compatibility results are title-specific (Program ID policy); do not generalize from one NS1 title";
+    }
 
     const std::string mode_a = std::string(operation_mode_label(a.environment.operation_mode)) + "/" +
                                performance_mode_label(a.environment.performance_mode);
@@ -244,7 +267,10 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
         if (ga.width != gb.width || ga.height != gb.height ||
             ga.sample_count_msaa != gb.sample_count_msaa ||
             ga.color_format != gb.color_format || ga.depth_format != gb.depth_format ||
-            ga.presentation_mode != gb.presentation_mode) {
+            ga.presentation_mode != gb.presentation_mode ||
+            ga.fps_basis != gb.fps_basis ||
+            ga.vertex_shader_sha256 != gb.vertex_shader_sha256 ||
+            ga.fragment_shader_sha256 != gb.fragment_shader_sha256) {
             reasons.push_back("graphics target definition");
         }
     }

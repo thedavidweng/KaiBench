@@ -20,6 +20,7 @@ KB_TEST(gpu_capabilities_and_shader_metadata_round_trip_json_v1) {
     rep.suite = "gpu";
     rep.profile = RunProfile::Standard;
     rep.status = RunStatus::Partial;
+    rep.created_at_utc = "2026-11-27T12:00:00Z";
     rep.build_info.shader_compiler = std::string(shaders::kShaderCompiler);
     rep.build_info.shader_flags = std::string(shaders::kShaderCompilerFlags);
     rep.build_info.shader_catalog_digest = std::string(shaders::kShaderCatalogSha256);
@@ -62,6 +63,8 @@ KB_TEST(gpu_capabilities_and_shader_metadata_round_trip_json_v1) {
 
     caps.sub_errors.push_back(
         VulkanErrorRecord{"vulkan", -8, "VK_ERROR_FEATURE_NOT_PRESENT (-8)", "No RT", "rt_probe"});
+    rep.errors.push_back(
+        StructuredError{"vulkan", "VK_ERROR_FEATURE_NOT_PRESENT (-8)", "No RT", "rt_probe"});
 
     rep.probes.vulkan_available = true;
     rep.probes.vk_device_count = 1U;
@@ -82,6 +85,10 @@ KB_TEST(gpu_capabilities_and_shader_metadata_round_trip_json_v1) {
     gpu_res.status = SubtestStatus::Completed;
     gpu_res.metrics.unit = "GFLOP/s";
     gpu_res.metrics.median_value = 420.5;
+    gpu_res.metrics.warmup_count = 2U;
+    gpu_res.metrics.sample_count = 1U;
+    gpu_res.raw_samples.push_back(SampleRecord{10000000ULL, 420.5});
+    gpu_res.validation = ValidationReport{true, true, "0x1", "0x1", "FP32 FMA verified"};
     rep.results.push_back(gpu_res);
 
     const std::string json = serialize_report_json_v1(rep);
@@ -93,6 +100,9 @@ KB_TEST(gpu_capabilities_and_shader_metadata_round_trip_json_v1) {
     BenchmarkReport parsed{};
     std::string err;
     KB_EXPECT_TRUE(deserialize_report_json_v1(json, parsed, err));
+    ReportValidationOptions val_opts{};
+    val_opts.require_profile_sample_floors = false;
+    KB_EXPECT_TRUE(validate_report_semantics(parsed, err, val_opts));
     KB_EXPECT_EQ(parsed.build_info.shader_compiler, rep.build_info.shader_compiler);
     KB_EXPECT_EQ(parsed.build_info.shader_catalog_digest, rep.build_info.shader_catalog_digest);
     KB_EXPECT_TRUE(parsed.probes.gpu_capabilities.has_value());
@@ -150,6 +160,9 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     gfx.metrics.unit = "FPS";
     gfx.metrics.median_value = 94.2;
     gfx.metrics.cv_percent = 1.4;
+    gfx.metrics.warmup_count = 2U;
+    gfx.metrics.sample_count = 1U;
+    gfx.validation = ValidationReport{true, true, "16,17,20,255", "16,17,20,255#abcd", "Offscreen verified"};
     gfx.raw_samples.push_back(SampleRecord{
         63694267ULL,
         94.2,
@@ -169,7 +182,7 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     gm.depth_format = "D32_SFLOAT";
     gm.triangles_per_frame = 32768ULL;
     gm.draw_calls_per_frame = 1ULL;
-    gm.completed_frames = 30ULL;
+    gm.completed_frames = 3ULL;
     gm.mean_fps = 94.2;
     gm.median_frame_ms = 10.61;
     gm.median_frame_ns = 10610000ULL;
@@ -209,7 +222,7 @@ KB_TEST(gpu_graphics_metadata_and_frame_intervals_round_trip_json_v1) {
     KB_EXPECT_TRUE(r.graphics_meta.has_value());
     KB_EXPECT_EQ(r.graphics_meta->width, 1920U);
     KB_EXPECT_EQ(r.graphics_meta->height, 1080U);
-    KB_EXPECT_EQ(r.graphics_meta->completed_frames, 30ULL);
+    KB_EXPECT_EQ(r.graphics_meta->completed_frames, 3ULL);
     KB_EXPECT_EQ(r.graphics_meta->p95_frame_ns, std::optional<std::uint64_t>(11200000ULL));
     KB_EXPECT_EQ(r.graphics_meta->p99_frame_ns, std::optional<std::uint64_t>(11500000ULL));
     KB_EXPECT_EQ(r.graphics_meta->cpu_submit_median_ns, std::optional<std::uint64_t>(410000ULL));

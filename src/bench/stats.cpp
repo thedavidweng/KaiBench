@@ -92,8 +92,11 @@ AggregatedMetrics aggregate_samples(const std::vector<SampleRecord>& samples,
 
     std::uint64_t total_ns = 0ULL;
     for (const auto& s : samples) {
-        if (s.value.has_value() && std::isfinite(*s.value) &&
-            (s.duration_ns > 0ULL || s.raw_duration_ns.value_or(0ULL) > 0ULL)) {
+        const bool invalid_calibrated_sample =
+            s.raw_duration_ns.has_value() && s.control_loop_ns.has_value() &&
+            *s.raw_duration_ns <= *s.control_loop_ns;
+        if (!invalid_calibrated_sample && s.value.has_value() && std::isfinite(*s.value) &&
+            *s.value > 0.0 && s.duration_ns > 0ULL) {
             vals.push_back(*s.value);
             durs.push_back(s.duration_ns);
             total_ns += s.duration_ns;
