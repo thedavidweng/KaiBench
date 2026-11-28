@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${KAIBENCH_NRO_BUILD_DIR:-build-ns2}"
-DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-ounce-devkit:latest}"
+DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-kaibench-ns2:latest}"
 
 if [[ -n "${DEVKITPRO:-}" && -f "${DEVKITPRO}/libounce/cmake/Switch2.cmake" ]]; then
     echo "Building KaiBench.nro using local DEVKITPRO=${DEVKITPRO}"

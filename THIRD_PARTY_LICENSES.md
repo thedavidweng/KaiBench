@@ -8,10 +8,12 @@ Machine-readable record: [`provenance/dependencies.json`](provenance/dependencie
 
 | Component | Source / Package | Pinned Revision / Version | License | P0 Role & Reuse Decision |
 |---|---|---|---|---|
-| `ounce-devkit` | `ouncebrew/ounce-devkit` (`ounce-devkit:latest`) | `707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b` (`sha256:73b3c839dad66030d90bf43c41fa6405cc956726dad109df17c4aa220a70acff` local image) | MIT | **Build toolchain (Active).** Provides `devkitA64` GCC 15.2.0, `Switch2.cmake`, `switch2vars.sh`, `elf2nro`, `nacptool`, `glslangValidator`. |
-| `libounce` | `ouncebrew/libounce` | `00c83479fa023404d71736eaa9afe95fbfc303e8` | ISC (bundles `mimalloc` under MIT) | **Runtime & platform library (Active).** Linked statically (`-lnx`); supplies SVC, HID, `NWindow`, linear `Framebuffer`, `vi2`, timers, and `fs`. |
-| `OunceVK` | `ouncebrew/ouncevk` (`portlibs/switch2/lib/libvulkan.a`) | `97d70925dcd8ccab07f308e9dfd0ee5812e4a01c` (Mesa `26.2.2` in `vulkan.pc`) | MIT (Mesa core) + Zlib | **Vulkan 1.0–1.4 driver (Active).** Linked statically via `-lvulkan` (`libouncevk.a`) for P0 Vulkan probes and offscreen GPU workloads. `libouncevk-gl.a` / EGL / Zink is **not** used. |
-| `zstd` (P0 `KB-005`) | `facebook/zstd` (`portlibs/switch/lib/libzstd.a`, `switch-libzstd 1.5.7-1`) | `e50cdb0d407f5db512ed377fbee6c9ba473fea8e` | BSD-3-Clause (elected under dual BSD-3-Clause / GPL-2.0) | **Active P0 CPU workload dependency.** Linked statically via devkitPro portlib `switch-libzstd` for compression/decompression with lossless round-trip verification. |
+| devkitA64 | [Official devkitPro image](https://hub.docker.com/r/devkitpro/devkita64/tags) | `20260219`, devkitA64 `r29.2-1` (GCC 15.2.0) | GCC GPL-3.0-or-later with Runtime Library Exception | NS2 cross-compiler and packaging tools. The image digest is recorded in the provenance manifest. |
+| `libounce` | `ouncebrew/libounce` | `20261127-1` (`00c83479fa023404d71736eaa9afe95fbfc303e8`) | ISC (bundles `mimalloc` under MIT) | **Runtime & platform library (Active).** Linked statically (`-lnx`); supplies SVC, HID, `NWindow`, linear `Framebuffer`, `vi2`, timers, and `fs`. |
+| `OunceVK` | `ouncebrew/ouncevk` (`portlibs/switch2/lib/libvulkan.a`) | `20261123.1-1` (`97d70925dcd8ccab07f308e9dfd0ee5812e4a01c`) (Mesa `26.2.2` in `vulkan.pc`) | MIT (Mesa core) + Zlib | **Vulkan 1.0–1.4 driver (Active).** Linked statically via `-lvulkan` (`libouncevk.a`) for P0 Vulkan probes and offscreen GPU workloads. `libouncevk-gl.a` / EGL / Zink is **not** used. |
+| kaiHEN client headers | [ouncebrew/kaihen](https://github.com/ouncebrew/kaihen) | `20261127.1-1` | ISC | Inline client API for the guarded, read-only HEN status probe. |
+| `zstd` (P0 `KB-005`) | [meta/zstd](https://github.com/meta/zstd) | `1.6.0` (`916e8e70b33317d469a41ee837e47317807815c8`) | BSD-3-Clause (elected under dual BSD-3-Clause / GPL-2.0) | Built and linked statically in CI for CPU compression and decompression with lossless round-trip verification. |
+| `glslang` | [KhronosGroup/glslang](https://github.com/KhronosGroup/glslang) | `16.6.0` | BSD-3-Clause AND Apache-2.0 AND MIT | Build-time compiler for embedded SPIR-V. |
 
 ## Reference Repositories (Inspected for Methodology & Selective Reuse)
 

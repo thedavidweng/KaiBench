@@ -22,13 +22,13 @@
     "spirv_offline_check": {
       "status": "passed",
       "shader_count": 12,
-      "compiler": "glslangValidator 11:12.0.0",
+      "compiler": "glslangValidator 16.6.0",
       "flags": "-V --target-env vulkan1.2"
     },
     "nro_cross_build_and_package": {
       "status": "passed",
       "target": "aarch64-none-elf (Nintendo Switch 2)",
-      "toolchain": "ounce-devkit:latest (GCC 15.2.0)"
+      "toolchain": "kaibench-ns2:latest (devkitA64 r29.2-1, GCC 15.2.0)"
     },
     "visual_parity_host_render": {
       "status": "passed",

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SHADER_DIR="${ROOT_DIR}/shaders"
 OUT_DIR="${SHADER_DIR}/generated"
-DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-ounce-devkit:latest}"
+DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-kaibench-ns2:latest}"
 FLAGS=("-V" "--target-env" "vulkan1.2")
 
 # Source filename -> (output spv base, C++ symbol prefix)
@@ -89,6 +89,7 @@ if [[ "${1:-}" == "--check" ]]; then
             exec docker run --rm \
                 --user "$(id -u):$(id -g)" \
                 -e HOME=/tmp \
+                -e KAIBENCH_STRICT_SPIRV_CHECK \
                 -v "${ROOT_DIR}:/work" \
                 -w /work \
                 "${DOCKER_IMAGE}" \
@@ -106,7 +107,10 @@ if [[ "${1:-}" == "--check" ]]; then
     for entry in "${SHADERS[@]}"; do
         IFS=':' read -r src spv_base _sym <<< "${entry}"
         glslangValidator "${FLAGS[@]}" "${SHADER_DIR}/${src}" -o "${TMP_DIR}/${spv_base}.spv"
-        cmp -s "${TMP_DIR}/${spv_base}.spv" "${OUT_DIR}/${spv_base}.spv"
+        if ! cmp -s "${TMP_DIR}/${spv_base}.spv" "${OUT_DIR}/${spv_base}.spv"; then
+            echo "SPIR-V differs for ${src} ($(glslangValidator --version | head -n 1))" >&2
+            exit 1
+        fi
     done
     echo "SPIR-V check passed: all ${#SHADERS[@]} precompiled .spv files match glslangValidator output."
     exit 0

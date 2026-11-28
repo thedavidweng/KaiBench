@@ -2,7 +2,7 @@
 
 Offline, standalone, controller-first performance benchmark and hardware diagnostics NRO for Nintendo Switch 2.
 
-> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation (`ounce-devkit:latest`) are **verified**. Real Nintendo Switch 2 console execution and dual-context qualification (`ns2_native` vs. `ns1_compat`) are **Pending Console Access** (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
+> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation (`kaibench-ns2:latest`) are **verified**. Real Nintendo Switch 2 console execution and dual-context qualification (`ns2_native` vs. `ns1_compat`) are **Pending Console Access** (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
 
 ## Installation & Storage Layout (`hbmenu`)
 
@@ -41,7 +41,7 @@ ctest --test-dir build-host --output-on-failure
 With AddressSanitizer and UndefinedBehaviorSanitizer:
 
 ```bash
-cmake -B build-host-san -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
+cmake -B build-host-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_ENABLE_SANITIZERS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
 cmake --build build-host-san
 ctest --test-dir build-host-san --output-on-failure
 ```
@@ -52,12 +52,12 @@ Validate JSON v1 fixtures, SPIR-V digests, provenance, and verification docs:
 python3 scripts/verify-ci.py
 ```
 
-### Cross-Building & Packaging `KaiBench.nro` (`ounce-devkit`)
+### Cross-Building & Packaging `KaiBench.nro`
 
-Auto-detects local `$DEVKITPRO/libounce/cmake/Switch2.cmake` or falls back to Docker `ounce-devkit:latest`:
+Build the Linux x86-64 image used by CI, then build and package the NRO. The image uses the official devkitA64 base and pinned SDK and shader compiler releases. To use a local SDK instead, set `DEVKITPRO` and make glslang 16.6.0 and zstd 1.6.0 available to the build.
 
 ```bash
-./scripts/compile-shaders.sh --check
+docker build --platform linux/amd64 -f scripts/ns2.Dockerfile -t kaibench-ns2:latest scripts
 ./scripts/build-nro.sh
 ./scripts/package-release.sh
 ```
