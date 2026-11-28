@@ -3,10 +3,12 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${KAIBENCH_NRO_BUILD_DIR:-build-ns2}"
+if [[ "${BUILD_DIR}" != /* ]]; then
+    BUILD_DIR="${ROOT_DIR}/${BUILD_DIR}"
+fi
 DIST_DIR="${KAIBENCH_DIST_DIR:-${ROOT_DIR}/dist}"
 VERSION="${KAIBENCH_VERSION:-0.1.0}"
 ARCHIVE_NAME="KaiBench-v${VERSION}-ns2.tar.gz"
-ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
 
 verify_archive() {
     local archive="$1"
@@ -74,20 +76,24 @@ PY
 }
 
 if [[ "${1:-}" == "--verify" ]]; then
-    verify_archive "${2:-${ARCHIVE_PATH}}"
+    verify_archive "${2:-${DIST_DIR}/${ARCHIVE_NAME}}"
     exit 0
 fi
 
-NRO_PATH="${ROOT_DIR}/${BUILD_DIR}/KaiBench.nro"
+NRO_PATH="${BUILD_DIR}/KaiBench.nro"
 if [[ ! -f "${NRO_PATH}" ]]; then
     echo "Error: ${NRO_PATH} not found. Run ./scripts/build-nro.sh first." >&2
     exit 1
 fi
 
+mkdir -p "${DIST_DIR}"
+DIST_DIR="$(cd "${DIST_DIR}" && pwd)"
+ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
+
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
-mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance" "${DIST_DIR}"
+mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance"
 cp "${NRO_PATH}" "${STAGE_DIR}/sdmc/switch/KaiBench/KaiBench.nro"
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.md"
 cp "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${STAGE_DIR}/THIRD_PARTY_LICENSES.md"
