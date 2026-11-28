@@ -149,6 +149,36 @@ KB_TEST(unknown_launch_context_renders_warning_dot_and_system_info_rows_preserve
     KB_EXPECT_TRUE(saw_program_id_rc);
 }
 
+KB_TEST(overview_and_system_info_distinguish_720p_upscaled_and_1080p_native) {
+    const SystemProbeSnapshot snap = make_overview_fixture(/*known_ns2=*/true);
+
+    {
+        constexpr int kW = 1280, kH = 720;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
+        Canvas canvas(pixels.data(), kW, kH, kW);
+        canvas.set_display_dimensions_px(1920, 1080);
+        AppState state;
+        state.active_page = PageId::Overview;
+        render_app_frame(canvas, state, snap);
+        KB_EXPECT_EQ(pixels[258 * kW + 376], pal::kContextDotGreen.to_abgr8888());
+
+        state.active_page = PageId::SystemInfo;
+        render_app_frame(canvas, state, snap);
+        KB_EXPECT_TRUE(state.max_content_scroll > 0U);
+    }
+
+    {
+        constexpr int kW = 1920, kH = 1080;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
+        Canvas canvas(pixels.data(), kW, kH, kW);
+        canvas.set_display_dimensions_px(1920, 1080);
+        AppState state;
+        state.active_page = PageId::Overview;
+        render_app_frame(canvas, state, snap);
+        KB_EXPECT_EQ(pixels[387 * kW + 564], pal::kContextDotGreen.to_abgr8888());
+    }
+}
+
 }  // namespace
 
 int main() {

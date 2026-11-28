@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace kaibench::ui {
 
@@ -49,6 +50,15 @@ inline constexpr Color kContextDotGreen = Color::from_rgb(0x79, 0xdd, 0xa9);
 inline constexpr Color kContextDotWarn = Color::from_rgb(0xe0, 0xa9, 0x56);
 }  // namespace palette
 
+/// Distinguishes native integer framebuffer scaling from upscaled 720p output.
+enum class FramebufferScalingKind {
+    Unknown,
+    Native720p,
+    Native1080p,
+    Upscaled720pTo1080p,
+    Custom,
+};
+
 /// Logical 640x360 -> physical framebuffer RGBA8888 software surface.
 class Canvas {
 public:
@@ -60,8 +70,15 @@ public:
            std::int32_t height_px,
            std::int32_t stride_pixels) noexcept;
 
+    void set_display_dimensions_px(std::int32_t disp_width_px,
+                                   std::int32_t disp_height_px) noexcept;
+
     void clear(Color color) noexcept;
     void put_pixel_px(std::int32_t x, std::int32_t y, Color color) noexcept;
+    void blend_pixel_px(std::int32_t x,
+                        std::int32_t y,
+                        Color color,
+                        std::uint8_t coverage) noexcept;
     void fill_rect_px(std::int32_t x,
                       std::int32_t y,
                       std::int32_t w,
@@ -102,12 +119,20 @@ public:
     [[nodiscard]] std::int32_t scale_y(std::int32_t logical_y) const noexcept;
     [[nodiscard]] std::int32_t width_px() const noexcept { return width_px_; }
     [[nodiscard]] std::int32_t height_px() const noexcept { return height_px_; }
+    [[nodiscard]] std::int32_t display_width_px() const noexcept { return display_width_px_; }
+    [[nodiscard]] std::int32_t display_height_px() const noexcept { return display_height_px_; }
+    [[nodiscard]] bool is_integer_scale() const noexcept;
+    [[nodiscard]] std::int32_t integer_scale_factor() const noexcept;
+    [[nodiscard]] FramebufferScalingKind scaling_kind() const noexcept;
+    [[nodiscard]] std::string scaling_label() const;
 
 private:
     std::uint32_t* pixels_{nullptr};
     std::int32_t width_px_{0};
     std::int32_t height_px_{0};
     std::int32_t stride_pixels_{0};
+    std::int32_t display_width_px_{0};
+    std::int32_t display_height_px_{0};
 };
 
 }  // namespace kaibench::ui

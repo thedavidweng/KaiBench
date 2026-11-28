@@ -2,7 +2,21 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <string>
+#include <unordered_map>
+#include <vector>
+
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+#endif
+
+#if defined(__SWITCH2__)
+#include <switch.h>
+#endif
 
 namespace kaibench::ui {
 
@@ -268,11 +282,21 @@ std::uint32_t next_utf8(std::string_view text, std::size_t& pos) noexcept {
                (static_cast<std::uint32_t>(c1 & 0x3FU) << 6U) |
                static_cast<std::uint32_t>(c2 & 0x3FU);
     }
+    if ((c0 & 0xF8U) == 0xF0U && pos + 3U < text.size()) {
+        const unsigned char c1 = static_cast<unsigned char>(text[pos + 1U]);
+        const unsigned char c2 = static_cast<unsigned char>(text[pos + 2U]);
+        const unsigned char c3 = static_cast<unsigned char>(text[pos + 3U]);
+        pos += 4U;
+        return (static_cast<std::uint32_t>(c0 & 0x07U) << 18U) |
+               (static_cast<std::uint32_t>(c1 & 0x3FU) << 12U) |
+               (static_cast<std::uint32_t>(c2 & 0x3FU) << 6U) |
+               static_cast<std::uint32_t>(c3 & 0x3FU);
+    }
     ++pos;
     return '?';
 }
 
-const Glyph& lookup_glyph(std::uint32_t cp) noexcept {
+const Glyph& lookup_bitmap_glyph(std::uint32_t cp) noexcept {
     if (cp >= 0x20U && cp <= 0x7EU) {
         return kAsciiGlyphs[cp - 0x20U];
     }
@@ -288,18 +312,18 @@ const Glyph& lookup_glyph(std::uint32_t cp) noexcept {
     return kAsciiGlyphs['?' - 0x20U];
 }
 
-std::int32_t glyph_advance_px(const Glyph& g, std::int32_t target_h_px, bool bold) noexcept {
+std::int32_t bitmap_glyph_advance_px(const Glyph& g, std::int32_t target_h_px, bool bold) noexcept {
     const std::int32_t adv = (static_cast<std::int32_t>(g.advance) * target_h_px + 5) / 10;
     return adv + (bold ? std::max<std::int32_t>(1, target_h_px / 18) : 0);
 }
 
-void draw_glyph_px(Canvas& canvas,
-                   std::int32_t px0,
-                   std::int32_t py0,
-                   std::int32_t target_h_px,
-                   const Glyph& g,
-                   Color color,
-                   bool bold) noexcept {
+void draw_bitmap_glyph_px(Canvas& canvas,
+                          std::int32_t px0,
+                          std::int32_t py0,
+                          std::int32_t target_h_px,
+                          const Glyph& g,
+                          Color color,
+                          bool bold) noexcept {
     const std::int32_t bold_extra = bold ? std::max<std::int32_t>(1, target_h_px / 14) : 0;
     for (std::int32_t row = 0; row < 10; ++row) {
         const std::uint8_t bits = g.rows[row];
@@ -322,20 +346,430 @@ void draw_glyph_px(Canvas& canvas,
     }
 }
 
-std::int32_t measure_text_pixels(std::string_view text, std::int32_t height_px, bool bold) noexcept {
-    std::int32_t width = 0;
-    std::size_t pos = 0;
-    while (pos < text.size()) {
-        width += glyph_advance_px(lookup_glyph(next_utf8(text, pos)), height_px, bold);
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+
+struct CachedGlyph {
+    std::int32_t left{0};
+    std::int32_t top{0};
+    std::int32_t width{0};
+    std::int32_t height{0};
+    std::int32_t advance_px{0};
+    std::vector<std::uint8_t> alpha{};
+};
+
+struct GlyphKey {
+    std::uint32_t cp;
+    std::int32_t px_size;
+    bool bold;
+    bool operator==(const GlyphKey& o) const noexcept {
+        return cp == o.cp && px_size == o.px_size && bold == o.bold;
     }
-    return width;
+};
+
+struct GlyphKeyHash {
+    std::size_t operator()(const GlyphKey& k) const noexcept {
+        return (static_cast<std::size_t>(k.cp) * 1315423911ULL) ^
+               (static_cast<std::size_t>(k.px_size) << 1U) ^
+               static_cast<std::size_t>(k.bold ? 1U : 0U);
+    }
+};
+
+struct FreeTypeFontState {
+    bool initialized{false};
+    bool active{false};
+    bool shared_font_loaded{false};
+    bool pl_initialized{false};
+    std::uint32_t pl_init_rc{0};
+    std::uint32_t pl_font_rc{0};
+    std::string backend_name{"bitmap_7x10"};
+    std::string face_name{};
+
+    FT_Library ft_lib{nullptr};
+    FT_Face regular_face{nullptr};
+    FT_Face bold_face{nullptr};
+    FT_Face ext_face{nullptr};
+
+    std::unordered_map<GlyphKey, CachedGlyph, GlyphKeyHash> cache{};
+    std::unordered_map<std::uint64_t, std::int32_t> tabular_digit_adv{};
+
+    ~FreeTypeFontState() { shutdown(); }
+
+    void shutdown() noexcept {
+        cache.clear();
+        tabular_digit_adv.clear();
+        if (ext_face != nullptr) {
+            FT_Done_Face(ext_face);
+            ext_face = nullptr;
+        }
+        if (bold_face != nullptr) {
+            FT_Done_Face(bold_face);
+            bold_face = nullptr;
+        }
+        if (regular_face != nullptr) {
+            FT_Done_Face(regular_face);
+            regular_face = nullptr;
+        }
+        if (ft_lib != nullptr) {
+            FT_Done_FreeType(ft_lib);
+            ft_lib = nullptr;
+        }
+#if defined(__SWITCH2__)
+        if (pl_initialized) {
+            plExit();
+            pl_initialized = false;
+        }
+#endif
+        active = false;
+        shared_font_loaded = false;
+        initialized = false;
+        backend_name = "bitmap_7x10";
+        face_name.clear();
+    }
+
+    bool init() noexcept {
+        if (initialized) {
+            return active;
+        }
+        initialized = true;
+
+        if (const char* force_bmp = std::getenv("KAIBENCH_FORCE_BITMAP_FONT")) {
+            if (force_bmp[0] == '1') {
+                backend_name = "bitmap_7x10 (forced)";
+                active = false;
+                return false;
+            }
+        }
+
+        if (FT_Init_FreeType(&ft_lib) != 0 || ft_lib == nullptr) {
+            backend_name = "bitmap_7x10 (FT_Init failed)";
+            active = false;
+            return false;
+        }
+
+#if defined(__SWITCH2__)
+        const Result pl_rc = plInitialize(PlServiceType_User);
+        pl_init_rc = static_cast<std::uint32_t>(pl_rc);
+        if (R_SUCCEEDED(pl_rc)) {
+            pl_initialized = true;
+            PlFontData std_data{};
+            const Result font_rc = plGetSharedFontByType(&std_data, PlSharedFontType_Standard);
+            pl_font_rc = static_cast<std::uint32_t>(font_rc);
+            if (R_SUCCEEDED(font_rc) && std_data.address != nullptr && std_data.size > 0) {
+                if (FT_New_Memory_Face(ft_lib,
+                                       static_cast<const FT_Byte*>(std_data.address),
+                                       static_cast<FT_Long>(std_data.size),
+                                       0,
+                                       &regular_face) == 0 &&
+                    regular_face != nullptr) {
+                    shared_font_loaded = true;
+                    active = true;
+                    backend_name = "pl:u + switch-freetype";
+                    face_name = regular_face->family_name ? regular_face->family_name : "Standard";
+                }
+            }
+            PlFontData ext_data{};
+            if (R_SUCCEEDED(plGetSharedFontByType(&ext_data, PlSharedFontType_NintendoExt)) &&
+                ext_data.address != nullptr && ext_data.size > 0) {
+                FT_New_Memory_Face(ft_lib,
+                                   static_cast<const FT_Byte*>(ext_data.address),
+                                   static_cast<FT_Long>(ext_data.size),
+                                   0,
+                                   &ext_face);
+            }
+        }
+#else
+        struct HostFontCandidate {
+            const char* regular;
+            const char* bold;
+        };
+        static constexpr HostFontCandidate kCandidates[] = {
+            {"/System/Library/Fonts/Supplemental/Arial.ttf",
+             "/System/Library/Fonts/Supplemental/Arial Bold.ttf"},
+            {"/System/Library/Fonts/Helvetica.ttc", nullptr},
+            {"/System/Library/Fonts/SFNS.ttf", nullptr},
+            {"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"},
+            {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"},
+            {"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
+        };
+
+        auto try_load_path = [&](const char* reg_path, const char* bold_path) -> bool {
+            if (reg_path == nullptr || reg_path[0] == '\0') {
+                return false;
+            }
+            if (FT_New_Face(ft_lib, reg_path, 0, &regular_face) != 0 || regular_face == nullptr) {
+                regular_face = nullptr;
+                return false;
+            }
+            if (bold_path != nullptr) {
+                if (FT_New_Face(ft_lib, bold_path, 0, &bold_face) != 0) {
+                    bold_face = nullptr;
+                }
+            }
+            active = true;
+            face_name = regular_face->family_name ? regular_face->family_name : reg_path;
+            backend_name = "freetype (host: " + face_name + ")";
+            return true;
+        };
+
+        if (const char* env_font = std::getenv("KAIBENCH_FONT_PATH")) {
+            try_load_path(env_font, nullptr);
+        }
+        if (!active) {
+            for (const auto& c : kCandidates) {
+                if (try_load_path(c.regular, c.bold)) {
+                    break;
+                }
+            }
+        }
+#endif
+
+        if (!active) {
+            FT_Done_FreeType(ft_lib);
+            ft_lib = nullptr;
+#if defined(__SWITCH2__)
+            if (pl_initialized) {
+                plExit();
+                pl_initialized = false;
+            }
+#endif
+            backend_name = "bitmap_7x10 (no face)";
+            return false;
+        }
+        return true;
+    }
+
+    std::int32_t get_tabular_digit_advance(std::int32_t px_size, bool bold) {
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px_size)) << 1U) |
+            static_cast<std::uint64_t>(bold ? 1U : 0U);
+        auto it = tabular_digit_adv.find(key);
+        if (it != tabular_digit_adv.end()) {
+            return it->second;
+        }
+        std::int32_t max_adv = 0;
+        for (std::uint32_t d = '0'; d <= '9'; ++d) {
+            const CachedGlyph* g = get_glyph(d, px_size, bold, /*apply_tabular=*/false);
+            if (g != nullptr) {
+                max_adv = std::max(max_adv, g->advance_px);
+            }
+        }
+        tabular_digit_adv.emplace(key, max_adv);
+        return max_adv;
+    }
+
+    const CachedGlyph* get_glyph(std::uint32_t cp,
+                                 std::int32_t px_size,
+                                 bool bold,
+                                 bool apply_tabular = true) {
+        if (!active || regular_face == nullptr || px_size <= 0) {
+            return nullptr;
+        }
+        const GlyphKey key{cp, px_size, bold};
+        if (auto it = cache.find(key); it != cache.end()) {
+            return &it->second;
+        }
+        if (cache.size() >= 2048U) {
+            cache.clear();
+        }
+
+        FT_Face face = (bold && bold_face != nullptr) ? bold_face : regular_face;
+        bool need_synth_bold = (bold && bold_face == nullptr);
+        FT_UInt glyph_index = FT_Get_Char_Index(face, cp);
+        if (glyph_index == 0U && ext_face != nullptr) {
+            const FT_UInt ext_idx = FT_Get_Char_Index(ext_face, cp);
+            if (ext_idx != 0U) {
+                face = ext_face;
+                glyph_index = ext_idx;
+            }
+        }
+        if (glyph_index == 0U) {
+            glyph_index = FT_Get_Char_Index(face, '?');
+        }
+
+        if (FT_Set_Pixel_Sizes(face, 0U, static_cast<FT_UInt>(px_size)) != 0) {
+            return nullptr;
+        }
+        if (FT_Load_Glyph(face, glyph_index, FT_LOAD_DEFAULT | FT_LOAD_NO_BITMAP) != 0) {
+            return nullptr;
+        }
+        if (need_synth_bold && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+            const FT_Pos strength = std::max<FT_Pos>(24, (static_cast<FT_Pos>(px_size) * 64) / 28);
+            FT_Outline_Embolden(&face->glyph->outline, strength);
+        }
+        if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0) {
+            return nullptr;
+        }
+
+        const FT_GlyphSlot slot = face->glyph;
+        CachedGlyph cg{};
+        cg.left = slot->bitmap_left;
+        cg.top = slot->bitmap_top;
+        cg.width = static_cast<std::int32_t>(slot->bitmap.width);
+        cg.height = static_cast<std::int32_t>(slot->bitmap.rows);
+        cg.advance_px = static_cast<std::int32_t>((slot->advance.x + 32) >> 6);
+        if (cg.width > 0 && cg.height > 0 && slot->bitmap.buffer != nullptr &&
+            slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+            cg.alpha.resize(static_cast<std::size_t>(cg.width) * static_cast<std::size_t>(cg.height));
+            for (std::int32_t r = 0; r < cg.height; ++r) {
+                const std::uint8_t* src_row =
+                    slot->bitmap.buffer + static_cast<std::size_t>(r) * static_cast<std::size_t>(slot->bitmap.pitch);
+                std::uint8_t* dst_row =
+                    cg.alpha.data() + static_cast<std::size_t>(r) * static_cast<std::size_t>(cg.width);
+                std::memcpy(dst_row, src_row, static_cast<std::size_t>(cg.width));
+            }
+        }
+
+        if (apply_tabular && cp >= '0' && cp <= '9') {
+            const std::int32_t tab_adv = get_tabular_digit_advance(px_size, bold);
+            if (tab_adv > cg.advance_px) {
+                cg.left += (tab_adv - cg.advance_px) / 2;
+                cg.advance_px = tab_adv;
+            }
+        }
+
+        auto [ins_it, ok] = cache.emplace(key, std::move(cg));
+        (void)ok;
+        return &ins_it->second;
+    }
+};
+
+FreeTypeFontState& ft_state() noexcept {
+    static FreeTypeFontState state;
+    return state;
 }
+
+#endif  // KAIBENCH_HAS_FREETYPE
 
 std::int32_t text_height_pixels(const Canvas& canvas, std::int32_t y, std::int32_t height) noexcept {
     return std::max(10, canvas.scale_y(y + height) - canvas.scale_y(y));
 }
 
+std::int32_t measure_text_pixels_impl(std::string_view text,
+                                      std::int32_t height_px,
+                                      bool bold) noexcept {
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+    auto& ft = ft_state();
+    if (!ft.initialized) {
+        ft.init();
+    }
+    if (ft.active) {
+        std::int32_t width = 0;
+        std::size_t pos = 0;
+        while (pos < text.size()) {
+            const std::uint32_t cp = next_utf8(text, pos);
+            if (const CachedGlyph* g = ft.get_glyph(cp, height_px, bold)) {
+                width += g->advance_px;
+            }
+        }
+        return width;
+    }
+#endif
+    std::int32_t width = 0;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        width += bitmap_glyph_advance_px(lookup_bitmap_glyph(next_utf8(text, pos)), height_px, bold);
+    }
+    return width;
+}
+
+void draw_text_pixels_impl(Canvas& canvas,
+                           std::int32_t px_start,
+                           std::int32_t py0,
+                           std::int32_t target_h_px,
+                           std::string_view text,
+                           Color color,
+                           bool bold) noexcept {
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+    auto& ft = ft_state();
+    if (!ft.initialized) {
+        ft.init();
+    }
+    if (ft.active) {
+        const std::int32_t baseline_y = py0 + (target_h_px * 82 + 50) / 100;
+        std::int32_t pen_x = px_start;
+        std::size_t pos = 0U;
+        while (pos < text.size()) {
+            const std::uint32_t cp = next_utf8(text, pos);
+            const CachedGlyph* g = ft.get_glyph(cp, target_h_px, bold);
+            if (g == nullptr) {
+                continue;
+            }
+            const std::int32_t gx0 = pen_x + g->left;
+            const std::int32_t gy0 = baseline_y - g->top;
+            for (std::int32_t r = 0; r < g->height; ++r) {
+                const std::uint8_t* row =
+                    g->alpha.data() + static_cast<std::size_t>(r) * static_cast<std::size_t>(g->width);
+                for (std::int32_t c = 0; c < g->width; ++c) {
+                    const std::uint8_t cov = row[c];
+                    if (cov != 0U) {
+                        canvas.blend_pixel_px(gx0 + c, gy0 + r, color, cov);
+                    }
+                }
+            }
+            pen_x += g->advance_px;
+        }
+        return;
+    }
+#endif
+    std::int32_t cursor_x = px_start;
+    std::size_t pos = 0U;
+    while (pos < text.size()) {
+        const Glyph& g = lookup_bitmap_glyph(next_utf8(text, pos));
+        draw_bitmap_glyph_px(canvas, cursor_x, py0, target_h_px, g, color, bold);
+        cursor_x += bitmap_glyph_advance_px(g, target_h_px, bold);
+    }
+}
+
 }  // namespace
+
+bool init_platform_fonts() noexcept {
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+    return ft_state().init();
+#else
+    return false;
+#endif
+}
+
+void shutdown_platform_fonts() noexcept {
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+    ft_state().shutdown();
+#endif
+}
+
+FontBackendStatus font_backend_status() noexcept {
+#if defined(KAIBENCH_HAS_FREETYPE) && KAIBENCH_HAS_FREETYPE
+    auto& ft = ft_state();
+    if (!ft.initialized) {
+        ft.init();
+    }
+    return FontBackendStatus{
+        ft.active,
+        ft.shared_font_loaded,
+        ft.pl_init_rc,
+        ft.pl_font_rc,
+        ft.backend_name,
+        ft.face_name,
+    };
+#else
+    return FontBackendStatus{};
+#endif
+}
+
+std::int32_t measure_text_width(const Canvas& canvas,
+                                  std::string_view text,
+                                  std::int32_t font_height_logical,
+                                  bool bold) noexcept {
+    if (text.empty() || font_height_logical <= 0 || canvas.width_px() <= 0 ||
+        canvas.height_px() <= 0) {
+        return 0;
+    }
+    const std::int32_t height_px = text_height_pixels(canvas, 0, font_height_logical);
+    const std::int32_t px_w = measure_text_pixels_impl(text, height_px, bold);
+    return (px_w * Canvas::kLogicalWidth + canvas.width_px() - 1) / canvas.width_px();
+}
 
 std::int32_t measure_text_width(std::string_view text,
                                   std::int32_t font_height_logical,
@@ -343,8 +777,7 @@ std::int32_t measure_text_width(std::string_view text,
     if (text.empty() || font_height_logical <= 0) {
         return 0;
     }
-    // Compute in reference 2x (720p) pixels then convert back to logical units so measurement matches draw.
-    return (measure_text_pixels(text, std::max(10, font_height_logical * 2), bold) + 1) / 2;
+    return (measure_text_pixels_impl(text, std::max(10, font_height_logical * 2), bold) + 1) / 2;
 }
 
 void draw_text(Canvas& canvas,
@@ -358,19 +791,10 @@ void draw_text(Canvas& canvas,
         canvas.height_px() <= 0) {
         return;
     }
-
-    std::int32_t cursor_x = canvas.scale_x(logical_x);
+    const std::int32_t px0 = canvas.scale_x(logical_x);
     const std::int32_t py0 = canvas.scale_y(logical_y);
-    const std::int32_t target_h_px =
-        text_height_pixels(canvas, logical_y, font_height_logical);
-
-    std::size_t pos = 0U;
-    while (pos < text.size()) {
-        const std::uint32_t cp = next_utf8(text, pos);
-        const Glyph& g = lookup_glyph(cp);
-        draw_glyph_px(canvas, cursor_x, py0, target_h_px, g, color, bold);
-        cursor_x += glyph_advance_px(g, target_h_px, bold);
-    }
+    const std::int32_t target_h_px = text_height_pixels(canvas, logical_y, font_height_logical);
+    draw_text_pixels_impl(canvas, px0, py0, target_h_px, text, color, bold);
 }
 
 void draw_text_clipped(Canvas& canvas,
@@ -381,27 +805,33 @@ void draw_text_clipped(Canvas& canvas,
                        std::int32_t font_height_logical,
                        Color color,
                        bool bold) {
-    if (max_width_logical <= 0 || font_height_logical <= 0 || text.empty()) {
+    if (max_width_logical <= 0 || font_height_logical <= 0 || text.empty() ||
+        canvas.width_px() <= 0 || canvas.height_px() <= 0) {
         return;
     }
-    const auto available_px = canvas.scale_x(logical_x + max_width_logical) - canvas.scale_x(logical_x);
+    const auto available_px =
+        canvas.scale_x(logical_x + max_width_logical) - canvas.scale_x(logical_x);
     const auto height_px = text_height_pixels(canvas, logical_y, font_height_logical);
-    if (measure_text_pixels(text, height_px, bold) <= available_px) {
+    if (measure_text_pixels_impl(text, height_px, bold) <= available_px) {
         draw_text(canvas, logical_x, logical_y, text, font_height_logical, color, bold);
         return;
     }
 
-    const std::int32_t ellipsis_w = measure_text_pixels("...", height_px, bold);
+    const std::int32_t ellipsis_w = measure_text_pixels_impl("...", height_px, bold);
     if (ellipsis_w >= available_px) {
         return;
     }
 
     std::size_t pos = 0U;
     std::size_t fitting_bytes = 0U;
-    auto width = ellipsis_w;
+    std::string prefix;
     while (pos < text.size()) {
-        width += glyph_advance_px(lookup_glyph(next_utf8(text, pos)), height_px, bold);
-        if (width > available_px) break;
+        next_utf8(text, pos);
+        prefix.assign(text.data(), pos);
+        const std::int32_t w = measure_text_pixels_impl(prefix, height_px, bold);
+        if (w + ellipsis_w > available_px) {
+            break;
+        }
         fitting_bytes = pos;
     }
     const std::string truncated = std::string(text.substr(0, fitting_bytes)) + "...";
@@ -416,19 +846,36 @@ void draw_text_centered(Canvas& canvas,
                         std::int32_t font_height_logical,
                         Color color,
                         bool bold) noexcept {
-    if (font_height_logical <= 0 || canvas.width_px() <= 0 || canvas.height_px() <= 0) return;
+    if (text.empty() || font_height_logical <= 0 || canvas.width_px() <= 0 ||
+        canvas.height_px() <= 0) {
+        return;
+    }
     const auto left_px = canvas.scale_x(logical_x);
     const auto width_px = canvas.scale_x(logical_x + width_logical) - left_px;
     const auto height_px = text_height_pixels(canvas, logical_y, font_height_logical);
-    const auto text_px = measure_text_pixels(text, height_px, bold);
-    auto cursor_x = left_px + std::max(0, (width_px - text_px) / 2);
-    const auto y_px = canvas.scale_y(logical_y);
-    std::size_t pos = 0;
-    while (pos < text.size()) {
-        const auto& glyph = lookup_glyph(next_utf8(text, pos));
-        draw_glyph_px(canvas, cursor_x, y_px, height_px, glyph, color, bold);
-        cursor_x += glyph_advance_px(glyph, height_px, bold);
+    const auto text_px = measure_text_pixels_impl(text, height_px, bold);
+    const auto px0 = left_px + std::max<std::int32_t>(0, (width_px - text_px) / 2);
+    const auto py0 = canvas.scale_y(logical_y);
+    draw_text_pixels_impl(canvas, px0, py0, height_px, text, color, bold);
+}
+
+void draw_text_right(Canvas& canvas,
+                     std::int32_t logical_right_x,
+                     std::int32_t logical_y,
+                     std::string_view text,
+                     std::int32_t font_height_logical,
+                     Color color,
+                     bool bold) noexcept {
+    if (text.empty() || font_height_logical <= 0 || canvas.width_px() <= 0 ||
+        canvas.height_px() <= 0) {
+        return;
     }
+    const auto right_px = canvas.scale_x(logical_right_x);
+    const auto height_px = text_height_pixels(canvas, logical_y, font_height_logical);
+    const auto text_px = measure_text_pixels_impl(text, height_px, bold);
+    const auto px0 = std::max<std::int32_t>(0, right_px - text_px);
+    const auto py0 = canvas.scale_y(logical_y);
+    draw_text_pixels_impl(canvas, px0, py0, height_px, text, color, bold);
 }
 
 }  // namespace kaibench::ui

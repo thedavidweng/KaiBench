@@ -313,6 +313,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1280, H = 720;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("01_overview_idle_1280x720", W, H, px);
@@ -329,6 +330,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1920, H = 1080;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         render_app_frame(canvas, st, ns2_docked);
         maybe_dump_ppm("02_overview_docked_1920x1080", W, H, px);
@@ -386,6 +388,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1280, H = 720;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         st.focus_zone = FocusZone::Content;
 

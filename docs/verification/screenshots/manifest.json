@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "font_backend": "freetype (host: Arial)",
+  "renderer_inputs_sha256": "c83d8af93df8688445a025200df1333876795ea93684abeee694ad233209831e",
+  "screenshots": {
+    "01_overview_idle_1280x720.png": {
+      "sha256": "b1068d1f6f1da3167e68b434e5d7659776a26294e7a57a01d5b60625ab3e0833",
+      "width": 1280,
+      "height": 720
+    },
+    "02_overview_docked_1920x1080.png": {
+      "sha256": "02c79cf6d15d3035050745b33847a189e24b8d7e138b7cbc2aded85040e68ff7",
+      "width": 1920,
+      "height": 1080
+    },
+    "03_overview_measured_sidebar_focus.png": {
+      "sha256": "464a3d39a238eba0ffb9f681d64b421db3150fdb1b28c83ee44c7451a2b16d37",
+      "width": 1280,
+      "height": 720
+    },
+    "04_progress_running.png": {
+      "sha256": "57ac5d213ae558d8e2f81a72058f3a2508ae79c43be52026a00aee06a3966593",
+      "width": 1280,
+      "height": 720
+    },
+    "05_progress_cancelling.png": {
+      "sha256": "4ed5cf7103ace82a14afa2a2a8176c4c48332c67d160fc32c7f2fa77de99579a",
+      "width": 1280,
+      "height": 720
+    },
+    "06_cpu_detail.png": {
+      "sha256": "101c86147d6c69002f5f78a1ecdb8024ff769123996f190074b9ed4512e0f2c6",
+      "width": 1280,
+      "height": 720
+    },
+    "07_memory_detail_chart.png": {
+      "sha256": "527a6ae2d059af17b972310493c371bc96898b77fccde4b82aa227e6c571d50f",
+      "width": 1280,
+      "height": 720
+    },
+    "08_gpu_detail_vulkan.png": {
+      "sha256": "dad7823f04f68cb2df6b4e6f25524d1cb90c58dbe82d992bb5063bed518c444c",
+      "width": 1280,
+      "height": 720
+    },
+    "09_gpu_detail_unavailable.png": {
+      "sha256": "ed27d366dfdb3ebcddc8a48c01c94a5a66ef1c0d2e34feda6c19426198508d55",
+      "width": 1280,
+      "height": 720
+    },
+    "10_storage_planned.png": {
+      "sha256": "e6554d301af83e6c53b7efc22164947c78f48a4071fc82c1d88e764e5195be34",
+      "width": 1280,
+      "height": 720
+    },
+    "11_stress_test_planned.png": {
+      "sha256": "d93f8bef3c6811e2b7c8c418740f5f690bced2c4b722c0347524a9cfc924efea",
+      "width": 1280,
+      "height": 720
+    },
+    "12_system_info.png": {
+      "sha256": "bddacba95fdbaedc44119b74171ebb20fae8758a6a8ad955966f60e9bb98f730",
+      "width": 1280,
+      "height": 720
+    },
+    "13_history_list.png": {
+      "sha256": "9b75874b920b9c887c8467f3b8e4b4d73bb63a4c273721e9c7b90a92c1422207",
+      "width": 1280,
+      "height": 720
+    },
+    "14_history_compare.png": {
+      "sha256": "02eef04f2d1c7bd2616975886ade9cbdbe12b65719f51fdb27f9088ac369e060",
+      "width": 1280,
+      "height": 720
+    },
+    "15_edge_long_clipping.png": {
+      "sha256": "10314389432a8034cef8466ad44532ea950621b92bae5c9e0ee76ecafa5c9c0b",
+      "width": 1280,
+      "height": 720
+    }
+  }
+}

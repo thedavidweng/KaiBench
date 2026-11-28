@@ -190,6 +190,150 @@ OverviewCardDisplay derive_gpu_card(const bench::BenchmarkReport* report,
     };
 }
 
+template <typename Snap>
+concept HasDisplayScaling = requires(const Snap& s) {
+    s.display_scaling.display_width_px;
+    s.display_scaling.display_height_px;
+    s.display_scaling.framebuffer_width_px;
+    s.display_scaling.framebuffer_height_px;
+    s.display_scaling.display_resolution_available;
+    s.display_scaling.mode;
+};
+
+template <typename Prog>
+concept HasPersistFailure = requires(const Prog& p) {
+    p.persist_failed;
+    p.persist_error_reason;
+};
+
+template <typename Snap>
+std::string format_display_scaling_row(const Canvas& canvas,
+                                       const Snap& snap,
+                                       bool& out_is_ok,
+                                       bool& out_is_warn) {
+    out_is_ok = false;
+    out_is_warn = false;
+    if constexpr (HasDisplayScaling<Snap>) {
+        const auto& ds = snap.display_scaling;
+        if (ds.framebuffer_width_px > 0U && ds.framebuffer_height_px > 0U) {
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                out_is_warn = true;
+                return "720p upscaled (1280x720 FB -> 1920x1080 Disp)";
+            }
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1920U && ds.framebuffer_height_px == 1080U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                out_is_ok = true;
+                return "Native 1080p (3x) \xC2\xB7 1920x1080 FB / 1920x1080 Disp";
+            }
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1280U && ds.display_height_px == 720U) {
+                out_is_ok = true;
+                return "Native 720p (2x) \xC2\xB7 1280x720 FB / 1280x720 Disp";
+            }
+        }
+    }
+    const auto kind = canvas.scaling_kind();
+    if (kind == FramebufferScalingKind::Upscaled720pTo1080p) {
+        out_is_warn = true;
+    } else if (kind == FramebufferScalingKind::Native1080p ||
+               (kind == FramebufferScalingKind::Native720p && canvas.display_width_px() > 0)) {
+        out_is_ok = true;
+    }
+    return canvas.scaling_label();
+}
+
+template <typename Snap>
+std::string overview_scaling_suffix(const Canvas& canvas,
+                                    const Snap& snap) {
+    if constexpr (HasDisplayScaling<Snap>) {
+        const auto& ds = snap.display_scaling;
+        if (ds.display_resolution_available) {
+            if (ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                return " \xC2\xB7 720p upscaled";
+            }
+            if (ds.framebuffer_width_px == 1920U && ds.framebuffer_height_px == 1080U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                return " \xC2\xB7 Native 1080p";
+            }
+            return {};
+        }
+    }
+    const auto kind = canvas.scaling_kind();
+    if (kind == FramebufferScalingKind::Upscaled720pTo1080p) {
+        return " \xC2\xB7 720p upscaled";
+    }
+    if (kind == FramebufferScalingKind::Native1080p) {
+        return " \xC2\xB7 Native 1080p";
+    }
+    return {};
+}
+
+struct FooterToken {
+    bool is_badge{false};
+    std::string text{};
+};
+
+std::vector<FooterToken> parse_footer_tokens(const std::string& hints) {
+    std::vector<FooterToken> tokens;
+    std::size_t i = 0;
+    std::string text_buf;
+    auto flush_text = [&]() {
+        if (!text_buf.empty()) {
+            tokens.push_back(FooterToken{false, text_buf});
+            text_buf.clear();
+        }
+    };
+    while (i < hints.size()) {
+        if (i + 2U < hints.size() && hints[i] == '(' && hints[i + 2U] == ')') {
+            const char key = hints[i + 1U];
+            if (key == 'A' || key == 'B' || key == 'X' || key == 'Y' || key == '+') {
+                flush_text();
+                tokens.push_back(FooterToken{true, std::string(1, key)});
+                i += 3U;
+                continue;
+            }
+        }
+        text_buf.push_back(hints[i]);
+        ++i;
+    }
+    flush_text();
+    return tokens;
+}
+
+void draw_footer_hints(Canvas& canvas, const std::string& hints, Color color) {
+    const auto tokens = parse_footer_tokens(hints);
+    constexpr std::int32_t kBadgeDiameter = 11;
+    constexpr std::int32_t kBadgeGap = 2;
+
+    std::int32_t total_w = 0;
+    for (const auto& tok : tokens) {
+        if (tok.is_badge) {
+            total_w += kBadgeDiameter + kBadgeGap;
+        } else {
+            total_w += measure_text_width(canvas, tok.text, 10, false);
+        }
+    }
+
+    std::int32_t x = std::max<std::int32_t>(160, 618 - total_w);
+    for (const auto& tok : tokens) {
+        if (tok.is_badge) {
+            const std::int32_t cx = x + 5;
+            const std::int32_t cy = 341;
+            canvas.draw_logical_circle(cx, cy, 5, color);
+            draw_text_centered(canvas, x, 337, kBadgeDiameter, tok.text, 8, color, false);
+            x += kBadgeDiameter + kBadgeGap;
+        } else {
+            draw_text(canvas, x, 336, tok.text, 10, color, false);
+            x += measure_text_width(canvas, tok.text, 10, false);
+        }
+    }
+}
+
 void draw_shell(Canvas& canvas,
                 const AppState& state,
                 const platform::SystemProbeSnapshot& snap) {
@@ -206,8 +350,7 @@ void draw_shell(Canvas& canvas,
         std::string("v0.1 \xC2\xB7 ") +
         (snap.launch_context.kind == platform::LaunchContextKind::Ns1Compat ? "Switch 2 (Compat)"
                                                                            : "Switch 2");
-    const std::int32_t hr_w = measure_text_width(header_right, 10, false);
-    draw_text(canvas, 618 - hr_w, 19, header_right, 10, kTextSecondary, false);
+    draw_text_right(canvas, 618, 19, header_right, 10, kTextSecondary, false);
 
     // Sidebar navigation
     for (std::size_t i = 0; i < kSidebarItemCount; ++i) {
@@ -241,8 +384,7 @@ void draw_shell(Canvas& canvas,
     draw_text(canvas, 23, 336, "Local results only", 10, kTextSecondary, false);
 
     const std::string hints = footer_hints(state);
-    const std::int32_t hints_w = measure_text_width(hints, 10, false);
-    draw_text(canvas, 618 - hints_w, 336, hints, 10, kFooterHint, false);
+    draw_footer_hints(canvas, hints, kFooterHint);
 }
 
 void draw_info_rows(Canvas& canvas,
@@ -389,7 +531,8 @@ void draw_overview_page(Canvas& canvas,
         snap.operation_mode.ok()
             ? platform::operation_mode_label(*snap.operation_mode.value)
             : "Mode unavailable";
-    const std::string subtitle = std::string("Nintendo Switch 2 \xC2\xB7 ") + mode_str;
+    const std::string subtitle =
+        std::string("Nintendo Switch 2 \xC2\xB7 ") + mode_str + overview_scaling_suffix(canvas, snap);
     draw_text_clipped(canvas, kContentX, 89, kContentW, subtitle, 10, kTextSecondary, false);
 
     // Launch-context strip
@@ -701,7 +844,22 @@ void draw_system_info_page(Canvas& canvas,
                            const platform::SystemProbeSnapshot& snap) {
     using namespace palette;
 
-    const std::vector<InfoRow> rows = build_system_info_rows(snap);
+    std::vector<InfoRow> rows = build_system_info_rows(snap);
+    bool disp_ok = false;
+    bool disp_warn = false;
+    const std::string disp_str = format_display_scaling_row(canvas, snap, disp_ok, disp_warn);
+    const auto font_st = font_backend_status();
+    std::string font_str = font_st.backend_name;
+    if (!font_st.shared_font_loaded && font_st.pl_init_result != 0U) {
+        font_str += " (pl:u " + platform::format_hex32(font_st.pl_init_result) + ")";
+    }
+
+    const std::size_t insert_pos = std::min<std::size_t>(4U, rows.size());
+    rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(insert_pos),
+                InfoRow{"Font Renderer", font_str, false, font_st.freetype_active});
+    rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(insert_pos),
+                InfoRow{"Display / Scaling", disp_str, disp_warn, disp_ok});
+
     state.max_content_scroll =
         rows.size() > kMaxVisibleInfoRows ? (rows.size() - kMaxVisibleInfoRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
