@@ -47,6 +47,7 @@ struct ComparisonContextSummary {
     std::vector<EnvironmentDiffItem> env_items{};
     std::vector<std::string> intentional_axes{};
     std::vector<std::string> uncontrolled_diffs{};
+    std::string title_scope_note{};
 };
 
 struct SubtestComparison {

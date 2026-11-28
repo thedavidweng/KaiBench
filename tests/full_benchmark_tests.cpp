@@ -395,6 +395,42 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
     std::filesystem::remove_all(temp_dir);
 }
 
+KB_TEST(full_benchmark_populates_sdk_build_info_separated_launch_policy_and_save_error_state) {
+    auto backend = std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
+    auto snap = make_full_probe_snapshot(
+        LaunchContextKind::Ns2Native, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL, true);
+
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.gpu_backend = backend;
+    hooks.persist_report = [](const std::string& dir, const BenchmarkReport&) {
+        return PersistReportResult{
+            false,
+            "",
+            StructuredError{"storage", "ENOSPC", "No space left on SD card", dir},
+        };
+    };
+
+    BenchmarkRunner runner;
+    RunConfig cfg{RunProfile::Quick, "full", "/virtual/full", "full-save-fail", true};
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+    runner.wait();
+
+    const RunnerProgress prog = runner.snapshot_progress();
+    KB_EXPECT_TRUE(prog.persist_attempted);
+    KB_EXPECT_TRUE(prog.persist_failed);
+    KB_EXPECT_FALSE(prog.persist_succeeded);
+    KB_EXPECT_EQ(prog.persist_error_reason, "No space left on SD card");
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+    KB_EXPECT_FALSE(rep.build_info.app_version.empty());
+    KB_EXPECT_FALSE(rep.build_info.libounce_version.empty());
+    KB_EXPECT_FALSE(rep.build_info.ouncevk_version.empty());
+    KB_EXPECT_EQ(rep.probes.launch_context.program_id_classification, "ns2_app_range");
+    KB_EXPECT_FALSE(rep.probes.launch_context.hardware_limits_inferred_from_program_id);
+    KB_EXPECT_EQ(rep.probes.launch_context.runtime_policy.permitted_core_count, 4U);
+}
+
 }  // namespace
 
 int main() {

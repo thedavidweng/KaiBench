@@ -73,11 +73,47 @@ struct KaihenHenInfo {
     std::uint64_t hen_process_id{0};
     std::uint32_t protocol_version{0};
     std::uint32_t initialization_result{0};
+    std::optional<std::string> build_identity{};
+    bool protocol_identifies_build{false};
+};
+
+struct RuntimePolicyObservation {
+    std::optional<bool> is_application{};
+    std::optional<std::uint64_t> allowed_core_mask{};
+    std::uint32_t permitted_core_count{0};
+    std::optional<std::uint64_t> process_memory_limit_bytes{};
+    std::optional<std::uint64_t> process_memory_used_bytes{};
+    std::optional<std::uint64_t> process_memory_remaining_bytes{};
+    std::optional<std::uint64_t> heap_override_bytes{};
+    bool vulkan_available{false};
+    std::int32_t vk_init_result{0};
+    std::string summary{};
 };
 
 struct LaunchContext {
     LaunchContextKind kind{LaunchContextKind::Unknown};
+    std::string program_id_classification{"unavailable"};
+    bool hardware_limits_inferred_from_program_id{false};
+    RuntimePolicyObservation runtime_policy{};
     std::vector<std::string> evidence{};
+};
+
+enum class DisplayScalingMode {
+    Unknown,
+    Native720p,
+    Native1080p,
+    Upscaled720pTo1080p,
+    Custom,
+};
+
+struct DisplayScalingInfo {
+    std::uint32_t display_width_px{0};
+    std::uint32_t display_height_px{0};
+    std::uint32_t framebuffer_width_px{0};
+    std::uint32_t framebuffer_height_px{0};
+    bool display_resolution_available{false};
+    DisplayScalingMode mode{DisplayScalingMode::Unknown};
+    std::string source{};
 };
 
 struct SystemProbeSnapshot {
@@ -96,13 +132,16 @@ struct SystemProbeSnapshot {
     // Process memory budget vs usage & NRO heap vs allocator
     ProbeValue<std::uint64_t> total_memory_bytes{};
     ProbeValue<std::uint64_t> used_memory_bytes{};
+    ProbeValue<std::uint64_t> remaining_memory_bytes{};
     ProbeValue<std::uint64_t> total_non_system_memory_bytes{};
     ProbeValue<std::uint64_t> used_non_system_memory_bytes{};
     ProbeValue<std::uint64_t> address_space_size_bytes{};
     ProbeValue<std::uint64_t> heap_region_size_bytes{};
     ProbeValue<std::uint64_t> heap_override_size_bytes{};
     ProbeValue<std::uint64_t> allocator_total_bytes{};
+    ProbeValue<std::uint64_t> allocator_used_bytes{};
     ProbeValue<std::uint64_t> allocator_free_bytes{};
+    ProbeValue<std::uint64_t> allocator_largest_free_block_bytes{};
     ProbeValue<std::uint64_t> resource_limit_memory_bytes{};
 
     // CPU core mask & observed processor
@@ -131,8 +170,15 @@ struct SystemProbeSnapshot {
     std::string vk_device_name{};
     std::optional<gpu::VulkanCapabilityReport> gpu_capabilities{};
 
+    DisplayScalingInfo display_scaling{};
     LaunchContext launch_context{};
 };
+
+/// Classifies raw Program ID range only; never infers hardware limits from Program ID.
+[[nodiscard]] const char* classify_program_id_range(std::uint64_t program_id) noexcept;
+
+/// Summarizes observed kernel/runtime resource policy independently of Program ID heuristics.
+[[nodiscard]] RuntimePolicyObservation observe_runtime_policy(const SystemProbeSnapshot& snap);
 
 /// Multi-signal launch-context classifier per SPEC.md Launch-Context Classification Rule.
 [[nodiscard]] LaunchContext classify_launch_context(const SystemProbeSnapshot& snap);
