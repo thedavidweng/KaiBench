@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bench/runner.hpp"
 #include "platform/system_probes.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
@@ -21,9 +22,16 @@ struct InfoRow {
 [[nodiscard]] std::vector<InfoRow> build_system_info_rows(
     const platform::SystemProbeSnapshot& snap);
 
+/// Builds the CPU benchmark detail rows with canonical units and explicit skipped/failed/cancelled states.
+[[nodiscard]] std::vector<InfoRow> build_cpu_result_rows(
+    const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* report);
+
 /// Renders the active KaiBench view into canvas and updates state.max_content_scroll.
 void render_app_frame(Canvas& canvas,
                       AppState& state,
-                      const platform::SystemProbeSnapshot& snap);
+                      const platform::SystemProbeSnapshot& snap,
+                      const bench::RunnerProgress* progress = nullptr,
+                      const bench::BenchmarkReport* latest_report = nullptr);
 
 }  // namespace kaibench::ui

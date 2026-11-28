@@ -9,8 +9,23 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(KAIBENCH_BUILD_TESTS "Build host unit tests" ON)
 option(KAIBENCH_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on host builds" OFF)
 
+find_path(KAIBENCH_ZSTD_INCLUDE_DIR zstd.h
+    HINTS /opt/devkitpro/portlibs/switch/include /opt/homebrew/opt/zstd/include /usr/local/include /usr/include
+)
+find_library(KAIBENCH_ZSTD_LIBRARY NAMES zstd libzstd
+    HINTS /opt/devkitpro/portlibs/switch/lib /opt/homebrew/opt/zstd/lib /usr/local/lib /usr/lib
+)
+if(NOT KAIBENCH_ZSTD_INCLUDE_DIR OR NOT KAIBENCH_ZSTD_LIBRARY)
+    message(FATAL_ERROR "libzstd (zstd.h + libzstd) is required for KaiBench CPU compression workloads")
+endif()
+
 add_library(kaibench_core STATIC
+    src/bench/cpu_workloads.cpp
+    src/bench/runner.cpp
+    src/bench/stats.cpp
     src/platform/system_probes.cpp
+    src/report/json_v1.cpp
+    src/report/report_store.cpp
     src/ui/app_state.cpp
     src/ui/canvas.cpp
     src/ui/display_coexistence.cpp
@@ -20,6 +35,11 @@ add_library(kaibench_core STATIC
 
 target_include_directories(kaibench_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${KAIBENCH_ZSTD_INCLUDE_DIR}"
+)
+
+target_link_libraries(kaibench_core PUBLIC
+    "${KAIBENCH_ZSTD_LIBRARY}"
 )
 
 target_compile_options(kaibench_core PRIVATE
@@ -132,5 +152,65 @@ else()
             -Werror=return-type
         )
         add_test(NAME renderer_tests COMMAND kaibench_renderer_tests)
+
+        add_executable(kaibench_stats_tests
+            tests/stats_tests.cpp
+        )
+        target_link_libraries(kaibench_stats_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_stats_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME stats_tests COMMAND kaibench_stats_tests)
+
+        add_executable(kaibench_json_v1_tests
+            tests/json_v1_tests.cpp
+        )
+        target_link_libraries(kaibench_json_v1_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_json_v1_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME json_v1_tests COMMAND kaibench_json_v1_tests)
+
+        add_executable(kaibench_cpu_workloads_tests
+            tests/cpu_workloads_tests.cpp
+        )
+        target_link_libraries(kaibench_cpu_workloads_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_cpu_workloads_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME cpu_workloads_tests COMMAND kaibench_cpu_workloads_tests)
+
+        add_executable(kaibench_runner_tests
+            tests/runner_tests.cpp
+        )
+        target_link_libraries(kaibench_runner_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_runner_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME runner_tests COMMAND kaibench_runner_tests)
+
+        add_executable(kaibench_ui_bench_tests
+            tests/ui_bench_tests.cpp
+        )
+        target_link_libraries(kaibench_ui_bench_tests PRIVATE kaibench_core)
+        target_compile_options(kaibench_ui_bench_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror=return-type
+        )
+        add_test(NAME ui_bench_tests COMMAND kaibench_ui_bench_tests)
     endif()
 endif()

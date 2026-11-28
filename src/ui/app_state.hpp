@@ -1,7 +1,10 @@
 #pragma once
 
+#include "bench/types.hpp"
+
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace kaibench::ui {
@@ -29,6 +32,12 @@ enum class OverviewFocusItem {
     BenchmarkCta = 1,
 };
 
+enum class CpuFocusItem {
+    RunQuick = 0,
+    RunStandard = 1,
+    ResultsList = 2,
+};
+
 namespace NavButton {
 inline constexpr std::uint32_t Up = 1U << 0U;
 inline constexpr std::uint32_t Down = 1U << 1U;
@@ -50,10 +59,16 @@ struct AppState {
     FocusZone focus_zone{FocusZone::Content};
     std::size_t focused_nav_index{0U};
     OverviewFocusItem overview_focus{OverviewFocusItem::BenchmarkCta};
+    CpuFocusItem cpu_focus{CpuFocusItem::RunQuick};
     std::size_t content_scroll{0U};
     std::size_t max_content_scroll{0U};
     std::string cta_notice{};
     bool should_exit{false};
+
+    // Benchmark runner UI bridge
+    bool benchmark_running{false};
+    std::optional<bench::RunProfile> pending_run_request{};
+    bool pending_cancel_request{false};
 
     // Touch gesture tracking
     bool prev_touch_active{false};

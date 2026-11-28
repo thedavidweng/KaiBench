@@ -41,10 +41,11 @@
       "name": "zstd",
       "upstream": "https://github.com/facebook/zstd",
       "pinned_commit": "e50cdb0d407f5db512ed377fbee6c9ba473fea8e",
+      "package_version": "1.5.7-1",
       "license": "BSD-3-Clause",
       "phase": "P0",
-      "status": "planned_portlib",
-      "reuse_decision": "Planned for KB-005 CPU compression/decompression workload via devkitPro switch-libzstd portlib."
+      "status": "active_static_lib",
+      "reuse_decision": "Linked statically via devkitPro switch-libzstd portlib (elected BSD-3-Clause license) for P0 CPU compression/decompression workloads with lossless round-trip verification."
     },
     {
       "name": "nxdiag",

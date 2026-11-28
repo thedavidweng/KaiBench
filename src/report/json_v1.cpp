@@ -1,0 +1,1189 @@
+#include "report/json_v1.hpp"
+
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <sstream>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace kaibench::report {
+
+namespace {
+
+using namespace kaibench::bench;
+using namespace kaibench::platform;
+
+const char* probe_status_str(ProbeStatus s) noexcept {
+    switch (s) {
+        case ProbeStatus::Ok:
+            return "OK";
+        case ProbeStatus::Unavailable:
+            return "UNAVAILABLE";
+        case ProbeStatus::Unsupported:
+            return "UNSUPPORTED";
+        case ProbeStatus::Failed:
+            return "FAILED";
+    }
+    return "UNAVAILABLE";
+}
+
+ProbeStatus parse_probe_status(const std::string& s) noexcept {
+    if (s == "OK") return ProbeStatus::Ok;
+    if (s == "UNSUPPORTED") return ProbeStatus::Unsupported;
+    if (s == "FAILED") return ProbeStatus::Failed;
+    return ProbeStatus::Unavailable;
+}
+
+RunProfile parse_profile(const std::string& s) noexcept {
+    if (s == "standard") return RunProfile::Standard;
+    return RunProfile::Quick;
+}
+
+RunStatus parse_run_status(const std::string& s) noexcept {
+    if (s == "completed") return RunStatus::Completed;
+    if (s == "partial") return RunStatus::Partial;
+    if (s == "cancelled") return RunStatus::Cancelled;
+    return RunStatus::Failed;
+}
+
+SubtestStatus parse_subtest_status(const std::string& s) noexcept {
+    if (s == "COMPLETED") return SubtestStatus::Completed;
+    if (s == "SKIPPED_INSUFFICIENT_MEMORY") return SubtestStatus::SkippedInsufficientMemory;
+    if (s == "UNSUPPORTED") return SubtestStatus::Unsupported;
+    if (s == "CANCELLED") return SubtestStatus::Cancelled;
+    return SubtestStatus::Failed;
+}
+
+const char* op_mode_id(OperationMode m) noexcept {
+    switch (m) {
+        case OperationMode::Handheld:
+            return "handheld";
+        case OperationMode::Docked:
+            return "docked";
+        case OperationMode::Unknown:
+            return "unknown";
+    }
+    return "unknown";
+}
+
+OperationMode parse_op_mode(const std::string& s) noexcept {
+    if (s == "handheld") return OperationMode::Handheld;
+    if (s == "docked") return OperationMode::Docked;
+    return OperationMode::Unknown;
+}
+
+const char* perf_mode_id(PerformanceMode m) noexcept {
+    switch (m) {
+        case PerformanceMode::Normal:
+            return "normal";
+        case PerformanceMode::Boost:
+            return "boost";
+        case PerformanceMode::Unknown:
+            return "unknown";
+    }
+    return "unknown";
+}
+
+PerformanceMode parse_perf_mode(const std::string& s) noexcept {
+    if (s == "normal") return PerformanceMode::Normal;
+    if (s == "boost") return PerformanceMode::Boost;
+    return PerformanceMode::Unknown;
+}
+
+LaunchContextKind parse_launch_context_kind(const std::string& s) noexcept {
+    if (s == "ns2_native") return LaunchContextKind::Ns2Native;
+    if (s == "ns1_compat") return LaunchContextKind::Ns1Compat;
+    return LaunchContextKind::Unknown;
+}
+
+void append_escaped(std::string& out, std::string_view s) {
+    out.push_back('"');
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\b':
+                out += "\\b";
+                break;
+            case '\f':
+                out += "\\f";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20U) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+}
+
+void append_opt_double(std::string& out, const std::optional<double>& val) {
+    if (!val.has_value() || !std::isfinite(*val)) {
+        out += "null";
+        return;
+    }
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.12g", *val);
+    std::string_view sv(buf);
+    if (sv == "nan" || sv == "NaN" || sv == "inf" || sv == "-inf" || sv == "Infinity" ||
+        sv == "-Infinity") {
+        out += "null";
+        return;
+    }
+    out += buf;
+}
+
+void append_opt_u64(std::string& out, const std::optional<std::uint64_t>& val) {
+    if (!val.has_value()) {
+        out += "null";
+        return;
+    }
+    out += std::to_string(*val);
+}
+
+void append_opt_i32(std::string& out, const std::optional<std::int32_t>& val) {
+    if (!val.has_value()) {
+        out += "null";
+        return;
+    }
+    out += std::to_string(*val);
+}
+
+void append_opt_u32(std::string& out, const std::optional<std::uint32_t>& val) {
+    if (!val.has_value()) {
+        out += "null";
+        return;
+    }
+    out += std::to_string(*val);
+}
+
+void append_opt_string(std::string& out, const std::optional<std::string>& val) {
+    if (!val.has_value()) {
+        out += "null";
+        return;
+    }
+    append_escaped(out, *val);
+}
+
+void append_structured_error(std::string& out, const StructuredError& err) {
+    out += "{\"domain\":";
+    append_escaped(out, err.domain);
+    out += ",\"code\":";
+    append_escaped(out, err.code);
+    out += ",\"reason\":";
+    append_escaped(out, err.reason);
+    out += ",\"context\":";
+    append_escaped(out, err.context);
+    out += "}";
+}
+
+template <typename T>
+void append_probe_field(std::string& out,
+                        const char* key,
+                        const ProbeValue<T>& probe,
+                        const char* unit,
+                        bool as_signed = false) {
+    append_escaped(out, key);
+    out += ":{\"value\":";
+    if (probe.ok()) {
+        if constexpr (std::is_same_v<T, std::string>) {
+            append_escaped(out, *probe.value);
+        } else if constexpr (std::is_same_v<T, bool>) {
+            out += (*probe.value ? "true" : "false");
+        } else if (as_signed) {
+            out += std::to_string(static_cast<std::int64_t>(*probe.value));
+        } else {
+            out += std::to_string(static_cast<std::uint64_t>(*probe.value));
+        }
+    } else {
+        out += "null";
+    }
+    out += ",\"unit\":";
+    append_escaped(out, unit);
+    out += ",\"status\":";
+    append_escaped(out, probe_status_str(probe.status));
+    out += ",\"source\":";
+    append_escaped(out, probe.source);
+    out += ",\"raw_result\":";
+    out += std::to_string(probe.raw_result);
+    out += ",\"error\":";
+    if (!probe.ok() && (!probe.error_reason.empty() || probe.raw_result != 0U ||
+                        probe.status != ProbeStatus::Unavailable)) {
+        StructuredError err{
+            "horizon_svc",
+            probe.raw_result != 0U ? format_hex32(probe.raw_result) : probe_status_str(probe.status),
+            probe.error_reason.empty() ? std::string(probe_status_str(probe.status))
+                                       : probe.error_reason,
+            key};
+        append_structured_error(out, err);
+    } else {
+        out += "null";
+    }
+    out += "}";
+}
+
+// Minimal strict JSON DOM parser
+struct JsonValue;
+using JsonArray = std::vector<JsonValue>;
+using JsonObject = std::map<std::string, JsonValue>;
+
+struct JsonValue {
+    std::variant<std::nullptr_t, bool, double, std::uint64_t, std::int64_t, std::string, JsonArray, JsonObject>
+        data{nullptr};
+
+    [[nodiscard]] bool is_null() const noexcept {
+        return std::holds_alternative<std::nullptr_t>(data);
+    }
+    [[nodiscard]] const JsonObject* as_obj() const noexcept {
+        return std::get_if<JsonObject>(&data);
+    }
+    [[nodiscard]] const JsonArray* as_arr() const noexcept {
+        return std::get_if<JsonArray>(&data);
+    }
+    [[nodiscard]] const std::string* as_str() const noexcept {
+        return std::get_if<std::string>(&data);
+    }
+    [[nodiscard]] std::optional<bool> as_bool() const noexcept {
+        if (const auto* b = std::get_if<bool>(&data)) return *b;
+        return std::nullopt;
+    }
+    [[nodiscard]] std::optional<double> as_double() const noexcept {
+        if (const auto* d = std::get_if<double>(&data)) return *d;
+        if (const auto* u = std::get_if<std::uint64_t>(&data)) return static_cast<double>(*u);
+        if (const auto* i = std::get_if<std::int64_t>(&data)) return static_cast<double>(*i);
+        return std::nullopt;
+    }
+    [[nodiscard]] std::optional<std::uint64_t> as_u64() const noexcept {
+        if (const auto* u = std::get_if<std::uint64_t>(&data)) return *u;
+        if (const auto* i = std::get_if<std::int64_t>(&data)) {
+            return *i >= 0 ? std::optional<std::uint64_t>(static_cast<std::uint64_t>(*i))
+                           : std::nullopt;
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] std::optional<std::int64_t> as_i64() const noexcept {
+        if (const auto* i = std::get_if<std::int64_t>(&data)) return *i;
+        if (const auto* u = std::get_if<std::uint64_t>(&data)) return static_cast<std::int64_t>(*u);
+        return std::nullopt;
+    }
+};
+
+class JsonParser {
+public:
+    explicit JsonParser(std::string_view src) noexcept : s_(src) {}
+
+    bool parse(JsonValue& out, std::string& err) {
+        skip_ws();
+        if (!parse_value(out, err)) {
+            return false;
+        }
+        skip_ws();
+        if (pos_ != s_.size()) {
+            err = "Unexpected trailing content in JSON";
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::string_view s_;
+    std::size_t pos_{0};
+
+    void skip_ws() noexcept {
+        while (pos_ < s_.size() &&
+               (s_[pos_] == ' ' || s_[pos_] == '\t' || s_[pos_] == '\n' || s_[pos_] == '\r')) {
+            ++pos_;
+        }
+    }
+
+    bool consume(char ch) noexcept {
+        skip_ws();
+        if (pos_ < s_.size() && s_[pos_] == ch) {
+            ++pos_;
+            return true;
+        }
+        return false;
+    }
+
+    bool parse_value(JsonValue& out, std::string& err) {
+        skip_ws();
+        if (pos_ >= s_.size()) {
+            err = "Unexpected end of JSON";
+            return false;
+        }
+        const char ch = s_[pos_];
+        if (ch == '{') return parse_object(out, err);
+        if (ch == '[') return parse_array(out, err);
+        if (ch == '"') {
+            std::string str;
+            if (!parse_string(str, err)) return false;
+            out.data = std::move(str);
+            return true;
+        }
+        if (ch == 't' && s_.substr(pos_, 4) == "true") {
+            pos_ += 4;
+            out.data = true;
+            return true;
+        }
+        if (ch == 'f' && s_.substr(pos_, 5) == "false") {
+            pos_ += 5;
+            out.data = false;
+            return true;
+        }
+        if (ch == 'n' && s_.substr(pos_, 4) == "null") {
+            pos_ += 4;
+            out.data = nullptr;
+            return true;
+        }
+        if (ch == '-' || std::isdigit(static_cast<unsigned char>(ch))) {
+            return parse_number(out, err);
+        }
+        err = std::string("Unexpected character in JSON: ") + ch;
+        return false;
+    }
+
+    bool parse_string(std::string& out, std::string& err) {
+        if (pos_ >= s_.size() || s_[pos_] != '"') {
+            err = "Expected '\"'";
+            return false;
+        }
+        ++pos_;
+        out.clear();
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_++];
+            if (c == '"') {
+                return true;
+            }
+            if (c == '\\') {
+                if (pos_ >= s_.size()) {
+                    err = "Unterminated escape";
+                    return false;
+                }
+                const char esc = s_[pos_++];
+                switch (esc) {
+                    case '"': out.push_back('"'); break;
+                    case '\\': out.push_back('\\'); break;
+                    case '/': out.push_back('/'); break;
+                    case 'b': out.push_back('\b'); break;
+                    case 'f': out.push_back('\f'); break;
+                    case 'n': out.push_back('\n'); break;
+                    case 'r': out.push_back('\r'); break;
+                    case 't': out.push_back('\t'); break;
+                    case 'u': {
+                        if (pos_ + 4 > s_.size()) {
+                            err = "Invalid \\u escape";
+                            return false;
+                        }
+                        unsigned code = 0;
+                        for (int i = 0; i < 4; ++i) {
+                            const char h = s_[pos_++];
+                            code <<= 4U;
+                            if (h >= '0' && h <= '9') code |= static_cast<unsigned>(h - '0');
+                            else if (h >= 'a' && h <= 'f') code |= static_cast<unsigned>(h - 'a' + 10);
+                            else if (h >= 'A' && h <= 'F') code |= static_cast<unsigned>(h - 'A' + 10);
+                            else {
+                                err = "Invalid hex digit in \\u escape";
+                                return false;
+                            }
+                        }
+                        out.push_back(static_cast<char>(code & 0xFFU));
+                        break;
+                    }
+                    default:
+                        err = "Unknown escape sequence";
+                        return false;
+                }
+            } else {
+                out.push_back(c);
+            }
+        }
+        err = "Unterminated string";
+        return false;
+    }
+
+    bool parse_number(JsonValue& out, std::string& err) {
+        const std::size_t start = pos_;
+        bool is_neg = false;
+        bool is_float = false;
+        if (s_[pos_] == '-') {
+            is_neg = true;
+            ++pos_;
+        }
+        while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+            ++pos_;
+        }
+        if (pos_ < s_.size() && s_[pos_] == '.') {
+            is_float = true;
+            ++pos_;
+            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+                ++pos_;
+            }
+        }
+        if (pos_ < s_.size() && (s_[pos_] == 'e' || s_[pos_] == 'E')) {
+            is_float = true;
+            ++pos_;
+            if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) {
+                ++pos_;
+            }
+            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+                ++pos_;
+            }
+        }
+        const std::string token(s_.substr(start, pos_ - start));
+        if (token.empty() || token == "-") {
+            err = "Invalid JSON number";
+            return false;
+        }
+        char* end_ptr = nullptr;
+        if (is_float) {
+            const double val = std::strtod(token.c_str(), &end_ptr);
+            if (end_ptr != token.c_str() + token.size() || !std::isfinite(val)) {
+                err = "Invalid floating point JSON number";
+                return false;
+            }
+            out.data = val;
+        } else if (is_neg) {
+            const long long val = std::strtoll(token.c_str(), &end_ptr, 10);
+            if (end_ptr != token.c_str() + token.size()) {
+                err = "Invalid signed integer JSON number";
+                return false;
+            }
+            out.data = static_cast<std::int64_t>(val);
+        } else {
+            const unsigned long long val = std::strtoull(token.c_str(), &end_ptr, 10);
+            if (end_ptr != token.c_str() + token.size()) {
+                err = "Invalid unsigned integer JSON number";
+                return false;
+            }
+            out.data = static_cast<std::uint64_t>(val);
+        }
+        return true;
+    }
+
+    bool parse_array(JsonValue& out, std::string& err) {
+        if (!consume('[')) {
+            err = "Expected '['";
+            return false;
+        }
+        JsonArray arr;
+        skip_ws();
+        if (pos_ < s_.size() && s_[pos_] == ']') {
+            ++pos_;
+            out.data = std::move(arr);
+            return true;
+        }
+        while (true) {
+            JsonValue elem;
+            if (!parse_value(elem, err)) return false;
+            arr.push_back(std::move(elem));
+            if (consume(']')) {
+                out.data = std::move(arr);
+                return true;
+            }
+            if (!consume(',')) {
+                err = "Expected ',' or ']' in array";
+                return false;
+            }
+        }
+    }
+
+    bool parse_object(JsonValue& out, std::string& err) {
+        if (!consume('{')) {
+            err = "Expected '{'";
+            return false;
+        }
+        JsonObject obj;
+        skip_ws();
+        if (pos_ < s_.size() && s_[pos_] == '}') {
+            ++pos_;
+            out.data = std::move(obj);
+            return true;
+        }
+        while (true) {
+            skip_ws();
+            std::string key;
+            if (!parse_string(key, err)) return false;
+            if (!consume(':')) {
+                err = "Expected ':' after object key";
+                return false;
+            }
+            JsonValue val;
+            if (!parse_value(val, err)) return false;
+            obj.insert_or_assign(std::move(key), std::move(val));
+            if (consume('}')) {
+                out.data = std::move(obj);
+                return true;
+            }
+            if (!consume(',')) {
+                err = "Expected ',' or '}' in object";
+                return false;
+            }
+        }
+    }
+};
+
+const JsonValue* find_key(const JsonObject& obj, const char* key) {
+    const auto it = obj.find(key);
+    return it == obj.end() ? nullptr : &it->second;
+}
+
+std::string get_str(const JsonObject& obj, const char* key, const std::string& def = {}) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto* s = v->as_str()) return *s;
+    }
+    return def;
+}
+
+std::optional<std::string> get_opt_str(const JsonObject& obj, const char* key) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto* s = v->as_str()) return *s;
+    }
+    return std::nullopt;
+}
+
+bool get_bool(const JsonObject& obj, const char* key, bool def = false) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto b = v->as_bool()) return *b;
+    }
+    return def;
+}
+
+std::uint64_t get_u64(const JsonObject& obj, const char* key, std::uint64_t def = 0ULL) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto u = v->as_u64()) return *u;
+    }
+    return def;
+}
+
+std::optional<std::uint64_t> get_opt_u64(const JsonObject& obj, const char* key) {
+    if (const auto* v = find_key(obj, key)) {
+        return v->as_u64();
+    }
+    return std::nullopt;
+}
+
+std::optional<double> get_opt_double(const JsonObject& obj, const char* key) {
+    if (const auto* v = find_key(obj, key)) {
+        return v->as_double();
+    }
+    return std::nullopt;
+}
+
+std::optional<std::int32_t> get_opt_i32(const JsonObject& obj, const char* key) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto i = v->as_i64()) return static_cast<std::int32_t>(*i);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::uint32_t> get_opt_u32(const JsonObject& obj, const char* key) {
+    if (const auto* v = find_key(obj, key)) {
+        if (const auto u = v->as_u64()) return static_cast<std::uint32_t>(*u);
+    }
+    return std::nullopt;
+}
+
+StructuredError parse_error_obj(const JsonObject& obj) {
+    StructuredError e;
+    e.domain = get_str(obj, "domain");
+    e.code = get_str(obj, "code");
+    e.reason = get_str(obj, "reason");
+    e.context = get_str(obj, "context");
+    return e;
+}
+
+template <typename T>
+void parse_probe_field(const JsonObject& probes_obj, const char* key, ProbeValue<T>& out) {
+    const auto* pv = find_key(probes_obj, key);
+    if (pv == nullptr) return;
+    const auto* po = pv->as_obj();
+    if (po == nullptr) return;
+
+    out.status = parse_probe_status(get_str(*po, "status", "UNAVAILABLE"));
+    out.source = get_str(*po, "source");
+    out.raw_result = static_cast<std::uint32_t>(get_u64(*po, "raw_result", 0ULL));
+    if (const auto* err_v = find_key(*po, "error")) {
+        if (const auto* err_o = err_v->as_obj()) {
+            out.error_reason = get_str(*err_o, "reason");
+        }
+    }
+    if (const auto* val_v = find_key(*po, "value")) {
+        if (!val_v->is_null() && out.status == ProbeStatus::Ok) {
+            if constexpr (std::is_same_v<T, std::string>) {
+                if (const auto* s = val_v->as_str()) out.value = *s;
+            } else if constexpr (std::is_same_v<T, bool>) {
+                if (const auto b = val_v->as_bool()) out.value = *b;
+            } else if constexpr (std::is_signed_v<T>) {
+                if (const auto i = val_v->as_i64()) out.value = static_cast<T>(*i);
+            } else {
+                if (const auto u = val_v->as_u64()) out.value = static_cast<T>(*u);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+std::string serialize_report_json_v1(const BenchmarkReport& report) {
+    std::string out;
+    out.reserve(8192);
+
+    out += "{\n";
+    out += "  \"schema_version\": ";
+    append_escaped(out, report.schema_version);
+    out += ",\n  \"run_id\": ";
+    append_escaped(out, report.run_id);
+    out += ",\n  \"suite\": ";
+    append_escaped(out, report.suite);
+    out += ",\n  \"profile\": ";
+    append_escaped(out, run_profile_id(report.profile));
+    out += ",\n  \"status\": ";
+    append_escaped(out, run_status_id(report.status));
+    out += ",\n  \"started_at_ns\": " + std::to_string(report.started_at_ns);
+    out += ",\n  \"finished_at_ns\": " + std::to_string(report.finished_at_ns);
+
+    // build_info
+    out += ",\n  \"build_info\": {";
+    out += "\"app_name\":";
+    append_escaped(out, report.build_info.app_name);
+    out += ",\"app_version\":";
+    append_escaped(out, report.build_info.app_version);
+    out += ",\"target\":";
+    append_escaped(out, report.build_info.target);
+    out += ",\"compiler\":";
+    append_escaped(out, report.build_info.compiler);
+    out += ",\"cxx_standard\":";
+    append_escaped(out, report.build_info.cxx_standard);
+    out += ",\"isa_flags\":";
+    append_escaped(out, report.build_info.isa_flags);
+    out += ",\"optimization_flags\":";
+    append_escaped(out, report.build_info.optimization_flags);
+    out += ",\"workload_catalog_version\":";
+    append_escaped(out, report.build_info.workload_catalog_version);
+    out += ",\"zstd_version\":";
+    append_escaped(out, report.build_info.zstd_version);
+    out += "}";
+
+    // environment
+    out += ",\n  \"environment\": {";
+    out += "\"operation_mode\":";
+    append_escaped(out, op_mode_id(report.environment.operation_mode));
+    out += ",\"performance_mode\":";
+    append_escaped(out, perf_mode_id(report.environment.performance_mode));
+    out += ",\"hos_version\":";
+    append_opt_string(out, report.environment.hos_version);
+    out += ",\"firmware_version\":";
+    append_opt_string(out, report.environment.firmware_version);
+    out += ",\"allowed_core_mask\":";
+    append_opt_string(out, report.environment.allowed_core_mask);
+    out += ",\"permitted_cores\":[";
+    for (std::size_t i = 0; i < report.environment.permitted_cores.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        out += std::to_string(report.environment.permitted_cores[i]);
+    }
+    out += "],\"environment_changed\":";
+    out += (report.environment.environment_changed ? "true" : "false");
+    out += ",\"environment_change_notes\":[";
+    for (std::size_t i = 0; i < report.environment.environment_change_notes.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        append_escaped(out, report.environment.environment_change_notes[i]);
+    }
+    out += "]}";
+
+    // launch_context
+    out += ",\n  \"launch_context\": {";
+    out += "\"kind\":";
+    append_escaped(out, launch_context_short_id(report.probes.launch_context.kind));
+    out += ",\"program_id\":";
+    if (report.probes.program_id.ok()) {
+        append_escaped(out, format_hex64(*report.probes.program_id.value));
+    } else {
+        out += "null";
+    }
+    out += ",\"hos_is_kaihen\":";
+    out += (report.probes.hos_is_kaihen ? "true" : "false");
+    out += ",\"hos_is_atmosphere\":";
+    out += (report.probes.hos_is_atmosphere ? "true" : "false");
+    out += ",\"loader_info\":";
+    append_escaped(out, report.probes.loader_info);
+    out += ",\"evidence\":[";
+    for (std::size_t i = 0; i < report.probes.launch_context.evidence.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        append_escaped(out, report.probes.launch_context.evidence[i]);
+    }
+    out += "]}";
+
+    // probes
+    out += ",\n  \"probes\": {\n    ";
+    append_probe_field(out, "program_id", report.probes.program_id, "id");
+    out += ",\n    ";
+    append_probe_field(out, "is_application", report.probes.is_application, "bool");
+    out += ",\n    ";
+    append_probe_field(out, "firmware_version", report.probes.firmware_version, "string");
+    out += ",\n    ";
+    append_probe_field(out, "total_memory_bytes", report.probes.total_memory_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "used_memory_bytes", report.probes.used_memory_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "total_non_system_memory_bytes", report.probes.total_non_system_memory_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "used_non_system_memory_bytes", report.probes.used_non_system_memory_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "address_space_size_bytes", report.probes.address_space_size_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "heap_region_size_bytes", report.probes.heap_region_size_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "heap_override_size_bytes", report.probes.heap_override_size_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "allocator_total_bytes", report.probes.allocator_total_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "allocator_free_bytes", report.probes.allocator_free_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "resource_limit_memory_bytes", report.probes.resource_limit_memory_bytes, "bytes");
+    out += ",\n    ";
+    append_probe_field(out, "allowed_core_mask", report.probes.allowed_core_mask, "bitmask");
+    out += ",\n    ";
+    append_probe_field(out, "observed_processor_id", report.probes.observed_processor_id, "core_id");
+    out += ",\n    ";
+    append_probe_field(out, "tick_freq_hz", report.probes.tick_freq_hz, "Hz");
+    out += ",\n    ";
+    append_probe_field(out, "cpu_clock_hz", report.probes.cpu_clock_hz, "Hz");
+    out += ",\n    ";
+    append_probe_field(out, "gpu_clock_hz", report.probes.gpu_clock_hz, "Hz");
+    out += ",\n    ";
+    append_probe_field(out, "emc_clock_hz", report.probes.emc_clock_hz, "Hz");
+    out += ",\n    ";
+    append_probe_field(out, "soc_temp_mc", report.probes.soc_temp_mc, "mC", /*as_signed=*/true);
+    out += ",\n    ";
+    append_probe_field(out, "pcb_temp_mc", report.probes.pcb_temp_mc, "mC", /*as_signed=*/true);
+    out += ",\n    \"hos_version_raw\": " + std::to_string(report.probes.hos_version_raw);
+    out += ",\n    \"vulkan_available\": ";
+    out += (report.probes.vulkan_available ? "true" : "false");
+    out += ",\n    \"vk_init_result\": " + std::to_string(report.probes.vk_init_result);
+    out += ",\n    \"vk_device_count\": " + std::to_string(report.probes.vk_device_count);
+    out += ",\n    \"vk_device_name\": ";
+    append_escaped(out, report.probes.vk_device_name);
+    out += "\n  }";
+
+    // results
+    out += ",\n  \"results\": [";
+    for (std::size_t idx = 0; idx < report.results.size(); ++idx) {
+        const WorkloadResult& r = report.results[idx];
+        if (idx > 0) out += ",";
+        out += "\n    {";
+        out += "\"test_id\":";
+        append_escaped(out, r.test_id);
+        out += ",\"display_name\":";
+        append_escaped(out, r.display_name);
+        out += ",\"suite\":";
+        append_escaped(out, r.suite);
+        out += ",\"workload_version\":";
+        append_escaped(out, r.workload_version);
+        out += ",\"dataset_digest\":";
+        append_escaped(out, r.dataset_digest);
+        out += ",\"resolution\":";
+        append_opt_string(out, r.resolution);
+        out += ",\"precision\":";
+        append_escaped(out, r.precision);
+        out += ",\"backend\":";
+        append_escaped(out, r.backend);
+        out += ",\"timing_method\":";
+        append_escaped(out, r.timing_method);
+        out += ",\"profile\":";
+        append_escaped(out, run_profile_id(r.profile));
+        out += ",\"workload_mode\":";
+        append_escaped(out, r.workload_mode);
+        out += ",\"thread_count\":" + std::to_string(r.thread_count);
+        out += ",\"target_core\":";
+        append_opt_i32(out, r.target_core);
+        out += ",\"comparable\":";
+        out += (r.comparable ? "true" : "false");
+        out += ",\"status\":";
+        append_escaped(out, subtest_status_id(r.status));
+        out += ",\"required_bytes\":" + std::to_string(r.required_bytes);
+        out += ",\"available_bytes\":";
+        append_opt_u64(out, r.available_bytes);
+        out += ",\"scaling_ratio\":";
+        append_opt_double(out, r.scaling_ratio);
+
+        // metrics
+        out += ",\"metrics\":{";
+        out += "\"unit\":";
+        append_escaped(out, r.metrics.unit);
+        out += ",\"median_value\":";
+        append_opt_double(out, r.metrics.median_value);
+        out += ",\"mean_value\":";
+        append_opt_double(out, r.metrics.mean_value);
+        out += ",\"stddev_value\":";
+        append_opt_double(out, r.metrics.stddev_value);
+        out += ",\"cv_percent\":";
+        append_opt_double(out, r.metrics.cv_percent);
+        out += ",\"min_value\":";
+        append_opt_double(out, r.metrics.min_value);
+        out += ",\"max_value\":";
+        append_opt_double(out, r.metrics.max_value);
+        out += ",\"median_duration_ns\":";
+        append_opt_u64(out, r.metrics.median_duration_ns);
+        out += ",\"total_duration_ns\":";
+        append_opt_u64(out, r.metrics.total_duration_ns);
+        out += ",\"work_count\":";
+        append_opt_u64(out, r.metrics.work_count);
+        out += ",\"work_unit\":";
+        append_escaped(out, r.metrics.work_unit);
+        out += ",\"warmup_count\":" + std::to_string(r.metrics.warmup_count);
+        out += ",\"sample_count\":" + std::to_string(r.metrics.sample_count);
+        out += "}";
+
+        // raw_samples
+        out += ",\"raw_samples\":[";
+        for (std::size_t s = 0; s < r.raw_samples.size(); ++s) {
+            if (s > 0) out += ",";
+            out += "{\"duration_ns\":" + std::to_string(r.raw_samples[s].duration_ns);
+            out += ",\"value\":";
+            append_opt_double(out, r.raw_samples[s].value);
+            out += ",\"observed_core_before\":";
+            append_opt_u32(out, r.raw_samples[s].observed_core_before);
+            out += ",\"observed_core_after\":";
+            append_opt_u32(out, r.raw_samples[s].observed_core_after);
+            out += "}";
+        }
+        out += "]";
+
+        // validation
+        out += ",\"validation\":{";
+        out += "\"checked\":";
+        out += (r.validation.checked ? "true" : "false");
+        out += ",\"passed\":";
+        out += (r.validation.passed ? "true" : "false");
+        out += ",\"expected_digest\":";
+        append_escaped(out, r.validation.expected_digest);
+        out += ",\"actual_digest\":";
+        append_escaped(out, r.validation.actual_digest);
+        out += ",\"detail\":";
+        append_escaped(out, r.validation.detail);
+        out += "}";
+
+        // affinity
+        out += ",\"affinity\":{";
+        out += "\"pin_requested\":";
+        out += (r.affinity.pin_requested ? "true" : "false");
+        out += ",\"pin_succeeded\":";
+        out += (r.affinity.pin_succeeded ? "true" : "false");
+        out += ",\"target_cores\":[";
+        for (std::size_t c = 0; c < r.affinity.target_cores.size(); ++c) {
+            if (c > 0) out.push_back(',');
+            out += std::to_string(r.affinity.target_cores[c]);
+        }
+        out += "],\"observed_cores\":[";
+        for (std::size_t c = 0; c < r.affinity.observed_cores.size(); ++c) {
+            if (c > 0) out.push_back(',');
+            out += std::to_string(r.affinity.observed_cores[c]);
+        }
+        out += "],\"migrated\":";
+        out += (r.affinity.migrated ? "true" : "false");
+        out += ",\"error\":";
+        if (r.affinity.error.has_value()) {
+            append_structured_error(out, *r.affinity.error);
+        } else {
+            out += "null";
+        }
+        out += "}";
+
+        // error
+        out += ",\"error\":";
+        if (r.error.has_value()) {
+            append_structured_error(out, *r.error);
+        } else {
+            out += "null";
+        }
+        out += "}";
+    }
+    out += "\n  ]";
+
+    // errors
+    out += ",\n  \"errors\": [";
+    for (std::size_t i = 0; i < report.errors.size(); ++i) {
+        if (i > 0) out += ",";
+        out += "\n    ";
+        append_structured_error(out, report.errors[i]);
+    }
+    out += "\n  ]\n}\n";
+    return out;
+}
+
+bool deserialize_report_json_v1(std::string_view json_text,
+                                BenchmarkReport& out,
+                                std::string& error_out) {
+    JsonValue root;
+    JsonParser parser(json_text);
+    if (!parser.parse(root, error_out)) {
+        return false;
+    }
+    const auto* obj = root.as_obj();
+    if (obj == nullptr) {
+        error_out = "Top-level JSON value must be an object";
+        return false;
+    }
+
+    const std::string ver = get_str(*obj, "schema_version");
+    if (ver != "1.0") {
+        error_out = "Unsupported or missing schema_version: " + ver;
+        return false;
+    }
+
+    BenchmarkReport rep{};
+    rep.schema_version = ver;
+    rep.run_id = get_str(*obj, "run_id");
+    rep.suite = get_str(*obj, "suite", "cpu");
+    rep.profile = parse_profile(get_str(*obj, "profile", "quick"));
+    rep.status = parse_run_status(get_str(*obj, "status", "failed"));
+    rep.started_at_ns = get_u64(*obj, "started_at_ns", 0ULL);
+    rep.finished_at_ns = get_u64(*obj, "finished_at_ns", 0ULL);
+
+    if (const auto* bi_v = find_key(*obj, "build_info")) {
+        if (const auto* bi = bi_v->as_obj()) {
+            rep.build_info.app_name = get_str(*bi, "app_name", "KaiBench");
+            rep.build_info.app_version = get_str(*bi, "app_version", "0.1.0");
+            rep.build_info.target = get_str(*bi, "target");
+            rep.build_info.compiler = get_str(*bi, "compiler");
+            rep.build_info.cxx_standard = get_str(*bi, "cxx_standard", "C++20");
+            rep.build_info.isa_flags = get_str(*bi, "isa_flags");
+            rep.build_info.optimization_flags = get_str(*bi, "optimization_flags");
+            rep.build_info.workload_catalog_version = get_str(*bi, "workload_catalog_version");
+            rep.build_info.zstd_version = get_str(*bi, "zstd_version");
+        }
+    }
+
+    if (const auto* env_v = find_key(*obj, "environment")) {
+        if (const auto* env = env_v->as_obj()) {
+            rep.environment.operation_mode = parse_op_mode(get_str(*env, "operation_mode"));
+            rep.environment.performance_mode = parse_perf_mode(get_str(*env, "performance_mode"));
+            rep.environment.hos_version = get_opt_str(*env, "hos_version");
+            rep.environment.firmware_version = get_opt_str(*env, "firmware_version");
+            rep.environment.allowed_core_mask = get_opt_str(*env, "allowed_core_mask");
+            rep.environment.environment_changed = get_bool(*env, "environment_changed", false);
+            if (const auto* pc_v = find_key(*env, "permitted_cores")) {
+                if (const auto* pc = pc_v->as_arr()) {
+                    for (const auto& elem : *pc) {
+                        if (const auto iv = elem.as_i64()) {
+                            rep.environment.permitted_cores.push_back(static_cast<std::int32_t>(*iv));
+                        }
+                    }
+                }
+            }
+            if (const auto* notes_v = find_key(*env, "environment_change_notes")) {
+                if (const auto* notes = notes_v->as_arr()) {
+                    for (const auto& elem : *notes) {
+                        if (const auto* s = elem.as_str()) {
+                            rep.environment.environment_change_notes.push_back(*s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (const auto* probes_v = find_key(*obj, "probes")) {
+        if (const auto* probes = probes_v->as_obj()) {
+            parse_probe_field(*probes, "program_id", rep.probes.program_id);
+            parse_probe_field(*probes, "is_application", rep.probes.is_application);
+            parse_probe_field(*probes, "firmware_version", rep.probes.firmware_version);
+            parse_probe_field(*probes, "total_memory_bytes", rep.probes.total_memory_bytes);
+            parse_probe_field(*probes, "used_memory_bytes", rep.probes.used_memory_bytes);
+            parse_probe_field(*probes, "total_non_system_memory_bytes", rep.probes.total_non_system_memory_bytes);
+            parse_probe_field(*probes, "used_non_system_memory_bytes", rep.probes.used_non_system_memory_bytes);
+            parse_probe_field(*probes, "address_space_size_bytes", rep.probes.address_space_size_bytes);
+            parse_probe_field(*probes, "heap_region_size_bytes", rep.probes.heap_region_size_bytes);
+            parse_probe_field(*probes, "heap_override_size_bytes", rep.probes.heap_override_size_bytes);
+            parse_probe_field(*probes, "allocator_total_bytes", rep.probes.allocator_total_bytes);
+            parse_probe_field(*probes, "allocator_free_bytes", rep.probes.allocator_free_bytes);
+            parse_probe_field(*probes, "resource_limit_memory_bytes", rep.probes.resource_limit_memory_bytes);
+            parse_probe_field(*probes, "allowed_core_mask", rep.probes.allowed_core_mask);
+            parse_probe_field(*probes, "observed_processor_id", rep.probes.observed_processor_id);
+            parse_probe_field(*probes, "tick_freq_hz", rep.probes.tick_freq_hz);
+            parse_probe_field(*probes, "cpu_clock_hz", rep.probes.cpu_clock_hz);
+            parse_probe_field(*probes, "gpu_clock_hz", rep.probes.gpu_clock_hz);
+            parse_probe_field(*probes, "emc_clock_hz", rep.probes.emc_clock_hz);
+            parse_probe_field(*probes, "soc_temp_mc", rep.probes.soc_temp_mc);
+            parse_probe_field(*probes, "pcb_temp_mc", rep.probes.pcb_temp_mc);
+            rep.probes.hos_version_raw = static_cast<std::uint32_t>(get_u64(*probes, "hos_version_raw", 0ULL));
+            rep.probes.vulkan_available = get_bool(*probes, "vulkan_available", false);
+            if (const auto* vkr = find_key(*probes, "vk_init_result")) {
+                if (const auto iv = vkr->as_i64()) {
+                    rep.probes.vk_init_result = static_cast<std::int32_t>(*iv);
+                }
+            }
+            rep.probes.vk_device_count = static_cast<std::uint32_t>(get_u64(*probes, "vk_device_count", 0ULL));
+            rep.probes.vk_device_name = get_str(*probes, "vk_device_name");
+        }
+    }
+
+    rep.probes.operation_mode = ProbeValue<OperationMode>::ok(rep.environment.operation_mode, "json");
+    rep.probes.performance_mode = ProbeValue<PerformanceMode>::ok(rep.environment.performance_mode, "json");
+
+    if (const auto* lc_v = find_key(*obj, "launch_context")) {
+        if (const auto* lc = lc_v->as_obj()) {
+            rep.probes.launch_context.kind = parse_launch_context_kind(get_str(*lc, "kind"));
+            rep.probes.hos_is_kaihen = get_bool(*lc, "hos_is_kaihen", false);
+            rep.probes.hos_is_atmosphere = get_bool(*lc, "hos_is_atmosphere", false);
+            rep.probes.loader_info = get_str(*lc, "loader_info");
+            if (const auto* ev_v = find_key(*lc, "evidence")) {
+                if (const auto* ev = ev_v->as_arr()) {
+                    for (const auto& item : *ev) {
+                        if (const auto* s = item.as_str()) {
+                            rep.probes.launch_context.evidence.push_back(*s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (const auto* res_v = find_key(*obj, "results")) {
+        if (const auto* res_arr = res_v->as_arr()) {
+            for (const auto& item : *res_arr) {
+                const auto* ro = item.as_obj();
+                if (ro == nullptr) continue;
+
+                WorkloadResult r{};
+                r.test_id = get_str(*ro, "test_id");
+                r.display_name = get_str(*ro, "display_name");
+                r.suite = get_str(*ro, "suite", "cpu");
+                r.workload_version = get_str(*ro, "workload_version", "1.0");
+                r.dataset_digest = get_str(*ro, "dataset_digest");
+                r.resolution = get_opt_str(*ro, "resolution");
+                r.precision = get_str(*ro, "precision");
+                r.backend = get_str(*ro, "backend");
+                r.timing_method = get_str(*ro, "timing_method");
+                r.profile = parse_profile(get_str(*ro, "profile", "quick"));
+                r.workload_mode = get_str(*ro, "workload_mode");
+                r.thread_count = static_cast<std::uint32_t>(get_u64(*ro, "thread_count", 1ULL));
+                r.target_core = get_opt_i32(*ro, "target_core");
+                r.comparable = get_bool(*ro, "comparable", false);
+                r.status = parse_subtest_status(get_str(*ro, "status", "FAILED"));
+                r.required_bytes = get_u64(*ro, "required_bytes", 0ULL);
+                r.available_bytes = get_opt_u64(*ro, "available_bytes");
+                r.scaling_ratio = get_opt_double(*ro, "scaling_ratio");
+
+                if (const auto* mv = find_key(*ro, "metrics")) {
+                    if (const auto* mo = mv->as_obj()) {
+                        r.metrics.unit = get_str(*mo, "unit");
+                        r.metrics.median_value = get_opt_double(*mo, "median_value");
+                        r.metrics.mean_value = get_opt_double(*mo, "mean_value");
+                        r.metrics.stddev_value = get_opt_double(*mo, "stddev_value");
+                        r.metrics.cv_percent = get_opt_double(*mo, "cv_percent");
+                        r.metrics.min_value = get_opt_double(*mo, "min_value");
+                        r.metrics.max_value = get_opt_double(*mo, "max_value");
+                        r.metrics.median_duration_ns = get_opt_u64(*mo, "median_duration_ns");
+                        r.metrics.total_duration_ns = get_opt_u64(*mo, "total_duration_ns");
+                        r.metrics.work_count = get_opt_u64(*mo, "work_count");
+                        r.metrics.work_unit = get_str(*mo, "work_unit");
+                        r.metrics.warmup_count = static_cast<std::uint32_t>(get_u64(*mo, "warmup_count", 0ULL));
+                        r.metrics.sample_count = static_cast<std::uint32_t>(get_u64(*mo, "sample_count", 0ULL));
+                    }
+                }
+
+                if (const auto* rsv = find_key(*ro, "raw_samples")) {
+                    if (const auto* rsa = rsv->as_arr()) {
+                        for (const auto& se : *rsa) {
+                            if (const auto* so = se.as_obj()) {
+                                SampleRecord sr{};
+                                sr.duration_ns = get_u64(*so, "duration_ns", 0ULL);
+                                sr.value = get_opt_double(*so, "value");
+                                sr.observed_core_before = get_opt_u32(*so, "observed_core_before");
+                                sr.observed_core_after = get_opt_u32(*so, "observed_core_after");
+                                r.raw_samples.push_back(sr);
+                            }
+                        }
+                    }
+                }
+
+                if (const auto* vv = find_key(*ro, "validation")) {
+                    if (const auto* vo = vv->as_obj()) {
+                        r.validation.checked = get_bool(*vo, "checked", false);
+                        r.validation.passed = get_bool(*vo, "passed", false);
+                        r.validation.expected_digest = get_str(*vo, "expected_digest");
+                        r.validation.actual_digest = get_str(*vo, "actual_digest");
+                        r.validation.detail = get_str(*vo, "detail");
+                    }
+                }
+
+                if (const auto* av = find_key(*ro, "affinity")) {
+                    if (const auto* ao = av->as_obj()) {
+                        r.affinity.pin_requested = get_bool(*ao, "pin_requested", false);
+                        r.affinity.pin_succeeded = get_bool(*ao, "pin_succeeded", false);
+                        r.affinity.migrated = get_bool(*ao, "migrated", false);
+                        if (const auto* tc_v = find_key(*ao, "target_cores")) {
+                            if (const auto* tc = tc_v->as_arr()) {
+                                for (const auto& c : *tc) {
+                                    if (const auto iv = c.as_i64()) {
+                                        r.affinity.target_cores.push_back(static_cast<std::int32_t>(*iv));
+                                    }
+                                }
+                            }
+                        }
+                        if (const auto* oc_v = find_key(*ao, "observed_cores")) {
+                            if (const auto* oc = oc_v->as_arr()) {
+                                for (const auto& c : *oc) {
+                                    if (const auto uv = c.as_u64()) {
+                                        r.affinity.observed_cores.push_back(static_cast<std::uint32_t>(*uv));
+                                    }
+                                }
+                            }
+                        }
+                        if (const auto* ae_v = find_key(*ao, "error")) {
+                            if (const auto* ae = ae_v->as_obj()) {
+                                r.affinity.error = parse_error_obj(*ae);
+                            }
+                        }
+                    }
+                }
+
+                if (const auto* ev = find_key(*ro, "error")) {
+                    if (const auto* eo = ev->as_obj()) {
+                        r.error = parse_error_obj(*eo);
+                    }
+                }
+
+                rep.results.push_back(std::move(r));
+            }
+        }
+    }
+
+    if (const auto* errs_v = find_key(*obj, "errors")) {
+        if (const auto* errs_arr = errs_v->as_arr()) {
+            for (const auto& e : *errs_arr) {
+                if (const auto* eo = e.as_obj()) {
+                    rep.errors.push_back(parse_error_obj(*eo));
+                }
+            }
+        }
+    }
+
+    out = std::move(rep);
+    return true;
+}
+
+}  // namespace kaibench::report
