@@ -42,8 +42,8 @@ The current renderer also captures a **Before you start** screen at `1280×720` 
 | [`07_memory_detail_chart.png`](screenshots/07_memory_detail_chart.png) | Memory detail + 13-point latency chart | Log-scaled bars (`16K..32M`), `SKIP` marker on `64M`, inference summary stored separately, payload vs bus accounting. |
 | [`08_gpu_detail_vulkan.png`](screenshots/08_gpu_detail_vulkan.png) | GPU detail (`OunceVK` active) | `[vk_timestamp]` badge, heap Capacity vs Budget vs Used, FP16/RT probe status. |
 | [`09_gpu_detail_unavailable.png`](screenshots/09_gpu_detail_unavailable.png) | GPU detail (Vulkan unavailable) | Explicit `VK_ERROR_INITIALIZATION_FAILED (-3)` and no-CPU-fallback state. |
-| [`10_storage_planned.png`](screenshots/10_storage_planned.png) | Storage (P1 planned) | Honest `— (Not implemented in P0)` state, zero fake IOPS/MiB/s. |
-| [`11_stress_test_planned.png`](screenshots/11_stress_test_planned.png) | Stress Test (P1 planned) | Honest P1 planned status displaying only real thermal probe values. |
+| [`10_storage_planned.png`](screenshots/10_storage_planned.png) | Storage opt-in page | Quick, Standard, and Write Sweep actions, SD free/total, I/O path, and real workload rows. Filename kept from the original capture set. |
+| [`11_stress_test_planned.png`](screenshots/11_stress_test_planned.png) | Stress Test page | CPU presets, GPU shown off (`disabled_pending_live_display_lifecycle`), and live thermal probe rows. Filename kept from the original capture set. |
 | [`12_system_info.png`](screenshots/12_system_info.png) | System Info probes | Launch context, Program ID, `Display / Scaling`, `Font Renderer`, memory budget vs usage, NRO heap vs allocator, clocks, temps. |
 | [`13_history_list.png`](screenshots/13_history_list.png) | History list (`[A]` / `[B]` selected) | Chronological JSON v1 entries with profile, context, mode, and status. |
 | [`14_history_compare.png`](screenshots/14_history_compare.png) | Comparison (`A vs B`) | Intentional cross-context classification, partial-run warning, `Back`, no cause auto-attribution. |

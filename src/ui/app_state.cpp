@@ -335,7 +335,7 @@ void cycle_stress_preset_ui(AppState& state) {
 }
 
 void trigger_stress_target(AppState& state, bench::StressTarget target) {
-    if (target == bench::StressTarget::Gpu && !state.thermal_sensor_available) {
+    if (target == bench::StressTarget::Gpu) {
         state.cta_notice = tr(Str::NoticeStressGpuBlockedNoSensor);
         return;
     }

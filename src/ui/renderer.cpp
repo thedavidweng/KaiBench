@@ -842,9 +842,9 @@ void draw_stress_page(Canvas& canvas,
                 112,
                 141,
                 34,
-                tr(sensor_ok ? Str::StressBtnGpu : Str::StressBtnGpuGated),
+                tr(Str::StressBtnGpuGated),
                 g_foc,
-                sensor_ok ? (g_foc ? kAccent : kTextPrimary) : kWarning,
+                kWarning,
                 10);
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
@@ -1769,7 +1769,8 @@ std::vector<InfoRow> build_stress_result_rows(const platform::SystemProbeSnapsho
             continue;
         }
         if ((r.status == bench::SubtestStatus::Completed ||
-             r.status == bench::SubtestStatus::Cancelled) &&
+             r.status == bench::SubtestStatus::Cancelled ||
+             r.status == bench::SubtestStatus::ThermalAbort) &&
             r.metrics.median_value.has_value()) {
             std::string val = format_double_2(*r.metrics.median_value) + " " + r.metrics.unit;
             if (r.metrics.min_value.has_value() && r.metrics.max_value.has_value()) {
@@ -1778,6 +1779,8 @@ std::vector<InfoRow> build_stress_result_rows(const platform::SystemProbeSnapsho
             }
             if (r.status == bench::SubtestStatus::Cancelled) {
                 val += " [CANCELLED]";
+            } else if (r.status == bench::SubtestStatus::ThermalAbort) {
+                val += " [THERMAL_ABORT]";
             }
             rows.push_back(InfoRow{r.display_name,
                                    val,
@@ -1905,7 +1908,7 @@ void render_app_frame(Canvas& canvas,
                               kContentW,
                               tr(sensor_line),
                               10,
-                              (!is_gpu && !sensor_ok) ? kWarning : kTextPrimary);
+                              (is_gpu || !sensor_ok) ? kWarning : kTextPrimary);
             draw_text_clipped(canvas,
                               kContentX,
                               208,

@@ -42,6 +42,11 @@ enum class SubtestStatus {
     Unsupported,
     Failed,
     Cancelled,
+    /// Sustained stress stopped because a required thermal sensor crossed the
+    /// conservative software threshold or became invalid. Not an official hardware limit.
+    ThermalAbort,
+    /// Long GPU stress is not started: OunceVK suspends the UI framebuffer.
+    DisabledPendingLiveDisplayLifecycle,
 };
 
 struct StructuredError {
@@ -345,6 +350,10 @@ struct BenchmarkReport {
             return "FAILED";
         case SubtestStatus::Cancelled:
             return "CANCELLED";
+        case SubtestStatus::ThermalAbort:
+            return "THERMAL_ABORT";
+        case SubtestStatus::DisabledPendingLiveDisplayLifecycle:
+            return "disabled_pending_live_display_lifecycle";
     }
     return "FAILED";
 }

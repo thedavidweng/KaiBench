@@ -961,7 +961,9 @@
             "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
             "UNSUPPORTED",
             "FAILED",
-            "CANCELLED"
+            "CANCELLED",
+            "THERMAL_ABORT",
+            "disabled_pending_live_display_lifecycle"
           ]
         },
         "required_bytes": { "type": "integer", "minimum": 0 },
@@ -1042,7 +1044,8 @@
                   "SKIPPED_INSUFFICIENT_MEMORY",
                   "SKIPPED_INSUFFICIENT_STORAGE",
                   "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
-                  "UNSUPPORTED"
+                  "UNSUPPORTED",
+                  "disabled_pending_live_display_lifecycle"
                 ]
               }
             }

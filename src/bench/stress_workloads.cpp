@@ -539,12 +539,65 @@ CpuWorkloadOps make_gpu_stress_workload(std::uint32_t preset_seconds,
 
 }  // namespace
 
-bool is_thermal_sensor_valid(const platform::SystemProbeSnapshot& snap) noexcept {
-    if (!snap.soc_temp_mc.ok()) {
+namespace {
+
+[[nodiscard]] bool thermal_reading_sane(const platform::ProbeValue<std::int32_t>& probe,
+                                        std::int32_t& value_out) noexcept {
+    if (!probe.ok() || !probe.value.has_value()) {
         return false;
     }
-    const std::int32_t temp_mc = *snap.soc_temp_mc.value;
-    return temp_mc >= -20000 && temp_mc <= 150000;
+    value_out = *probe.value;
+    return value_out >= kThermalSaneMinMc && value_out <= kThermalSaneMaxMc;
+}
+
+}  // namespace
+
+bool is_thermal_sensor_valid(const platform::SystemProbeSnapshot& snap) noexcept {
+    std::int32_t soc = 0;
+    std::int32_t pcb = 0;
+    return thermal_reading_sane(snap.soc_temp_mc, soc) && thermal_reading_sane(snap.pcb_temp_mc, pcb);
+}
+
+ThermalAbortDecision evaluate_stress_thermal_abort(const platform::SystemProbeSnapshot& snap) {
+    std::int32_t soc = 0;
+    std::int32_t pcb = 0;
+    const bool soc_ok = thermal_reading_sane(snap.soc_temp_mc, soc);
+    const bool pcb_ok = thermal_reading_sane(snap.pcb_temp_mc, pcb);
+    if (!soc_ok || !pcb_ok) {
+        std::string which;
+        if (!soc_ok) {
+            which += "soc_temp_mc";
+        }
+        if (!pcb_ok) {
+            if (!which.empty()) {
+                which += ", ";
+            }
+            which += "pcb_temp_mc";
+        }
+        return ThermalAbortDecision{
+            ThermalAbortKind::SensorLost,
+            StructuredError{
+                "thermal",
+                "THERMAL_SENSOR_LOST",
+                "Required thermal sensor lost or outside the sane window (" + which +
+                    "). Sustained stress stopped. Clocks, fans, and system thermal limits were not changed.",
+                which,
+            },
+        };
+    }
+    if (soc >= kSoftwareSocAbortTempMc || pcb >= kSoftwarePcbAbortTempMc) {
+        std::string reason = "Software thermal protection stopped the run at SoC " +
+                             std::to_string(soc) + " mC / PCB " + std::to_string(pcb) +
+                             " mC. Defaults are SoC >= " + std::to_string(kSoftwareSocAbortTempMc) +
+                             " mC (80 C) or PCB >= " + std::to_string(kSoftwarePcbAbortTempMc) +
+                             " mC (65 C). These are conservative software defaults, not official hardware limits. "
+                             "Clocks, fans, and system thermal limits were not changed.";
+        return ThermalAbortDecision{
+            ThermalAbortKind::ThresholdExceeded,
+            StructuredError{"thermal", "THERMAL_THRESHOLD_EXCEEDED", std::move(reason), "soc_temp_mc,pcb_temp_mc"},
+        };
+    }
+    return {};
 }
 
 const char* make_stress_suite_id(StressTarget target, StressPreset preset) noexcept {

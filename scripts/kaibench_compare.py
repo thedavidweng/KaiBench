@@ -42,6 +42,8 @@ VALID_SUBTEST_STATUSES = {
     "UNSUPPORTED",
     "FAILED",
     "CANCELLED",
+    "THERMAL_ABORT",
+    "disabled_pending_live_display_lifecycle",
 }
 CANONICAL_UNITS = {
     "ns",

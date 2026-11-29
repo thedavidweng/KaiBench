@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kaibench::bench {
@@ -34,18 +35,37 @@ public:
 
     void track_file(std::string file_path);
     void track_small_files(std::uint32_t count);
-    void cleanup_now() noexcept;
+    void set_run_id(std::string run_id);
+    /// Writes `.kaibench-owned` listing only the names this run tracks.
+    [[nodiscard]] bool write_marker(std::string& error_out);
+    /// Unlinks tracked names, known small-file names, and the ownership marker, then removes
+    /// the directory. Does not delete any other file. Returns CLEANUP_FAILED when a tracked
+    /// unlink or the final directory removal fails.
+    [[nodiscard]] std::optional<StructuredError> cleanup_now();
 
     [[nodiscard]] const std::string& temp_dir() const noexcept { return temp_dir_; }
 
 private:
     std::string temp_dir_{};
+    std::string run_id_{};
     std::vector<std::string> tracked_files_{};
     std::uint32_t small_file_count_{0U};
 };
 
+inline constexpr std::string_view kStorageOwnershipMagic = "kaibench-storage-v1";
+inline constexpr const char* kStorageOwnershipMarkerName = ".kaibench-owned";
+
+struct StorageCleanupReport {
+    std::uint32_t removed_run_dirs{0};
+    std::vector<StructuredError> errors{};
+};
+
 struct StorageSuiteOptions {
     std::string temp_dir{};
+    /// Validated owner id recorded in the run marker. Empty skips a validated run id.
+    std::string run_id{};
+    /// Optional replacement for measured `fsync` calls. Empty uses `::fsync`.
+    std::function<int(int fd)> fsync_fn{};
     std::function<std::uint64_t()> now_ns{};
     std::optional<std::uint64_t> seq_dataset_bytes_override{};
     std::optional<std::uint64_t> sweep_dataset_bytes_override{};
@@ -54,6 +74,15 @@ struct StorageSuiteOptions {
     std::optional<std::uint32_t> small_file_count_override{};
     bool inject_readback_corruption{false};
 };
+
+/// Keeps letters, digits, `_`, and `-`, at most 80 characters. Empty input becomes `kb-run`.
+[[nodiscard]] std::string sanitize_storage_run_id(std::string_view raw);
+
+/// Removes only child directories named `run-<id>` whose ownership marker matches `id`.
+/// Listed safe relative names and the marker are unlinked. Other files, including loose
+/// `.tmp` and `.bin` files, are left in place. A directory that still contains strangers
+/// is reported as `CLEANUP_FAILED` and is not force-deleted.
+[[nodiscard]] StorageCleanupReport cleanup_stale_storage_runs(const std::string& tmp_root);
 
 /// Resolves `<report_dir>/tmp` ("sdmc:/config/KaiBench/tmp" on NS2).
 [[nodiscard]] std::string default_storage_temp_directory(const std::string& report_dir = {});

@@ -66,6 +66,11 @@ bool parse_subtest_status_strict(std::string_view s, SubtestStatus& out) noexcep
     if (s == "UNSUPPORTED") { out = SubtestStatus::Unsupported; return true; }
     if (s == "FAILED") { out = SubtestStatus::Failed; return true; }
     if (s == "CANCELLED") { out = SubtestStatus::Cancelled; return true; }
+    if (s == "THERMAL_ABORT") { out = SubtestStatus::ThermalAbort; return true; }
+    if (s == "disabled_pending_live_display_lifecycle") {
+        out = SubtestStatus::DisabledPendingLiveDisplayLifecycle;
+        return true;
+    }
     return false;
 }
 
@@ -2932,7 +2937,8 @@ bool validate_report_semantics(const BenchmarkReport& report,
                 r.status == SubtestStatus::SkippedInsufficientStorage ||
                 r.status == SubtestStatus::SkippedThermalSensorUnavailable ||
                 r.status == SubtestStatus::Unsupported ||
-                r.status == SubtestStatus::Failed) {
+                r.status == SubtestStatus::Failed ||
+                r.status == SubtestStatus::DisabledPendingLiveDisplayLifecycle) {
                 if (r.metrics.median_value.has_value()) {
                     error_out = "Skipped/unsupported/failed subtest must have null median_value: " + r.test_id;
                     return false;
@@ -2941,7 +2947,8 @@ bool validate_report_semantics(const BenchmarkReport& report,
             if (r.status == SubtestStatus::SkippedInsufficientMemory ||
                 r.status == SubtestStatus::SkippedInsufficientStorage ||
                 r.status == SubtestStatus::SkippedThermalSensorUnavailable ||
-                r.status == SubtestStatus::Unsupported) {
+                r.status == SubtestStatus::Unsupported ||
+                r.status == SubtestStatus::DisabledPendingLiveDisplayLifecycle) {
                 if (!r.raw_samples.empty() || r.metrics.sample_count != 0U) {
                     error_out = "Skipped/unsupported subtest must have 0 samples: " + r.test_id;
                     return false;

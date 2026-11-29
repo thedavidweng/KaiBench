@@ -91,6 +91,9 @@ struct CpuWorkloadOps {
                        const std::function<std::optional<std::uint32_t>()>& observe_cpu_fn,
                        std::vector<WorkerCoreSample>* setup_observations_out,
                        std::string& error_out)> setup_workers{};
+    /// Optional teardown. A returned error is recorded on the report and does not
+    /// rewrite a completed measurement.
+    std::function<std::optional<StructuredError>(PreparedWorkload& state)> release_resources{};
 };
 
 /// Builds the P0 CPU workload suite for the requested profile and permitted core list.

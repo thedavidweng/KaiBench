@@ -979,10 +979,23 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         suite_gpu_backend = deferred_gpu;
     }
     StorageSuiteOptions storage_opts{};
-    storage_opts.temp_dir = hooks.storage_temp_dir.empty()
-                                ? default_storage_temp_directory(config.report_dir)
-                                : hooks.storage_temp_dir;
     storage_opts.now_ns = hooks.now_ns;
+    const bool isolate_storage_run =
+        hooks.storage_temp_dir.empty() &&
+        (config.suite == "storage" || config.suite == "storage_sweep");
+    if (isolate_storage_run) {
+        const std::string storage_root = default_storage_temp_directory(config.report_dir);
+        const StorageCleanupReport stale = cleanup_stale_storage_runs(storage_root);
+        for (const auto& err : stale.errors) {
+            rep.errors.push_back(err);
+        }
+        storage_opts.run_id = sanitize_storage_run_id(rep.run_id);
+        storage_opts.temp_dir = storage_root + "/run-" + storage_opts.run_id;
+    } else {
+        storage_opts.temp_dir = hooks.storage_temp_dir.empty()
+                                    ? default_storage_temp_directory(config.report_dir)
+                                    : hooks.storage_temp_dir;
+    }
     std::vector<CpuWorkloadOps> suite =
         hooks.build_suite
             ? hooks.build_suite(config.profile, permitted_cores)
@@ -1022,6 +1035,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
     bool cancelled = false;
     bool suite_aborted = false;
+    bool thermal_aborted_run = false;
     bool gpu_phase_prepared = false;
     StructuredError suite_abort_error{};
     std::uint32_t completed_subtests = 0U;
@@ -1080,18 +1094,24 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
         const bool is_gpu_stress =
             spec.stress_meta.has_value() && spec.backend == "vulkan_ouncevk";
-        if (is_gpu_stress && !is_thermal_sensor_valid(initial_probes)) {
+        if (is_gpu_stress) {
+            // OunceVK suspends the UI framebuffer, so a 5–20 minute GPU stress run would
+            // hide live progress and thermal probes. Do not start it.
             WorkloadResult sr = init_workload_result(
                 spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
             sr.comparable = false;
-            sr.status = SubtestStatus::SkippedThermalSensorUnavailable;
+            sr.status = SubtestStatus::DisabledPendingLiveDisplayLifecycle;
+            sr.metrics.median_value.reset();
+            sr.metrics.sample_count = 0U;
+            sr.raw_samples.clear();
             if (sr.stress_meta.has_value()) {
                 sr.stress_meta->thermal_sensor_monitored = false;
             }
             sr.error = StructuredError{
-                "thermal",
-                "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
-                "GPU sustained stress gated: live read-only SoC thermal sensor (soc_temp_mc) is unavailable",
+                "runner",
+                "disabled_pending_live_display_lifecycle",
+                "Long GPU stress is disabled (disabled_pending_live_display_lifecycle) because "
+                "OunceVK suspends the UI framebuffer, so live progress and thermal probes would not be visible",
                 spec.test_id,
             };
             rep.errors.push_back(*sr.error);
@@ -1267,6 +1287,28 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             completed_steps += spec.warmup_count + spec.sample_count;
             continue;
         }
+
+        struct PreparedReleaseGuard {
+            CpuWorkloadOps* ops{nullptr};
+            PreparedWorkload* state{nullptr};
+            BenchmarkReport* report{nullptr};
+            ~PreparedReleaseGuard() {
+                if (ops == nullptr || state == nullptr || report == nullptr || !ops->release_resources) {
+                    return;
+                }
+                try {
+                    if (auto err = ops->release_resources(*state)) {
+                        report->errors.push_back(std::move(*err));
+                    }
+                } catch (const std::exception& ex) {
+                    report->errors.push_back(
+                        StructuredError{"storage", "CLEANUP_FAILED", ex.what(), {}});
+                } catch (...) {
+                    report->errors.push_back(StructuredError{
+                        "storage", "CLEANUP_FAILED", "Storage cleanup failed", {}});
+                }
+            }
+        } release_guard{&w, prepared.get(), &rep};
 
         // Target core(s) and affinity setup (CPU and CPU stress; never fabricate cores).
         std::vector<std::int32_t> target_cores;
@@ -1487,7 +1529,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         // Bounded sustained stress measurement loop (strict wall-clock cap + interval telemetry)
         if (res.stress_meta.has_value()) {
             auto& sm = *res.stress_meta;
-            sm.thermal_sensor_monitored = is_thermal_sensor_valid(initial_probes);
+            sm.thermal_sensor_monitored = false;
             const std::uint64_t target_duration_ns =
                 hooks.stress_duration_ns_override.value_or(
                     static_cast<std::uint64_t>(sm.preset_seconds) * 1'000'000'000ULL);
@@ -1535,10 +1577,9 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             std::uint64_t window_measured_ns = 0ULL;
             std::uint64_t total_work_accum = 0ULL;
 
-            auto record_telemetry_window = [&](std::uint64_t elapsed_ns) {
-                if (window_measured_ns == 0ULL || window_work == 0ULL) {
-                    return;
-                }
+            bool thermal_abort = false;
+            StructuredError thermal_err{};
+            auto record_telemetry_window = [&](std::uint64_t elapsed_ns) -> bool {
                 const platform::SystemProbeSnapshot snap_now =
                     hooks.refresh_probes ? hooks.refresh_probes() : initial_probes;
                 observe_probe_extremes(snap_now);
@@ -1556,24 +1597,48 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     rep.environment.environment_changed = true;
                 }
 
-                const auto val = compute_metric_value(window_work, window_measured_ns, spec.unit);
-                if (val.has_value()) {
-                    res.raw_samples.push_back(SampleRecord{
-                        window_measured_ns, val, std::nullopt, std::nullopt, std::nullopt,
-                        std::nullopt, std::nullopt, {}});
-                    StressTelemetryPoint pt{};
-                    pt.elapsed_ms = elapsed_ns / 1'000'000ULL;
-                    pt.throughput_value = *val;
-                    if (snap_now.soc_temp_mc.ok()) pt.soc_temp_mc = *snap_now.soc_temp_mc.value;
-                    if (snap_now.pcb_temp_mc.ok()) pt.pcb_temp_mc = *snap_now.pcb_temp_mc.value;
-                    if (snap_now.cpu_clock_hz.ok()) pt.cpu_clock_hz = *snap_now.cpu_clock_hz.value;
-                    if (snap_now.gpu_clock_hz.ok()) pt.gpu_clock_hz = *snap_now.gpu_clock_hz.value;
-                    if (snap_now.emc_clock_hz.ok()) pt.emc_clock_hz = *snap_now.emc_clock_hz.value;
-                    sm.time_series.push_back(pt);
+                if (window_measured_ns > 0ULL && window_work > 0ULL) {
+                    const auto val = compute_metric_value(window_work, window_measured_ns, spec.unit);
+                    if (val.has_value()) {
+                        res.raw_samples.push_back(SampleRecord{
+                            window_measured_ns, val, std::nullopt, std::nullopt, std::nullopt,
+                            std::nullopt, std::nullopt, {}});
+                        StressTelemetryPoint pt{};
+                        pt.elapsed_ms = elapsed_ns / 1'000'000ULL;
+                        pt.throughput_value = *val;
+                        if (snap_now.soc_temp_mc.ok()) pt.soc_temp_mc = *snap_now.soc_temp_mc.value;
+                        if (snap_now.pcb_temp_mc.ok()) pt.pcb_temp_mc = *snap_now.pcb_temp_mc.value;
+                        if (snap_now.cpu_clock_hz.ok()) pt.cpu_clock_hz = *snap_now.cpu_clock_hz.value;
+                        if (snap_now.gpu_clock_hz.ok()) pt.gpu_clock_hz = *snap_now.gpu_clock_hz.value;
+                        if (snap_now.emc_clock_hz.ok()) pt.emc_clock_hz = *snap_now.emc_clock_hz.value;
+                        sm.time_series.push_back(pt);
+                    }
+                    window_work = 0ULL;
+                    window_measured_ns = 0ULL;
                 }
-                window_work = 0ULL;
-                window_measured_ns = 0ULL;
+
+                const ThermalAbortDecision decision = evaluate_stress_thermal_abort(snap_now);
+                if (decision.kind == ThermalAbortKind::SensorLost) {
+                    sm.thermal_sensor_monitored = false;
+                }
+                if (decision.kind != ThermalAbortKind::None) {
+                    thermal_err = decision.error;
+                    return true;
+                }
+                return false;
             };
+
+            {
+                const platform::SystemProbeSnapshot live =
+                    hooks.refresh_probes ? hooks.refresh_probes() : initial_probes;
+                observe_probe_extremes(live);
+                const ThermalAbortDecision decision = evaluate_stress_thermal_abort(live);
+                sm.thermal_sensor_monitored = decision.kind != ThermalAbortKind::SensorLost;
+                if (decision.kind != ThermalAbortKind::None) {
+                    thermal_abort = true;
+                    thermal_err = decision.error;
+                }
+            }
 
             bool stress_failed = false;
             bool stress_unsupported = false;
@@ -1581,7 +1646,9 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             StructuredError stress_err{};
             constexpr std::uint64_t kMaxStressSlicesSafetyCap = 1'000'000ULL;
 
-            for (std::uint64_t slice_idx = 0ULL; slice_idx < kMaxStressSlicesSafetyCap; ++slice_idx) {
+            for (std::uint64_t slice_idx = 0ULL;
+                 !thermal_abort && slice_idx < kMaxStressSlicesSafetyCap;
+                 ++slice_idx) {
                 if (cancel_requested_.load(std::memory_order_acquire)) {
                     cancelled = true;
                     break;
@@ -1676,7 +1743,10 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 const std::uint64_t elapsed_after =
                     (now_after > stress_t0_ns) ? (now_after - stress_t0_ns) : raw_dt_ns;
                 if (elapsed_after >= next_sample_ns || elapsed_after >= target_duration_ns) {
-                    record_telemetry_window(elapsed_after);
+                    if (record_telemetry_window(elapsed_after)) {
+                        thermal_abort = true;
+                        break;
+                    }
                     next_sample_ns =
                         ((elapsed_after / sample_interval_ns) + 1ULL) * sample_interval_ns;
                 }
@@ -1688,9 +1758,12 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             const std::uint64_t end_ns = hooks.now_ns();
             const std::uint64_t total_elapsed_ns =
                 (end_ns > stress_t0_ns) ? (end_ns - stress_t0_ns) : window_measured_ns;
-            if (window_measured_ns > 0ULL && window_work > 0ULL && res.validation.passed &&
-                !stress_failed && !stress_unsupported && !stress_insufficient_mem) {
-                record_telemetry_window(total_elapsed_ns);
+            if (!thermal_abort && window_measured_ns > 0ULL && window_work > 0ULL &&
+                res.validation.passed && !stress_failed && !stress_unsupported &&
+                !stress_insufficient_mem) {
+                if (record_telemetry_window(total_elapsed_ns)) {
+                    thermal_abort = true;
+                }
             }
 
             if (!sm.time_series.empty()) {
@@ -1712,6 +1785,16 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     "runner", "CANCELLED", "Cancelled during sustained stress test", spec.test_id};
                 rep.errors.push_back(*res.error);
                 rep.results.push_back(std::move(res));
+                break;
+            }
+            if (thermal_abort) {
+                res.status = SubtestStatus::ThermalAbort;
+                res.comparable = false;
+                res.error = thermal_err;
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                ++failed_or_skipped_subtests;
+                thermal_aborted_run = true;
                 break;
             }
             if (stress_insufficient_mem || stress_unsupported || stress_failed) {
@@ -2106,11 +2189,15 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
     if (cancelled || cancel_requested_.load(std::memory_order_acquire)) {
         rep.status = RunStatus::Cancelled;
+    } else if (thermal_aborted_run && completed_subtests > 0U) {
+        rep.status = RunStatus::Partial;
     } else if (completed_subtests > 0U && failed_or_skipped_subtests == 0U) {
         rep.status = RunStatus::Completed;
     } else if (completed_subtests > 0U) {
         rep.status = RunStatus::Partial;
     } else {
+        // A thermal stop with no completed subtest stays Failed so the saved JSON
+        // remains a valid v1 report. The subtest status is THERMAL_ABORT.
         rep.status = RunStatus::Failed;
     }
 }

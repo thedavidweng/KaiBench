@@ -31,7 +31,7 @@ Every valid report contains the required top-level keys (`src/report/json_v1.cpp
 
 - **Result Metric Units:** `ns` (latency/durations), `MiB/s` (bandwidth), `IOPS` (random 4 KiB storage ops, paired with `storage_meta.throughput_mib_s`), `files/s` (small-file metadata throughput), `GFLOP/s` (FP compute), `GOPS` (integer ops), `MTris/s` / `MPix/s` / `MTex/s` / `FPS` / `KDraws/s` (offscreen graphics and draw submission).
 - **Probe Units:** `id`, `bool`, `string`, `bytes`, `bitmask`, `core_id`, `Hz`, `mC`.
-- **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `SKIPPED_INSUFFICIENT_STORAGE`, `SKIPPED_THERMAL_SENSOR_UNAVAILABLE`, `UNSUPPORTED`, `FAILED`, `CANCELLED`).
+- **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `SKIPPED_INSUFFICIENT_STORAGE`, `SKIPPED_THERMAL_SENSOR_UNAVAILABLE`, `UNSUPPORTED`, `FAILED`, `CANCELLED`, `THERMAL_ABORT`, `disabled_pending_live_display_lifecycle`). `THERMAL_ABORT` may keep the samples collected before the stop. `disabled_pending_live_display_lifecycle` has a null median and zero samples.
 - `created_at_utc`, `created_at_epoch_s`, and the timestamp in `run_id` use the console system clock. KaiBench does not synchronize time; set the console date and time before benchmarking if these values are wrong.
 
 ## Semantic Invariants

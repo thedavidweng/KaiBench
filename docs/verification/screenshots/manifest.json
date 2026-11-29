@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "font_backend": "freetype (host: embedded Noto Sans subsets)",
-  "renderer_inputs_sha256": "d09938363176e1b8748764c95453fe30ca1c817287a9656a85b57bb5fab97b4e",
+  "renderer_inputs_sha256": "ebf5048429d82a3eb2bc797e872b36afad5038c7f45ee86b86cb1d113cf70bf8",
   "screenshots": {
     "01_overview_idle_1280x720.png": {
       "sha256": "bb862197467ea1a424c638afacedb0042ddf91e6a60eb4457b8b8ce823f76d7a",
@@ -54,7 +54,7 @@
       "height": 720
     },
     "11_stress_test_planned.png": {
-      "sha256": "ea6bc3eaff1f4925c911bb361c511e2c6b63037f993bd387e4becf365b25e346",
+      "sha256": "91da562819146663b1df7784a5e93457bc4fd866e2ed1a2b80d21f9320072242",
       "width": 1280,
       "height": 720
     },

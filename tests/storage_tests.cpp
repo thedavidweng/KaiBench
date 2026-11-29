@@ -9,9 +9,11 @@
 #include "ui/renderer.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -393,6 +395,197 @@ KB_TEST(storage_ui_requires_explicit_write_opt_in_and_never_runs_in_full_suite) 
     KB_EXPECT_FALSE(st.benchmark_confirmation.has_value());
     KB_EXPECT_TRUE(st.pending_run_request.has_value());
     KB_EXPECT_EQ(st.pending_run_suite, "storage_sweep");
+}
+
+void write_text_file(const std::filesystem::path& path, const std::string& body) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out << body;
+    KB_EXPECT_TRUE(out.good());
+}
+
+std::string ownership_marker(const std::string& run_id, const std::string& listed_name) {
+    return std::string(kStorageOwnershipMagic) + "\n" + run_id + "\n" + listed_name + "\n";
+}
+
+KB_TEST(storage_cleanup_leaves_strangers_and_reports_cleanup_failed) {
+    const auto base_dir = make_test_dir("kaibench_storage_stranger_test");
+    std::filesystem::remove_all(base_dir);
+    const auto tmp_dir = base_dir / "tmp";
+    std::filesystem::create_directories(tmp_dir);
+    write_text_file(tmp_dir / "keep-me.bin", "do-not-delete");
+    write_text_file(tmp_dir / "keep-me.txt", "do-not-delete");
+    write_text_file(base_dir / "loose.tmp", "parent-tmp");
+    write_text_file(base_dir / "loose.bin", "parent-bin");
+
+    BenchmarkRunner runner;
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.storage_temp_dir = tmp_dir.string();
+    hooks.build_suite = [tmp_dir](RunProfile profile, const std::vector<std::int32_t>&) {
+        StorageSuiteOptions opts{};
+        opts.temp_dir = tmp_dir.string();
+        opts.seq_dataset_bytes_override = 64ULL * 1024ULL;
+        opts.rand_read_ops_override = 8U;
+        opts.rand_write_ops_override = 8U;
+        opts.small_file_count_override = 4U;
+        return build_p1_storage_suite(profile, opts);
+    };
+
+    RunConfig cfg{};
+    cfg.suite = "storage";
+    cfg.profile = RunProfile::Quick;
+    cfg.report_dir = base_dir.string();
+    cfg.persist_to_disk = false;
+    KB_EXPECT_TRUE(runner.start(cfg, make_host_probe_snapshot(), std::move(hooks)));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+    bool saw_cleanup = false;
+    for (const auto& err : rep.errors) {
+        if (err.code == "CLEANUP_FAILED") {
+            saw_cleanup = true;
+            KB_EXPECT_EQ(err.domain, "storage");
+        }
+    }
+    KB_EXPECT_TRUE(saw_cleanup);
+    for (const auto& r : rep.results) {
+        KB_EXPECT_EQ(r.status, SubtestStatus::Completed);
+        KB_EXPECT_TRUE(r.metrics.median_value.has_value());
+        KB_EXPECT_TRUE(*r.metrics.median_value > 0.0);
+    }
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_dir / "keep-me.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_dir / "keep-me.txt"));
+    KB_EXPECT_TRUE(std::filesystem::exists(base_dir / "loose.tmp"));
+    KB_EXPECT_TRUE(std::filesystem::exists(base_dir / "loose.bin"));
+    KB_EXPECT_FALSE(std::filesystem::exists(tmp_dir / "seq_write.bin"));
+    std::filesystem::remove_all(base_dir);
+}
+
+KB_TEST(storage_stale_run_cleanup_respects_ownership_marker) {
+    const auto base_dir = make_test_dir("kaibench_storage_stale_test");
+    std::filesystem::remove_all(base_dir);
+    const auto tmp_root = base_dir / "tmp";
+
+    const auto owned = tmp_root / "run-staleowned1";
+    write_text_file(owned / "owned.tmp", "owned");
+    write_text_file(owned / kStorageOwnershipMarkerName, ownership_marker("staleowned1", "owned.tmp"));
+
+    const auto mixed = tmp_root / "run-mixed01";
+    write_text_file(mixed / "listed.tmp", "listed");
+    write_text_file(mixed / "stranger.bin", "keep");
+    write_text_file(mixed / kStorageOwnershipMarkerName, ownership_marker("mixed01", "listed.tmp"));
+
+    const auto nomarker = tmp_root / "run-nomarker";
+    write_text_file(nomarker / "secret.bin", "keep");
+
+    const auto bad = tmp_root / "run-badmarker";
+    write_text_file(bad / "secret.bin", "keep");
+    write_text_file(bad / kStorageOwnershipMarkerName, "not-the-magic\nbadmarker\nsecret.bin\n");
+
+    const auto notes = tmp_root / "notes";
+    write_text_file(notes / "keep.bin", "keep");
+    write_text_file(tmp_root / "loose.tmp", "keep");
+    write_text_file(tmp_root / "loose.bin", "keep");
+
+    const StorageCleanupReport report = cleanup_stale_storage_runs(tmp_root.string());
+    KB_EXPECT_EQ(report.removed_run_dirs, 1U);
+    KB_EXPECT_TRUE(!report.errors.empty());
+    bool saw_cleanup = false;
+    for (const auto& err : report.errors) {
+        if (err.code == "CLEANUP_FAILED") {
+            saw_cleanup = true;
+        }
+    }
+    KB_EXPECT_TRUE(saw_cleanup);
+    KB_EXPECT_FALSE(std::filesystem::exists(owned));
+    KB_EXPECT_TRUE(std::filesystem::exists(mixed / "stranger.bin"));
+    KB_EXPECT_FALSE(std::filesystem::exists(mixed / "listed.tmp"));
+    KB_EXPECT_TRUE(std::filesystem::exists(nomarker / "secret.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(bad / "secret.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(bad / kStorageOwnershipMarkerName));
+    KB_EXPECT_TRUE(std::filesystem::exists(notes / "keep.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_root / "loose.tmp"));
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_root / "loose.bin"));
+
+    // The runner applies the same cleanup to the default temp root before a storage suite.
+    write_text_file(mixed / "listed.tmp", "listed");
+    write_text_file(mixed / kStorageOwnershipMarkerName, ownership_marker("mixed01", "listed.tmp"));
+    BenchmarkRunner runner;
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.override_available_storage_bytes = 500ULL * 1024ULL * 1024ULL;
+    RunConfig cfg{};
+    cfg.suite = "storage";
+    cfg.profile = RunProfile::Quick;
+    cfg.report_dir = base_dir.string();
+    cfg.persist_to_disk = false;
+    KB_EXPECT_TRUE(runner.start(cfg, make_host_probe_snapshot(), std::move(hooks)));
+    runner.wait();
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Failed);
+    bool runner_cleanup = false;
+    for (const auto& err : rep.errors) {
+        if (err.code == "CLEANUP_FAILED") {
+            runner_cleanup = true;
+        }
+    }
+    KB_EXPECT_TRUE(runner_cleanup);
+    KB_EXPECT_TRUE(std::filesystem::exists(mixed / "stranger.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_root / "loose.tmp"));
+    KB_EXPECT_TRUE(std::filesystem::exists(tmp_root / "loose.bin"));
+    KB_EXPECT_TRUE(std::filesystem::exists(notes / "keep.bin"));
+    std::filesystem::remove_all(base_dir);
+}
+
+KB_TEST(storage_fsync_failure_is_reported_on_write_workloads) {
+    const auto base_dir = make_test_dir("kaibench_storage_fsync_test");
+    std::filesystem::remove_all(base_dir);
+    const auto tmp_dir = base_dir / "tmp";
+
+    BenchmarkRunner runner;
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.storage_temp_dir = tmp_dir.string();
+    hooks.build_suite = [tmp_dir](RunProfile profile, const std::vector<std::int32_t>&) {
+        StorageSuiteOptions opts{};
+        opts.temp_dir = tmp_dir.string();
+        opts.seq_dataset_bytes_override = 64ULL * 1024ULL;
+        opts.rand_read_ops_override = 4U;
+        opts.rand_write_ops_override = 4U;
+        opts.small_file_count_override = 4U;
+        opts.fsync_fn = [](int) {
+            errno = EIO;
+            return -1;
+        };
+        return build_p1_storage_suite(profile, opts);
+    };
+
+    RunConfig cfg{};
+    cfg.suite = "storage";
+    cfg.profile = RunProfile::Quick;
+    cfg.report_dir = base_dir.string();
+    cfg.persist_to_disk = false;
+    KB_EXPECT_TRUE(runner.start(cfg, make_host_probe_snapshot(), std::move(hooks)));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_TRUE(rep.results.size() >= 4U);
+    KB_EXPECT_EQ(rep.results[0].status, SubtestStatus::Failed);
+    KB_EXPECT_TRUE(rep.results[0].error.has_value());
+    KB_EXPECT_TRUE(rep.results[0].error->code.find("FSYNC_FAILED") != std::string::npos);
+    KB_EXPECT_EQ(rep.results[3].status, SubtestStatus::Failed);
+    KB_EXPECT_TRUE(rep.results[3].error.has_value());
+    KB_EXPECT_TRUE(rep.results[3].error->code.find("FSYNC_FAILED") != std::string::npos);
+    KB_EXPECT_EQ(rep.results[0].storage_meta->fsync, true);
+    KB_EXPECT_EQ(rep.results[1].storage_meta->io_path, std::string(default_storage_io_path()));
+    std::filesystem::remove_all(base_dir);
+}
+
+KB_TEST(storage_default_io_path_is_labeled_cached_possible) {
+#if defined(KAIBENCH_TARGET_NS2)
+    KB_EXPECT_EQ(std::string(default_storage_io_path()), "hos_fs_cached_possible");
+#else
+    KB_EXPECT_EQ(std::string(default_storage_io_path()), "posix_fs_cached_possible");
+#endif
 }
 
 }  // namespace
