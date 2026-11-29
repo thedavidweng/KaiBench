@@ -1494,6 +1494,48 @@ void render_app_frame(Canvas& canvas,
         return;
     }
 
+    if (state.gpu_handoff_notice.has_value()) {
+        using namespace palette;
+        state.max_content_scroll = 0U;
+        Str suite_name = Str::PageGpu;
+        if (state.active_run_suite == "full") {
+            suite_name = Str::SuitePerformance;
+        }
+        draw_page_title(canvas,
+                        tr(Str::GpuHandoffTitle),
+                        tr_fmt(Str::RunningSuite, {tr(suite_name)}));
+
+        draw_tile(canvas, kContentX, 112, kContentW, 134);
+        canvas.fill_logical_circle(kContentX + 14, 134, 4, kAccent);
+        draw_text_clipped(
+            canvas, kContentX + 26, text_top(134, 10), kContentW - 38, tr(Str::GpuHandoffBody), 10, kTextPrimary);
+
+        const double clamped_s = std::clamp(state.gpu_handoff_notice->remaining_seconds, 0.0, 9.9);
+        char sec_buf[16];
+        std::snprintf(sec_buf, sizeof(sec_buf), "%.1f", clamped_s);
+
+        constexpr std::int32_t kBarX = kContentX + 14;
+        constexpr std::int32_t kBarW = kContentW - 28;
+        constexpr std::int32_t kBarY = 172;
+        constexpr std::int32_t kBarH = 6;
+        canvas.fill_logical_rect(kBarX, kBarY, kBarW, kBarH, kListRule);
+        const double ratio = std::clamp(clamped_s / 1.5, 0.0, 1.0);
+        const auto fill_w = static_cast<std::int32_t>(std::lround(ratio * static_cast<double>(kBarW)));
+        canvas.fill_logical_rect(kBarX, kBarY, fill_w, kBarH, kAccent);
+
+        draw_text_clipped(canvas,
+                          kContentX + 14,
+                          text_top(206, 10),
+                          kContentW - 28,
+                          tr_fmt(Str::GpuHandoffCountdown, {sec_buf}),
+                          10,
+                          kAccent);
+
+        draw_button(canvas, 175, 266, 216, 34, tr(Str::HintCancel), false, kTextPrimary);
+        draw_button(canvas, 401, 266, 217, 34, tr(Str::GpuHandoffStartNow), true, kAccent);
+        return;
+    }
+
     if (progress != nullptr && is_active_runner_state(progress->state)) {
         draw_progress_view(canvas, state, *progress);
         return;

@@ -3,6 +3,7 @@
 #include "bench/runner.hpp"
 #include "gpu/vulkan_backend.hpp"
 #include "report/report_store.hpp"
+#include "ui/display_coexistence.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -392,6 +393,182 @@ KB_TEST(full_benchmark_cancel_completes_under_one_second_and_persists_cancelled_
     }
     KB_EXPECT_TRUE(saw_completed);
     KB_EXPECT_TRUE(saw_cancelled);
+
+    std::filesystem::remove_all(temp_dir);
+}
+
+KB_TEST(deferred_gpu_handoff_stays_idle_for_cpu_memory_and_defers_until_after_memory_in_full) {
+    using kaibench::ui::AppState;
+    using kaibench::ui::CoexistenceCoordinator;
+    using kaibench::ui::CoexistenceStatus;
+    using kaibench::ui::GpuHandoffAction;
+    using kaibench::ui::GpuHandoffController;
+    namespace NavButton = kaibench::ui::NavButton;
+
+    const auto temp_dir = create_report_directory();
+    auto snap = make_full_probe_snapshot(
+        LaunchContextKind::Ns2Native, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL, true);
+
+    // 1. Standalone CPU and Memory runs never invoke prepare_gpu_phase
+    for (const char* suite_id : {"cpu", "memory"}) {
+        std::atomic<int> prepare_calls{0};
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.prepare_gpu_phase = [&](const std::atomic<bool>&) -> std::shared_ptr<IGpuBackend> {
+            prepare_calls.fetch_add(1);
+            return std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
+        };
+        wire_persist_hook(hooks);
+
+        BenchmarkRunner runner;
+        RunConfig cfg{RunProfile::Quick, suite_id, temp_dir.string(), "", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        KB_EXPECT_EQ(runner.latest_report().status, RunStatus::Completed);
+        KB_EXPECT_EQ(prepare_calls.load(), 0);
+    }
+
+    // 2. Full run: cancelling during 1500 ms GPU handoff notice keeps Framebuffer open and persists
+    //    completed CPU + Memory results as a Cancelled partial report.
+    {
+        CoexistenceCoordinator coord;
+        KB_EXPECT_EQ(coord.acquire_ui_framebuffer(), CoexistenceStatus::Ok);
+        bool fb_open = true;
+        bool gpu_session_active = false;
+        std::atomic<std::uint64_t> steps_at_handoff{0ULL};
+
+        std::atomic<std::uint64_t> fake_clock_ns{10'000'000'000ULL};
+        GpuHandoffController handoff(GpuHandoffController::kDefaultCountdownNs,
+                                     [&] { return fake_clock_ns.load(); });
+        AppState state;
+        BenchmarkRunner runner;
+
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.prepare_gpu_phase = [&](const std::atomic<bool>& cancel_flag) {
+            steps_at_handoff.store(runner.snapshot_progress().completed_steps);
+            return handoff.wait_for_gpu_phase(cancel_flag);
+        };
+        wire_persist_hook(hooks);
+
+        RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-handoff-cancel", true};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        state.benchmark_running = true;
+
+        KB_EXPECT_TRUE(kaibench::test::wait_until(
+            [&] { return handoff.is_waiting_in_countdown(); }, std::chrono::seconds(90)));
+
+        // Verify CPU + Memory already completed while Framebuffer remained open!
+        KB_EXPECT_TRUE(fb_open);
+        KB_EXPECT_TRUE(coord.can_present_ui());
+        KB_EXPECT_TRUE(steps_at_handoff.load() > 0ULL);
+
+        auto suspend_fn = [&](std::shared_ptr<IGpuBackend>& out) {
+            fb_open = false;
+            gpu_session_active = true;
+            out = std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
+            return true;
+        };
+
+        KB_EXPECT_EQ(handoff.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        KB_EXPECT_TRUE(state.gpu_handoff_notice.has_value());
+
+        // User presses (B) Cancel during the 1500 ms countdown
+        state.apply_buttons(NavButton::B);
+        KB_EXPECT_EQ(handoff.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Cancelled);
+        runner.wait();
+
+        KB_EXPECT_TRUE(fb_open);
+        KB_EXPECT_FALSE(gpu_session_active);
+        KB_EXPECT_TRUE(coord.can_present_ui());
+
+        BenchmarkReport saved{};
+        std::string err;
+        KB_EXPECT_TRUE(read_report_file((temp_dir / "full-handoff-cancel.json").string(), saved, err));
+        KB_EXPECT_EQ(saved.status, RunStatus::Cancelled);
+
+        std::size_t cpu_done = 0U, mem_done = 0U, gpu_done = 0U, gpu_cancelled = 0U;
+        for (const auto& r : saved.results) {
+            if (r.suite == "cpu" && r.status == SubtestStatus::Completed) ++cpu_done;
+            if (r.suite == "memory" && r.status == SubtestStatus::Completed) ++mem_done;
+            if (r.suite == "gpu" && r.status == SubtestStatus::Completed) ++gpu_done;
+            if (r.suite == "gpu" && r.status == SubtestStatus::Cancelled) ++gpu_cancelled;
+        }
+        KB_EXPECT_TRUE(cpu_done > 0U);
+        KB_EXPECT_TRUE(mem_done > 0U);
+        KB_EXPECT_EQ(gpu_done, 0U);
+        KB_EXPECT_EQ(gpu_cancelled, 1U);
+    }
+
+    // 3. Full run: early (A) advance hands off on main thread and restore_ui destroys GPU before UI reopen
+    {
+        CoexistenceCoordinator coord;
+        KB_EXPECT_EQ(coord.acquire_ui_framebuffer(), CoexistenceStatus::Ok);
+        bool fb_open = true;
+        bool gpu_session_active = false;
+        std::shared_ptr<IGpuBackend> main_gpu_backend;
+        std::weak_ptr<IGpuBackend> gpu_weak;
+
+        std::atomic<std::uint64_t> fake_clock_ns{20'000'000'000ULL};
+        GpuHandoffController handoff(GpuHandoffController::kDefaultCountdownNs,
+                                     [&] { return fake_clock_ns.load(); });
+        AppState state;
+        BenchmarkRunner runner;
+
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.prepare_gpu_phase = [&](const std::atomic<bool>& cancel_flag) {
+            return handoff.wait_for_gpu_phase(cancel_flag);
+        };
+        wire_persist_hook(hooks);
+
+        RunConfig cfg{RunProfile::Quick, "full", temp_dir.string(), "full-handoff-advance", true};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        state.benchmark_running = true;
+
+        KB_EXPECT_TRUE(kaibench::test::wait_until(
+            [&] { return handoff.is_waiting_in_countdown(); }, std::chrono::seconds(90)));
+
+        auto suspend_fn = [&](std::shared_ptr<IGpuBackend>& out) {
+            const auto st = coord.suspend_ui_for_gpu(
+                [&] { fb_open = false; return true; },
+                [] { return true; },
+                [&] {
+                    main_gpu_backend = std::make_shared<FakeFullGpuBackend>(make_caps(true, true));
+                    gpu_weak = main_gpu_backend;
+                    return 0;
+                });
+            if (st == CoexistenceStatus::Ok) {
+                gpu_session_active = true;
+                out = main_gpu_backend;
+                return true;
+            }
+            return false;
+        };
+
+        KB_EXPECT_EQ(handoff.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        state.apply_buttons(NavButton::A);
+        KB_EXPECT_EQ(handoff.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::HandedOff);
+        KB_EXPECT_FALSE(fb_open);
+        KB_EXPECT_TRUE(gpu_session_active);
+
+        runner.wait();
+        KB_EXPECT_EQ(runner.latest_report().status, RunStatus::Completed);
+
+        bool backend_expired_before_fb_open = false;
+        KB_EXPECT_EQ(coord.resume_ui_after_gpu(
+            [&] {
+                handoff.reset();
+                main_gpu_backend.reset();
+            },
+            [] { return true; },
+            [&] {
+                backend_expired_before_fb_open = gpu_weak.expired();
+                fb_open = true;
+                return true;
+            }), CoexistenceStatus::Ok);
+        gpu_session_active = false;
+        KB_EXPECT_TRUE(backend_expired_before_fb_open);
+        KB_EXPECT_TRUE(fb_open);
+        KB_EXPECT_TRUE(coord.can_present_ui());
+    }
 
     std::filesystem::remove_all(temp_dir);
 }

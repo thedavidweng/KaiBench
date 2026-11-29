@@ -603,6 +603,13 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         render_app_frame(canvas, running, snap, &prog, nullptr);
         capture("progress_cancelling");
 
+        AppState handoff_ui;
+        handoff_ui.benchmark_running = true;
+        handoff_ui.active_run_suite = "full";
+        handoff_ui.gpu_handoff_notice = GpuHandoffNotice{1.5};
+        render_app_frame(canvas, handoff_ui, snap, &prog, nullptr);
+        capture("gpu_handoff");
+
         AppState sidebar;
         sidebar.focus_zone = FocusZone::Sidebar;
         sidebar.active_page = PageId::History;

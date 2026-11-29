@@ -1,7 +1,15 @@
 #pragma once
 
+#include "bench/runner.hpp"
+#include "gpu/vulkan_backend.hpp"
+#include "ui/app_state.hpp"
+
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 
 namespace kaibench::ui {
 
@@ -73,6 +81,62 @@ private:
     std::int32_t last_vk_error_{0};
     bool vi2_layer_opened_{false};
     bool needs_vi2_layer_release_{false};
+};
+
+enum class GpuHandoffAction {
+    Idle,
+    Countdown,
+    HandedOff,
+    Cancelled,
+    Failed,
+};
+
+/**
+ * Main-thread <-> runner-worker handshake for deferred GPU phase handoff.
+ * Keeps Framebuffer/NWindow/vi2/CoexistenceCoordinator calls strictly on the main thread
+ * after displaying a 1500 ms cancelable pre-blank notice.
+ */
+class GpuHandoffController {
+public:
+    using ClockFn = std::function<std::uint64_t()>;
+    using SuspendFn = std::function<bool(std::shared_ptr<gpu::IGpuBackend>& out_backend)>;
+
+    static constexpr std::uint64_t kDefaultCountdownNs = 1'500'000'000ULL;
+
+    explicit GpuHandoffController(std::uint64_t countdown_ns = kDefaultCountdownNs,
+                                  ClockFn clock_fn = {});
+
+    void reset();
+    void abort();
+
+    [[nodiscard]] std::shared_ptr<gpu::IGpuBackend> wait_for_gpu_phase(
+        const std::atomic<bool>& cancel_flag);
+
+    GpuHandoffAction step_main_thread(AppState& state,
+                                      bench::BenchmarkRunner& runner,
+                                      const SuspendFn& suspend_and_init);
+
+    [[nodiscard]] bool is_waiting_in_countdown() const noexcept;
+
+private:
+    enum class Phase {
+        Idle,
+        PendingStart,
+        CountingDown,
+        Suspending,
+        Completed,
+        Cancelled,
+        Failed,
+        Aborted,
+    };
+
+    std::uint64_t countdown_ns_{kDefaultCountdownNs};
+    ClockFn clock_fn_{};
+    mutable std::mutex mtx_{};
+    std::condition_variable cv_{};
+    Phase phase_{Phase::Idle};
+    std::uint64_t countdown_start_ns_{0ULL};
+    std::shared_ptr<gpu::IGpuBackend> backend_{};
 };
 
 }  // namespace kaibench::ui

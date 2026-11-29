@@ -486,6 +486,16 @@ void AppState::set_history_run_ids(std::vector<std::string> ids) {
 }
 
 void AppState::apply_buttons(std::uint32_t buttons_pressed) {
+    if (gpu_handoff_notice.has_value()) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            pending_cancel_request = true;
+            cta_notice = tr(Str::NoticeCancelling);
+        } else if ((buttons_pressed & NavButton::A) != 0U) {
+            pending_gpu_handoff_start_now = true;
+        }
+        return;
+    }
+
     if (benchmark_running) {
         if ((buttons_pressed & NavButton::B) != 0U) {
             pending_cancel_request = true;
@@ -610,6 +620,18 @@ void AppState::apply_touch(const TouchInput& touch) {
         return;
     }
 
+    if (gpu_handoff_notice.has_value()) {
+        if (prev_touch_active) return;
+        prev_touch_active = true;
+        if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, 266, kBtnLeftX1, 300)) {
+            pending_cancel_request = true;
+            cta_notice = tr(Str::NoticeCancelling);
+        } else if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, 266, kBtnRightX1, 300)) {
+            pending_gpu_handoff_start_now = true;
+        }
+        return;
+    }
+
     if (benchmark_running) {
         if (!prev_touch_active) {
             prev_touch_active = true;
@@ -730,6 +752,9 @@ void AppState::apply_touch(const TouchInput& touch) {
 
 std::vector<FooterHint> footer_hints(const AppState& state) {
     using K = HintKey;
+    if (state.gpu_handoff_notice.has_value()) {
+        return {{K::A, tr(Str::GpuHandoffStartNow)}, {K::B, tr(Str::HintCancel)}};
+    }
     if (state.benchmark_running) {
         return {{K::B, tr(Str::HintCancelBenchmark)}};
     }

@@ -11,6 +11,7 @@
 #include <fstream>
 #include <limits>
 #include <sstream>
+#include <string_view>
 #if !defined(KAIBENCH_TARGET_NS2)
 #include <fcntl.h>
 #include <unistd.h>
@@ -289,6 +290,58 @@ WriteReportResult write_report_atomic(const std::string& directory,
     result.ok = true;
     result.final_path = final_path;
     return result;
+}
+
+bool write_diagnostic_file_overwrite(const std::string& path, std::string_view content) {
+    if (path.empty()) {
+        return false;
+    }
+
+    const std::filesystem::path target_path(path);
+    const std::filesystem::path parent = target_path.parent_path();
+    std::error_code ec;
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            return false;
+        }
+    }
+
+    const std::string tmp_path = path + ".tmp";
+    std::FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+    if (fp == nullptr) {
+        return false;
+    }
+
+    const bool written =
+        content.empty() || std::fwrite(content.data(), 1U, content.size(), fp) == content.size();
+    const bool flushed = std::fflush(fp) == 0;
+#if !defined(KAIBENCH_TARGET_NS2)
+    const bool synced = ::fsync(fileno(fp)) == 0;
+#else
+    constexpr bool synced = true;
+#endif
+    const bool closed = std::fclose(fp) == 0;
+    if (!written || !flushed || !synced || !closed) {
+        std::remove(tmp_path.c_str());
+        return false;
+    }
+
+    errno = 0;
+    if (std::remove(path.c_str()) != 0 && errno != ENOENT) {
+        std::error_code exists_ec;
+        if (std::filesystem::exists(target_path, exists_ec) || exists_ec) {
+            std::remove(tmp_path.c_str());
+            return false;
+        }
+    }
+
+    if (std::rename(tmp_path.c_str(), path.c_str()) != 0) {
+        std::remove(tmp_path.c_str());
+        return false;
+    }
+
+    return true;
 }
 
 bool read_report_file(const std::string& path,

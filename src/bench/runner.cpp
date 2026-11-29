@@ -112,6 +112,62 @@ BuildInfo collect_build_info() {
     return bi;
 }
 
+class DeferredGpuBackend final : public gpu::IGpuBackend {
+public:
+    DeferredGpuBackend() {
+        unavailable_caps_.available = false;
+        unavailable_caps_.init_result = -3;
+        unavailable_caps_.fatal_error = gpu::VulkanErrorRecord{
+            "vulkan",
+            -3,
+            gpu::format_vk_result(-3),
+            "GPU phase not initialized",
+            "prepare_gpu_phase",
+        };
+    }
+
+    void bind(std::shared_ptr<gpu::IGpuBackend> backend) {
+        backend_ = std::move(backend);
+    }
+
+    const gpu::VulkanCapabilityReport& capabilities() const noexcept override {
+        return backend_ ? backend_->capabilities() : unavailable_caps_;
+    }
+
+    bool is_device_lost() const noexcept override {
+        return backend_ ? backend_->is_device_lost() : false;
+    }
+
+    gpu::GpuDispatchResult dispatch_compute(const gpu::GpuDispatchParams& params,
+                                            const std::vector<std::uint8_t>& input_bytes,
+                                            std::vector<std::uint8_t>& output_bytes,
+                                            const std::atomic<bool>& cancel_flag) override {
+        if (!backend_) {
+            return gpu::GpuDispatchResult{
+                false, -3, false, false, true, "wall_clock_fence", 0ULL, unavailable_caps_.fatal_error};
+        }
+        return backend_->dispatch_compute(params, input_bytes, output_bytes, cancel_flag);
+    }
+
+    gpu::GpuGraphicsResult execute_graphics(const gpu::GpuGraphicsParams& params,
+                                            std::vector<std::uint8_t>& out_rgba_bytes,
+                                            const std::atomic<bool>& cancel_flag) override {
+        if (!backend_) {
+            gpu::GpuGraphicsResult res{};
+            res.ok = false;
+            res.vk_result = -3;
+            res.unsupported = true;
+            res.error = unavailable_caps_.fatal_error;
+            return res;
+        }
+        return backend_->execute_graphics(params, out_rgba_bytes, cancel_flag);
+    }
+
+private:
+    std::shared_ptr<gpu::IGpuBackend> backend_{};
+    gpu::VulkanCapabilityReport unavailable_caps_{};
+};
+
 std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
                                                    RunProfile profile,
                                                    const std::vector<std::int32_t>& permitted_cores,
@@ -498,10 +554,16 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
     rep.started_at_ns = hooks.now_ns();
     rep.finished_at_ns = rep.started_at_ns;
     const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
+    std::shared_ptr<DeferredGpuBackend> deferred_gpu;
+    std::shared_ptr<gpu::IGpuBackend> suite_gpu_backend = hooks.gpu_backend;
+    if (hooks.prepare_gpu_phase && !suite_gpu_backend) {
+        deferred_gpu = std::make_shared<DeferredGpuBackend>();
+        suite_gpu_backend = deferred_gpu;
+    }
     const std::vector<CpuWorkloadOps> suite =
         hooks.build_suite
             ? hooks.build_suite(config.profile, permitted_cores)
-            : build_suite_for_config(config.suite, config.profile, permitted_cores, hooks.gpu_backend);
+            : build_suite_for_config(config.suite, config.profile, permitted_cores, suite_gpu_backend);
 
     rep.environment = build_environment_info(initial_probes, permitted_cores);
     append_probe_errors(initial_probes, rep.errors);
@@ -536,6 +598,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
     bool cancelled = false;
     bool suite_aborted = false;
+    bool gpu_phase_prepared = false;
     StructuredError suite_abort_error{};
     std::uint32_t completed_subtests = 0U;
     std::uint32_t failed_or_skipped_subtests = 0U;
@@ -573,6 +636,59 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             ++failed_or_skipped_subtests;
             completed_steps += spec.warmup_count + spec.sample_count;
             continue;
+        }
+
+        if (subtest_suite == "gpu" && !gpu_phase_prepared && hooks.prepare_gpu_phase) {
+            gpu_phase_prepared = true;
+            set_progress(RunnerState::Preflight,
+                         &spec,
+                         completed_steps,
+                         0U,
+                         i18n::tr(i18n::Str::GpuHandoffTitle));
+            std::shared_ptr<gpu::IGpuBackend> prepared_gpu =
+                hooks.prepare_gpu_phase(cancel_requested_);
+            if (cancel_requested_.load(std::memory_order_acquire)) {
+                cancelled = true;
+                WorkloadResult cr = init_workload_result(
+                    spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
+                cr.comparable = false;
+                cr.status = SubtestStatus::Cancelled;
+                cr.error = StructuredError{
+                    "runner", "CANCELLED", "Cancelled during GPU handoff", spec.test_id};
+                rep.errors.push_back(*cr.error);
+                rep.results.push_back(std::move(cr));
+                break;
+            }
+            if (!prepared_gpu) {
+                suite_aborted = true;
+                suite_abort_error = StructuredError{
+                    "vulkan",
+                    "GPU_HANDOFF_FAILED",
+                    "Display-to-Vulkan GPU handoff failed",
+                    spec.test_id,
+                };
+                WorkloadResult ar = init_workload_result(
+                    spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
+                ar.comparable = false;
+                ar.status = SubtestStatus::Failed;
+                ar.error = suite_abort_error;
+                rep.errors.push_back(*ar.error);
+                rep.results.push_back(std::move(ar));
+                ++failed_or_skipped_subtests;
+                completed_steps += spec.warmup_count + spec.sample_count;
+                continue;
+            }
+            if (deferred_gpu) {
+                deferred_gpu->bind(prepared_gpu);
+            }
+            const auto& caps = prepared_gpu->capabilities();
+            rep.probes.gpu_capabilities = caps;
+            rep.probes.vulkan_available = caps.available;
+            rep.probes.vk_init_result = caps.init_result;
+            rep.probes.vk_device_count = caps.device_count;
+            rep.probes.vk_api_version = caps.device_api_version;
+            rep.probes.vk_driver_version = caps.driver_version;
+            rep.probes.vk_device_name = caps.device_name;
         }
 
         set_progress(RunnerState::Preflight, &spec, completed_steps, 0U, i18n::tr_fmt(i18n::Str::RunPreflightTest, {spec.display_name}));

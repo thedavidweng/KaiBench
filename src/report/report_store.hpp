@@ -43,6 +43,11 @@ struct ClearHistoryResult {
 [[nodiscard]] WriteReportResult write_report_atomic(const std::string& directory,
                                                     const bench::BenchmarkReport& report);
 
+/// Writes `<path>.tmp`, flushes and closes it, removes any existing `<path>`, renames `.tmp -> path`,
+/// and cleans up `.tmp` on failure (Switch `rename` rejects existing destinations).
+[[nodiscard]] bool write_diagnostic_file_overwrite(const std::string& path,
+                                                   std::string_view content);
+
 /// Reads and deserializes a JSON v1 report from disk.
 [[nodiscard]] bool read_report_file(const std::string& path,
                                     bench::BenchmarkReport& out,

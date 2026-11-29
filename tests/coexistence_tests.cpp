@@ -172,6 +172,145 @@ KB_TEST(gsv_root_reopen_guard_tracks_vi2_layer_release_after_vulkan_shutdown) {
     KB_EXPECT_EQ(coord.acquire_ui_framebuffer(), CoexistenceStatus::Ok);
 }
 
+class DummyGpuBackend final : public kaibench::gpu::IGpuBackend {
+public:
+    DummyGpuBackend() {
+        caps_.available = true;
+        caps_.device_count = 1U;
+        caps_.recommended_timing_method = "vk_timestamp";
+        caps_.graphics_recommended_timing_method = "vk_timestamp";
+    }
+    const kaibench::gpu::VulkanCapabilityReport& capabilities() const noexcept override { return caps_; }
+    bool is_device_lost() const noexcept override { return false; }
+    kaibench::gpu::GpuDispatchResult dispatch_compute(const kaibench::gpu::GpuDispatchParams&,
+                                                      const std::vector<std::uint8_t>&,
+                                                      std::vector<std::uint8_t>&,
+                                                      const std::atomic<bool>&) override {
+        return {};
+    }
+    kaibench::gpu::GpuGraphicsResult execute_graphics(const kaibench::gpu::GpuGraphicsParams&,
+                                                      std::vector<std::uint8_t>&,
+                                                      const std::atomic<bool>&) override {
+        return {};
+    }
+
+private:
+    kaibench::gpu::VulkanCapabilityReport caps_{};
+};
+
+KB_TEST(gpu_handoff_controller_honors_1500ms_countdown_early_a_start_and_b_cancel) {
+    using kaibench::bench::BenchmarkRunner;
+    using kaibench::ui::AppState;
+    using kaibench::ui::GpuHandoffAction;
+    using kaibench::ui::GpuHandoffController;
+    namespace NavButton = kaibench::ui::NavButton;
+
+    // 1. Automatic handoff at 1500 ms on the main thread
+    {
+        std::atomic<std::uint64_t> fake_clock_ns{1'000'000'000ULL};
+        GpuHandoffController ctrl(GpuHandoffController::kDefaultCountdownNs,
+                                  [&] { return fake_clock_ns.load(); });
+        BenchmarkRunner runner;
+        AppState state;
+        state.benchmark_running = true;
+        std::atomic<bool> cancel_flag{false};
+        bool fb_closed = false;
+        const auto main_tid = std::this_thread::get_id();
+
+        std::shared_ptr<kaibench::gpu::IGpuBackend> worker_res;
+        std::thread worker([&] { worker_res = ctrl.wait_for_gpu_phase(cancel_flag); });
+
+        KB_EXPECT_TRUE(kaibench::test::wait_until([&] { return ctrl.is_waiting_in_countdown(); }, std::chrono::seconds(5)));
+
+        auto suspend_fn = [&](std::shared_ptr<kaibench::gpu::IGpuBackend>& out) {
+            KB_EXPECT_EQ(std::this_thread::get_id(), main_tid);
+            fb_closed = true;
+            out = std::make_shared<DummyGpuBackend>();
+            return true;
+        };
+
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        KB_EXPECT_TRUE(state.gpu_handoff_notice.has_value());
+        KB_EXPECT_FALSE(fb_closed);
+
+        fake_clock_ns.fetch_add(1'499'000'000ULL);
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        KB_EXPECT_FALSE(fb_closed);
+
+        fake_clock_ns.fetch_add(1'000'000ULL);  // 1500 ms total
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::HandedOff);
+        KB_EXPECT_FALSE(state.gpu_handoff_notice.has_value());
+        KB_EXPECT_TRUE(fb_closed);
+
+        worker.join();
+        KB_EXPECT_TRUE(worker_res != nullptr);
+        KB_EXPECT_EQ(worker_res.use_count(), 1L);
+    }
+
+    // 2. Early (A) Start now skips remaining countdown immediately
+    {
+        std::atomic<std::uint64_t> fake_clock_ns{5'000'000'000ULL};
+        GpuHandoffController ctrl(GpuHandoffController::kDefaultCountdownNs,
+                                  [&] { return fake_clock_ns.load(); });
+        BenchmarkRunner runner;
+        AppState state;
+        state.benchmark_running = true;
+        std::atomic<bool> cancel_flag{false};
+        bool fb_closed = false;
+
+        std::shared_ptr<kaibench::gpu::IGpuBackend> worker_res;
+        std::thread worker([&] { worker_res = ctrl.wait_for_gpu_phase(cancel_flag); });
+
+        KB_EXPECT_TRUE(kaibench::test::wait_until([&] { return ctrl.is_waiting_in_countdown(); }, std::chrono::seconds(5)));
+        auto suspend_fn = [&](std::shared_ptr<kaibench::gpu::IGpuBackend>& out) {
+            fb_closed = true;
+            out = std::make_shared<DummyGpuBackend>();
+            return true;
+        };
+
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        fake_clock_ns.fetch_add(100'000'000ULL);  // only 100 ms elapsed
+        state.apply_buttons(NavButton::A);
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::HandedOff);
+        KB_EXPECT_TRUE(fb_closed);
+        KB_EXPECT_FALSE(state.gpu_handoff_notice.has_value());
+
+        worker.join();
+        KB_EXPECT_TRUE(worker_res != nullptr);
+    }
+
+    // 3. (B) Cancel during countdown keeps Framebuffer open and wakes worker with nullptr
+    {
+        std::atomic<std::uint64_t> fake_clock_ns{9'000'000'000ULL};
+        GpuHandoffController ctrl(GpuHandoffController::kDefaultCountdownNs,
+                                  [&] { return fake_clock_ns.load(); });
+        BenchmarkRunner runner;
+        AppState state;
+        state.benchmark_running = true;
+        std::atomic<bool> cancel_flag{false};
+        bool fb_closed = false;
+
+        std::shared_ptr<kaibench::gpu::IGpuBackend> worker_res;
+        std::thread worker([&] { worker_res = ctrl.wait_for_gpu_phase(cancel_flag); });
+
+        KB_EXPECT_TRUE(kaibench::test::wait_until([&] { return ctrl.is_waiting_in_countdown(); }, std::chrono::seconds(5)));
+        auto suspend_fn = [&](std::shared_ptr<kaibench::gpu::IGpuBackend>& out) {
+            fb_closed = true;
+            out = std::make_shared<DummyGpuBackend>();
+            return true;
+        };
+
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Countdown);
+        state.apply_buttons(NavButton::B);
+        KB_EXPECT_EQ(ctrl.step_main_thread(state, runner, suspend_fn), GpuHandoffAction::Cancelled);
+        KB_EXPECT_FALSE(fb_closed);
+        KB_EXPECT_FALSE(state.gpu_handoff_notice.has_value());
+
+        worker.join();
+        KB_EXPECT_TRUE(worker_res == nullptr);
+    }
+}
+
 }  // namespace
 
 int main() {

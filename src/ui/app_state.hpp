@@ -79,6 +79,10 @@ struct BenchmarkConfirmation {
     bool start_focused{false};
 };
 
+struct GpuHandoffNotice {
+    double remaining_seconds{1.5};
+};
+
 struct AppState {
     PageId active_page{PageId::Overview};
     FocusZone focus_zone{FocusZone::Content};
@@ -96,6 +100,8 @@ struct AppState {
     // Benchmark runner UI bridge
     bool benchmark_running{false};
     std::optional<BenchmarkConfirmation> benchmark_confirmation{};
+    std::optional<GpuHandoffNotice> gpu_handoff_notice{};
+    bool pending_gpu_handoff_start_now{false};
     std::optional<bench::RunProfile> pending_run_request{};
     std::string pending_run_suite{"cpu"};
     std::string active_run_suite{"cpu"};

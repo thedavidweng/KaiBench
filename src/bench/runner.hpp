@@ -54,6 +54,7 @@ struct PlatformHooks {
     std::function<std::vector<CpuWorkloadOps>(RunProfile, const std::vector<std::int32_t>&)> build_suite{};
     std::function<PersistReportResult(const std::string& report_dir, const BenchmarkReport& report)> persist_report{};
     std::shared_ptr<gpu::IGpuBackend> gpu_backend{};
+    std::function<std::shared_ptr<gpu::IGpuBackend>(const std::atomic<bool>& cancel_flag)> prepare_gpu_phase{};
     std::uint64_t safety_margin_bytes{32ULL * 1024ULL * 1024ULL};
     std::optional<std::uint64_t> override_available_bytes{};
 };

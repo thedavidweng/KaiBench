@@ -145,6 +145,41 @@ KB_TEST(report_store_preserves_existing_entries_and_encodes_distinct_ids) {
     std::filesystem::remove_all(dir);
 }
 
+KB_TEST(diagnostic_file_overwrite_replaces_existing_file_with_zero_leftover_tmp) {
+    const auto dir = std::filesystem::temp_directory_path() / "kaibench-lifecycle-overwrite-test";
+    std::filesystem::remove_all(dir);
+
+    const std::string log_path = (dir / "lifecycle.log").string();
+    std::string accumulated;
+    const char* stages[] = {"startup", "language_detect", "fonts_loaded", "capability_probe", "ui_ready"};
+    for (int i = 0; i < 5; ++i) {
+        accumulated += std::string(stages[i]) + ": " + std::to_string(i) + "\n";
+        KB_EXPECT_TRUE(write_diagnostic_file_overwrite(log_path, accumulated));
+        KB_EXPECT_FALSE(std::filesystem::exists(log_path + ".tmp"));
+    }
+
+    {
+        std::ifstream ifs(log_path, std::ios::binary);
+        KB_EXPECT_TRUE(ifs.is_open());
+        std::ostringstream oss;
+        oss << ifs.rdbuf();
+        KB_EXPECT_EQ(oss.str(), accumulated);
+    }
+
+    // Failure case: destination path is an existing non-empty directory so remove/rename fails;
+    // must return false and clean up .tmp.
+    const auto blocked_dir = dir / "blocked_dir";
+    std::filesystem::create_directories(blocked_dir / "nested");
+    KB_EXPECT_FALSE(write_diagnostic_file_overwrite(blocked_dir.string(), "should fail\n"));
+    KB_EXPECT_FALSE(std::filesystem::exists(blocked_dir.string() + ".tmp"));
+
+    for (const auto& ent : std::filesystem::directory_iterator(dir)) {
+        KB_EXPECT_TRUE(ent.path().extension() != ".tmp");
+    }
+
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
