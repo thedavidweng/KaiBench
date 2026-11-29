@@ -36,4 +36,15 @@ In-app comparison (`src/report/comparison.cpp`) requires exact matches on:
 
 `test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count` (plus `storage_meta` fields `io_path`, `fsync`, `presized`, `block_size_bytes`, and `dataset_bytes` for storage workloads). Both runs may use different thread counts when `workload_mode` is `max_permitted_cores`.
 
+## Desktop Comparison & Regression CLI (`scripts/kaibench_compare.py`)
+
+`scripts/kaibench_compare.py` validates two JSON Schema v1.0 files and applies the same comparability and metric-direction rules offline:
+
+```sh
+python3 scripts/kaibench_compare.py baseline.json candidate.json [--format text|markdown|json] [--fail-on-regression-pct PCT]
+```
+
+- **Direction & regression percentage:** Throughput units (`GFLOP/s`, `GOPS`, `MiB/s`, `IOPS`, `files/s`, `FPS`, `MTris/s`, `MPix/s`, `MTex/s`, `KDraws/s`) are higher-is-better (`regression_pct = max(0, (baseline - candidate) / baseline * 100)`). Latency units (`ns`, `us`, `ms`) are lower-is-better (`regression_pct = max(0, (candidate - baseline) / baseline * 100)`).
+- **Exit codes:** `0` success (within threshold), `1` comparable subtest exceeded `--fail-on-regression-pct`, `2` CLI/file/schema validation error.
+
 Sample fixtures conforming to this schema are stored in [`../verification/fixtures/`](../verification/fixtures/).

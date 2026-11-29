@@ -23,8 +23,8 @@ The project is still experimental. The KaiBench app runs offline, writes only un
 - **Console language:** The interface follows the console language (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Italiano, Español, Nederlands, Português, Русский, Polski, ไทย) and falls back to English. Text is drawn with the Horizon shared system fonts; units, workload names and the saved JSON stay in English. See [ADR 0001](docs/adr/0001-console-language-ui-and-shared-fonts.md).
 - **Launch-context classification:** Reports `ns2_native`, `ns1_compat`, or `unknown` using multi-signal probe evidence (`svcGetInfo(InfoType_ProgramId)` + loader/HEN flags + memory/core/Vulkan probes), preserving raw evidence. NS2 native is the validated target; NS1 compatibility behavior remains unqualified and on the roadmap.
 - **Honest measurement:** Quick and Standard profiles for CPU (Int/FP32/FP64/NEON/SHA-256/Zstd/Matmul/MT), Memory (sequential bandwidth + Sattolo pointer-chase latency `16 KiB..64 MiB`), and offscreen Vulkan compute & graphics (`1280×720` / `1920×1080`, `vk_timestamp` vs `wall_clock_fence`). Overview shows actual CPU ALU throughput (`GOPS`, single/max-permitted cores) and GPU FP32 throughput (`GFLOP/s`) for the current host Program ID and mode. Compare saved runs by host, raw values, deltas and sample variation. No fabricated normalized scores; unmeasured workloads show `—` / `Not tested`, and `SKIPPED_INSUFFICIENT_MEMORY` skips never downsize datasets.
-- **Safe operation:** Read-only system & Vulkan probes, `<= 1 s` cancellation with partial JSON persistence, frozen redraw/telemetry during timed slices, and honest Planned-for-P1 Storage and Stress Test pages with zero fake metrics.
-- **History & comparison:** Saved JSON v1 runs listed newest-first with two-run A/B comparison, environment-difference labeling, and comparability guards.
+- **Safe operation:** Read-only system & Vulkan probes, `<= 1 s` cancellation with partial JSON persistence, frozen redraw/telemetry during timed slices, and opt-in non-destructive SD Storage benchmarking under `sdmc:/config/KaiBench/tmp/` (`statvfs` + 512 MiB reserve, RAII temp cleanup, read-back digest verification).
+- **History & comparison:** Saved JSON v1 runs listed newest-first with on-device A/B comparison plus zero-dependency desktop CLI comparison and CI regression gating (`scripts/kaibench_compare.py`).
 
 ## Requirements
 
@@ -73,6 +73,14 @@ python3 scripts/verify-ci.py
 docker build --platform linux/amd64 -f scripts/ns2.Dockerfile -t kaibench-ns2:latest scripts
 ./scripts/build-nro.sh
 ./scripts/package-release.sh
+```
+
+### Desktop JSON Comparison & Regression Gate
+
+Compare two saved JSON Schema v1.0 reports offline with `scripts/kaibench_compare.py` (Python 3 standard library only; exit codes `0` OK, `1` regression threshold exceeded, `2` invalid input/schema):
+
+```sh
+python3 scripts/kaibench_compare.py baseline.json candidate.json --format markdown --fail-on-regression-pct 5.0
 ```
 
 See [`docs/user-guide.md`](docs/user-guide.md) for on-console workflows, [`docs/explanation/benchmark-methodology.md`](docs/explanation/benchmark-methodology.md) for measurement methodology, [`docs/reference/json-schema-v1.md`](docs/reference/json-schema-v1.md) for the report schema, and [`docs/architecture/p0-p1-boundary.md`](docs/architecture/p0-p1-boundary.md) for the P0/P1 scope split.

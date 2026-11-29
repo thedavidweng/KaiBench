@@ -20,7 +20,7 @@ This boundary note records the authoritative P0 release contract from `SPEC.md` 
 | Image decoding workload (`libjpeg-turbo`) | US-13 | **P1** (P0 compression/decompression uses Zstandard in `KB-005`) |
 | Onscreen Vulkan frame-pacing & presentation benchmark | US-21 (`KB-021`) | **P1** (P0 GPU tests render offscreen only; coexistence protocol reserved) |
 | CLI / `hbloader` argument-driven execution | US-41 (`KB-017`) | **P1** (contingent on verified `hbloader` argument support) |
-| Desktop JSON diff / regression comparison tool | US-40 (`KB-017`) | **P1** (P0 ships on-device JSON export and in-app A/B comparison) |
+| Desktop JSON diff / regression comparison tool | US-40 (`KB-017`) | **Implemented (P1)** — Zero-dependency `scripts/kaibench_compare.py` (`text`/`markdown`/`json`, strict comparability guards, `--fail-on-regression-pct`) |
 | Reference baseline scoring & category weights | US-36, US-37 (`KB-013`) | **P1** (P0 displays `—` / measured raw units with score pending) |
 | Non-destructive SD storage benchmark | US-42, US-43 (`KB-014`) | **Implemented (P1 opt-in)** — Non-destructive SD suite & Write Sweep under `sdmc:/config/KaiBench/tmp/` with `statvfs` + 512 MiB reserve, RAII cleanup, read-back digest verification, and `[hos_fs_cached_possible]` comparability tag |
 | Opt-in bounded sustained / thermal stress test | US-44, US-45 (`KB-015`) | **P1** (Stress Test nav item shows honest unavailable/planned page) |

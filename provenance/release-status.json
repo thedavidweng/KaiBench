@@ -67,6 +67,11 @@
       "path": "docs/verification/fixtures/sample_ns1_compat_partial.fixture.json",
       "is_real_hardware": false,
       "context": "ns1_compat"
+    },
+    {
+      "path": "docs/verification/fixtures/sample_ns2_storage_standard.fixture.json",
+      "is_real_hardware": false,
+      "context": "ns2_native"
     }
   ]
 }

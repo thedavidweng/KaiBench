@@ -9,7 +9,9 @@ import math
 import pathlib
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -197,6 +199,7 @@ def verify_docs_and_assets() -> None:
         "docs/user-guide.md",
         "docs/explanation/benchmark-methodology.md",
         "docs/reference/json-schema-v1.md",
+        "scripts/kaibench_compare.py",
     ]
     for rel in required_files:
         p = ROOT / rel
@@ -205,10 +208,111 @@ def verify_docs_and_assets() -> None:
     print(f"Docs & reference assets OK ({len(required_files)} files verified)")
 
 
+def verify_compare_cli() -> None:
+    cli = ROOT / "scripts" / "kaibench_compare.py"
+    f_ns2 = ROOT / "docs" / "verification" / "fixtures" / "sample_ns2_native_standard.fixture.json"
+    f_ns1 = ROOT / "docs" / "verification" / "fixtures" / "sample_ns1_compat_partial.fixture.json"
+    f_sto = ROOT / "docs" / "verification" / "fixtures" / "sample_ns2_storage_standard.fixture.json"
+
+    def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(cli), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Cross-context partial vs standard comparison across text, markdown, and json
+    for fmt in ("text", "markdown", "json"):
+        proc = run_cli(str(f_ns1), str(f_ns2), "--format", fmt)
+        if proc.returncode != 0:
+            raise ValueError(f"kaibench_compare.py --format {fmt} failed: {proc.stderr}")
+        if fmt == "json":
+            out = json.loads(proc.stdout)
+            if out["comparable_count"] != 1 or out["publishes_category_score"] is not False:
+                raise ValueError(f"Unexpected JSON summary counts: {out}")
+            by_id = {item["test_id"]: item for item in out["items"]}
+            if by_id["cpu.neon.single"]["status"] != "comparable":
+                raise ValueError("cpu.neon.single must be comparable across fixtures")
+            if by_id["gpu.compute.fp32.fma"]["status"] != "missing_in_candidate":
+                raise ValueError("gpu.compute.fp32.fma expected missing_in_candidate")
+        else:
+            if "cpu.neon.single" not in proc.stdout or "INCOMPARABLE" not in proc.stdout:
+                raise ValueError(f"Missing expected output markers in {fmt} output")
+
+    # 2. Regression gate (higher-is-better MiB/s + lower-is-better ns + storage_meta mismatch)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        sto_base = json.loads(f_sto.read_text(encoding="utf-8"))
+        sto_cand = json.loads(f_sto.read_text(encoding="utf-8"))
+        sto_cand["run_id"] = "fixture-synth-ns2-storage-0002"
+        # Regress sequential read by 12.5% (640 -> 560 MiB/s)
+        sto_cand["results"][0]["metrics"]["median_value"] = 560.0
+        # Mismatch fsync on random 4K read -> must become INCOMPARABLE with null delta
+        sto_cand["results"][1]["storage_meta"]["fsync"] = True
+
+        p_base = tmp_dir / "base.json"
+        p_cand = tmp_dir / "cand.json"
+        p_base.write_text(json.dumps(sto_base), encoding="utf-8")
+        p_cand.write_text(json.dumps(sto_cand), encoding="utf-8")
+
+        fail_proc = run_cli(str(p_base), str(p_cand), "--format", "json", "--fail-on-regression-pct", "5.0")
+        if fail_proc.returncode != 1:
+            raise ValueError(f"Expected exit code 1 on 12.5% throughput regression, got {fail_proc.returncode}")
+        fail_doc = json.loads(fail_proc.stdout)
+        items = {item["test_id"]: item for item in fail_doc["items"]}
+        if not items["storage.seq.read"]["regressed"]:
+            raise ValueError("storage.seq.read should be flagged regressed")
+        if items["storage.rand.read_4k"]["status"] != "incomparable" or items["storage.rand.read_4k"]["speedup_ratio"] is not None:
+            raise ValueError("Mismatched storage_meta.fsync must be incomparable with null ratio")
+        if items["storage.seq.write"]["status"] != "incomparable":
+            raise ValueError("SKIPPED_INSUFFICIENT_STORAGE must be incomparable")
+
+        pass_proc = run_cli(str(p_base), str(p_cand), "--fail-on-regression-pct", "15.0")
+        if pass_proc.returncode != 0:
+            raise ValueError(f"Expected exit code 0 within 15% threshold, got {pass_proc.returncode}")
+
+        # Lower-is-better latency regression check (72.4 ns -> 90.5 ns = +25% regression)
+        lat_base = json.loads(f_ns2.read_text(encoding="utf-8"))
+        lat_cand = json.loads(f_ns2.read_text(encoding="utf-8"))
+        lat_cand["run_id"] = "fixture-synth-ns2-native-0002"
+        lat_cand["results"][1]["metrics"]["median_value"] = 90.5
+        # Timing method mismatch on GPU -> incomparable
+        lat_cand["results"][2]["timing_method"] = "wall_clock_fence"
+        p_lb = tmp_dir / "lat_base.json"
+        p_lc = tmp_dir / "lat_cand.json"
+        p_lb.write_text(json.dumps(lat_base), encoding="utf-8")
+        p_lc.write_text(json.dumps(lat_cand), encoding="utf-8")
+        lat_proc = run_cli(str(p_lb), str(p_lc), "--format", "json", "--fail-on-regression-pct", "10.0")
+        if lat_proc.returncode != 1:
+            raise ValueError(f"Expected exit code 1 on latency regression, got {lat_proc.returncode}")
+        lat_items = {item["test_id"]: item for item in json.loads(lat_proc.stdout)["items"]}
+        if not lat_items["mem.latency.16m"]["regressed"]:
+            raise ValueError("mem.latency.16m latency increase must trigger regression")
+        if lat_items["gpu.graphics.pbr"]["status"] != "incomparable":
+            raise ValueError("vk_timestamp vs wall_clock_fence must be incomparable")
+
+        # 3. Malformed / NaN / bad schema_version must exit with code 2
+        bad_nan = tmp_dir / "bad_nan.json"
+        bad_nan.write_text('{"schema_version": "1.0", "val": NaN}', encoding="utf-8")
+        if run_cli(str(bad_nan), str(p_base)).returncode != 2:
+            raise ValueError("NaN JSON literal must fail with exit code 2")
+
+        bad_ver = json.loads(f_ns2.read_text(encoding="utf-8"))
+        bad_ver["schema_version"] = "2.0"
+        p_bad_ver = tmp_dir / "bad_ver.json"
+        p_bad_ver.write_text(json.dumps(bad_ver), encoding="utf-8")
+        if run_cli(str(p_bad_ver), str(f_ns2)).returncode != 2:
+            raise ValueError("Unsupported schema_version must fail with exit code 2")
+
+    print("kaibench_compare.py CLI & regression gate checks OK")
+
+
 def main() -> int:
     verify_provenance()
     verify_fixtures()
     verify_docs_and_assets()
+    verify_compare_cli()
     return 0
 
 
