@@ -254,6 +254,17 @@
       "phase": "P0",
       "status": "rejected",
       "reuse_decision": "Not used; requires SDL2/EGL/Zink. KaiBench uses native libounce linear Framebuffer."
+    },
+    {
+      "name": "sdbench-nx2",
+      "upstream": "https://github.com/OverkillLabs3/sdbench-nx2",
+      "pinned_commit": "f3b76575384f52ce085c7483ec9ffb229cf262c4",
+      "package_version": "1.0.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 OverkillLabs3",
+      "phase": "P1",
+      "status": "reference_selective",
+      "reuse_decision": "Adapted SD sequential/random 4K/small-file matrix and write-sweep block steps in KB-014 with statvfs+512MiB reserve preflight, RAII temp cleanup under sdmc:/config/KaiBench/tmp/, and read-back digest validation."
     }
   ]
 }

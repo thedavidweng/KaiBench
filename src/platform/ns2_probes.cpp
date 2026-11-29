@@ -7,9 +7,11 @@
 #include <switch2/memory/heap.h>
 #endif
 
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <sys/statvfs.h>
 
 namespace kaibench::platform {
 
@@ -361,6 +363,33 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
             snap.soc_temp_mc = probe_ts_temp(TsDeviceCode_LocationExternal, TsLocation_External, "SoC");
             snap.pcb_temp_mc = probe_ts_temp(TsDeviceCode_LocationInternal, TsLocation_Internal, "PCB");
             tsExit();
+        }
+    }
+
+    // Non-destructive SD card capacity via statvfs("sdmc:/")
+    {
+        struct statvfs sv{};
+        errno = 0;
+        if (::statvfs("sdmc:/", &sv) == 0) {
+            const std::uint64_t unit =
+                (sv.f_frsize > 0UL) ? static_cast<std::uint64_t>(sv.f_frsize)
+                                    : static_cast<std::uint64_t>(sv.f_bsize);
+            if (unit > 0ULL) {
+                snap.sd_total_bytes = ProbeValue<std::uint64_t>::ok(
+                    static_cast<std::uint64_t>(sv.f_blocks) * unit, "statvfs(sdmc:/)");
+                snap.sd_free_bytes = ProbeValue<std::uint64_t>::ok(
+                    static_cast<std::uint64_t>(sv.f_bavail) * unit, "statvfs(sdmc:/)");
+            } else {
+                snap.sd_total_bytes = ProbeValue<std::uint64_t>::failed(
+                    ProbeStatus::Unavailable, 0U, "statvfs(sdmc:/)", "Zero block size");
+                snap.sd_free_bytes = snap.sd_total_bytes;
+            }
+        } else {
+            const auto err = static_cast<std::uint32_t>(errno);
+            const std::string reason = std::strerror(errno);
+            snap.sd_total_bytes = ProbeValue<std::uint64_t>::failed(
+                ProbeStatus::Unavailable, err, "statvfs(sdmc:/)", reason);
+            snap.sd_free_bytes = snap.sd_total_bytes;
         }
     }
 

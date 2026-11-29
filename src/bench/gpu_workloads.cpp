@@ -1327,15 +1327,24 @@ std::string comparability_group_key(const WorkloadResult& r) {
         (r.workload_mode == "max_permitted_cores")
             ? "max_permitted_cores"
             : (r.workload_mode + ":" + std::to_string(r.thread_count) + "T");
-    return r.test_id + "|" +
-           r.workload_version + "|" +
-           r.dataset_digest + "|" +
-           r.resolution.value_or("none") + "|" +
-           r.precision + "|" +
-           r.backend + "|" +
-           r.timing_method + "|" +
-           run_profile_id(r.profile) + "|" +
-           thread_scope;
+    std::string key = r.test_id + "|" +
+                      r.workload_version + "|" +
+                      r.dataset_digest + "|" +
+                      r.resolution.value_or("none") + "|" +
+                      r.precision + "|" +
+                      r.backend + "|" +
+                      r.timing_method + "|" +
+                      run_profile_id(r.profile) + "|" +
+                      thread_scope;
+    if (r.storage_meta.has_value()) {
+        const auto& sm = *r.storage_meta;
+        key += "|io=" + sm.io_path +
+               ":fsync=" + (sm.fsync ? "1" : "0") +
+               ":pre=" + (sm.presized ? "1" : "0") +
+               ":blk=" + std::to_string(sm.block_size_bytes) +
+               ":ds=" + std::to_string(sm.dataset_bytes);
+    }
+    return key;
 }
 
 bool are_workloads_comparable(const WorkloadResult& a, const WorkloadResult& b) {

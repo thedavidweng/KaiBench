@@ -122,6 +122,10 @@ struct SystemProbeSnapshot {
     ProbeValue<std::int32_t> soc_temp_mc{};
     ProbeValue<std::int32_t> pcb_temp_mc{};
 
+    // Non-destructive SD card capacity via statvfs
+    ProbeValue<std::uint64_t> sd_total_bytes{};
+    ProbeValue<std::uint64_t> sd_free_bytes{};
+
     // Vulkan capability summary (OunceVK)
     bool vulkan_available{false};
     std::int32_t vk_init_result{0};

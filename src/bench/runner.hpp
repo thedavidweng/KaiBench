@@ -57,6 +57,8 @@ struct PlatformHooks {
     std::function<std::shared_ptr<gpu::IGpuBackend>(const std::atomic<bool>& cancel_flag)> prepare_gpu_phase{};
     std::uint64_t safety_margin_bytes{32ULL * 1024ULL * 1024ULL};
     std::optional<std::uint64_t> override_available_bytes{};
+    std::optional<std::uint64_t> override_available_storage_bytes{};
+    std::string storage_temp_dir{};
 };
 
 struct RunConfig {

@@ -2,6 +2,7 @@
 #include "bench/gpu_workloads.hpp"
 #include "bench/memory_workloads.hpp"
 #include "bench/stats.hpp"
+#include "bench/storage_workloads.hpp"
 #include "compiled_shaders.hpp"
 
 #if defined(KAIBENCH_TARGET_NS2)
@@ -171,12 +172,19 @@ private:
 std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
                                                    RunProfile profile,
                                                    const std::vector<std::int32_t>& permitted_cores,
-                                                   const std::shared_ptr<gpu::IGpuBackend>& gpu_backend) {
+                                                   const std::shared_ptr<gpu::IGpuBackend>& gpu_backend,
+                                                   const StorageSuiteOptions& storage_opts) {
     if (suite_id == "memory") {
         return build_p0_memory_suite(profile, permitted_cores);
     }
     if (suite_id == "gpu") {
         return build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
+    }
+    if (suite_id == "storage") {
+        return build_p1_storage_suite(profile, storage_opts);
+    }
+    if (suite_id == "storage_sweep") {
+        return build_p1_storage_write_sweep_suite(profile, storage_opts);
     }
     if (suite_id == "full") {
         // Legacy report ID for CPU/Memory/GPU performance, never opt-in Storage/Stress.
@@ -255,6 +263,7 @@ WorkloadResult init_workload_result(const WorkloadSpec& spec,
     r.available_bytes = available_mem;
     r.memory_meta = spec.memory_meta;
     r.graphics_meta = spec.graphics_meta;
+    r.storage_meta = spec.storage_meta;
     r.metrics.unit = spec.unit;
     r.metrics.work_unit = spec.work_unit;
     r.metrics.warmup_count = spec.warmup_count;
@@ -281,6 +290,8 @@ void append_probe_errors(const platform::SystemProbeSnapshot& snap,
     check_probe("emc_clock_hz", snap.emc_clock_hz, "horizon_svc");
     check_probe("soc_temp_mc", snap.soc_temp_mc, "horizon_svc");
     check_probe("pcb_temp_mc", snap.pcb_temp_mc, "horizon_svc");
+    check_probe("sd_total_bytes", snap.sd_total_bytes, "filesystem");
+    check_probe("sd_free_bytes", snap.sd_free_bytes, "filesystem");
     if (!snap.vulkan_available && snap.vk_init_result != 0) {
         errors.push_back(StructuredError{
             "vulkan",
@@ -481,6 +492,10 @@ void BenchmarkRunner::execute_run(RunConfig config,
         rep.build_info.workload_catalog_version = "mem-v1.0";
     } else if (config.suite == "gpu") {
         rep.build_info.workload_catalog_version = "gpu-v1.0";
+    } else if (config.suite == "storage") {
+        rep.build_info.workload_catalog_version = "storage-v1.0";
+    } else if (config.suite == "storage_sweep") {
+        rep.build_info.workload_catalog_version = "storage-sweep-v1.0";
     } else if (config.suite == "full") {
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
     }
@@ -560,10 +575,16 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         deferred_gpu = std::make_shared<DeferredGpuBackend>();
         suite_gpu_backend = deferred_gpu;
     }
+    StorageSuiteOptions storage_opts{};
+    storage_opts.temp_dir = hooks.storage_temp_dir.empty()
+                                ? default_storage_temp_directory(config.report_dir)
+                                : hooks.storage_temp_dir;
+    storage_opts.now_ns = hooks.now_ns;
     const std::vector<CpuWorkloadOps> suite =
         hooks.build_suite
             ? hooks.build_suite(config.profile, permitted_cores)
-            : build_suite_for_config(config.suite, config.profile, permitted_cores, suite_gpu_backend);
+            : build_suite_for_config(
+                  config.suite, config.profile, permitted_cores, suite_gpu_backend, storage_opts);
 
     rep.environment = build_environment_info(initial_probes, permitted_cores);
     append_probe_errors(initial_probes, rep.errors);
@@ -711,6 +732,40 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     "Required " + std::to_string(spec.required_bytes) +
                         " bytes exceeds safe ceiling (" + std::to_string(safe_ceiling) +
                         " bytes; available=" + std::to_string(*available_mem) + ")",
+                    spec.test_id,
+                };
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                ++failed_or_skipped_subtests;
+                completed_steps += spec.warmup_count + spec.sample_count;
+                continue;
+            }
+        }
+
+        // Storage free-space preflight check (dataset + 512 MiB safety reserve; never shrink)
+        if (res.storage_meta.has_value()) {
+            std::optional<std::uint64_t> avail_storage = hooks.override_available_storage_bytes;
+            if (!avail_storage.has_value()) {
+                const auto vol = query_storage_volume_space(storage_opts.temp_dir);
+                if (vol.ok) {
+                    avail_storage = vol.free_bytes;
+                } else if (initial_probes.sd_free_bytes.ok()) {
+                    avail_storage = *initial_probes.sd_free_bytes.value;
+                }
+            }
+            res.storage_meta->available_storage_bytes = avail_storage;
+            if (avail_storage.has_value() &&
+                *avail_storage < res.storage_meta->required_storage_bytes) {
+                res.status = SubtestStatus::SkippedInsufficientStorage;
+                res.comparable = false;
+                res.required_bytes = res.storage_meta->required_storage_bytes;
+                res.available_bytes = avail_storage;
+                res.error = StructuredError{
+                    "storage",
+                    "SKIPPED_INSUFFICIENT_STORAGE",
+                    "Required " + std::to_string(res.storage_meta->required_storage_bytes) +
+                        " bytes (dataset + 512 MiB reserve) exceeds free volume space (" +
+                        std::to_string(*avail_storage) + " bytes)",
                     spec.test_id,
                 };
                 rep.errors.push_back(*res.error);
@@ -1135,6 +1190,13 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     static_cast<double>(all_frames.size()) /
                     (static_cast<double>(total_frame_gpu_ns) * 1e-9);
             }
+        }
+
+        if (res.storage_meta.has_value() && res.metrics.unit == "IOPS" &&
+            res.metrics.median_value.has_value()) {
+            res.storage_meta->throughput_mib_s =
+                (*res.metrics.median_value * static_cast<double>(res.storage_meta->block_size_bytes)) /
+                (1024.0 * 1024.0);
         }
 
         if (spec.thread_count > 1U && res.affinity.error.has_value()) {

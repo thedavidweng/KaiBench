@@ -39,6 +39,7 @@ Machine-readable record: [`provenance/dependencies.json`](provenance/dependencie
 | `coremark-pro` | `eembc/coremark-pro` | `4832cc67b0926c7a80a4b7ce0ce00f4640ea6bec` | Apache-2.0 + EEMBC Acceptable Use / Trademark Agreement | **Methodology reference only — do NOT reuse code or trademark.** Strict trademark and indemnification terms forbid claiming CoreMark-PRO results on derived code. |
 | `libjpeg-turbo` | `libjpeg-turbo/libjpeg-turbo` (`switch-libjpeg-turbo`) | `5b2e0e9269f1fff760d867be97b7ba5f79188227` | IJG + BSD-3-Clause | **Deferred to P1 (US-13).** Not linked in P0. |
 | `Plutonium` | `XorTroll/Plutonium` | `c98c7e1837c76824b27284709c48429d1407e9c0` | MIT | **Not used.** Depends on SDL2/EGL/Zink; rejected in favor of native `libounce` linear `Framebuffer` (`KB-001`). |
+| `sdbench-nx2` | [`OverkillLabs3/sdbench-nx2`](https://github.com/OverkillLabs3/sdbench-nx2) | `f3b76575384f52ce085c7483ec9ffb229cf262c4` (`v1.0.0`) | MIT (`Copyright (c) 2026 OverkillLabs3`) | **Selective methodology & workload adaptation (`KB-014`).** Adapted the 4 KiB-aligned incompressible byte pattern, sequential/random 4 KiB/small-file workload matrix, and block-size write sweep (`64 KiB`–`16 MiB` `fsync`, `no-fsync`, `ftruncate` pre-sized) into `src/bench/storage_workloads.cpp` with KaiBench `statvfs` + 512 MiB reserve preflight, RAII cleanup under `sdmc:/config/KaiBench/tmp/`, read-back digest verification, and JSON Schema v1 comparability metadata. |
 
 ## Project License
 

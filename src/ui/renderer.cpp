@@ -1,4 +1,5 @@
 #include "ui/renderer.hpp"
+#include "bench/storage_workloads.hpp"
 #include "i18n/strings.hpp"
 #include "ui/font.hpp"
 
@@ -54,6 +55,15 @@ std::string probe_text(const platform::ProbeValue<T>& probe) {
 std::string skipped_memory_value(const bench::WorkloadResult& r) {
     const std::string required = platform::format_bytes_mib(r.required_bytes);
     return "SKIPPED_INSUFFICIENT_MEMORY (" +
+           (r.available_bytes.has_value()
+                ? tr_fmt(Str::SkipReqAvail, {required, platform::format_bytes_mib(*r.available_bytes)})
+                : tr_fmt(Str::SkipReq, {required})) +
+           ")";
+}
+
+std::string skipped_storage_value(const bench::WorkloadResult& r) {
+    const std::string required = platform::format_bytes_mib(r.required_bytes);
+    return "SKIPPED_INSUFFICIENT_STORAGE (" +
            (r.available_bytes.has_value()
                 ? tr_fmt(Str::SkipReqAvail, {required, platform::format_bytes_mib(*r.available_bytes)})
                 : tr_fmt(Str::SkipReq, {required})) +
@@ -353,6 +363,10 @@ void draw_progress_view(Canvas& canvas,
         suite_name = Str::PageMemory;
     } else if (state.active_run_suite == "gpu") {
         suite_name = Str::PageGpu;
+    } else if (state.active_run_suite == "storage") {
+        suite_name = Str::PageStorage;
+    } else if (state.active_run_suite == "storage_sweep") {
+        suite_name = Str::SuiteStorageSweep;
     } else if (state.active_run_suite == "full") {
         suite_name = Str::SuitePerformance;
     }
@@ -640,6 +654,32 @@ void draw_gpu_page(Canvas& canvas,
         canvas,
         state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunQuick,
         state.focus_zone == FocusZone::Content && state.gpu_focus == GpuFocusItem::RunStandard);
+    draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
+}
+
+void draw_storage_page(Canvas& canvas,
+                       AppState& state,
+                       const platform::SystemProbeSnapshot& snap,
+                       const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+    const std::vector<InfoRow> rows = build_storage_result_rows(snap, latest_report);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    draw_page_title(canvas, tr(Str::PageStorage), tr(Str::StorageSubtitle));
+    const bool q_foc = state.focus_zone == FocusZone::Content &&
+                       state.storage_focus == StorageFocusItem::RunQuick;
+    const bool s_foc = state.focus_zone == FocusZone::Content &&
+                       state.storage_focus == StorageFocusItem::RunStandard;
+    const bool w_foc = state.focus_zone == FocusZone::Content &&
+                       state.storage_focus == StorageFocusItem::RunSweep;
+    draw_button(canvas, 175, 112, 141, 34, tr(Str::StorageBtnQuick), q_foc,
+                q_foc ? kAccent : kTextPrimary, 10);
+    draw_button(canvas, 326, 112, 141, 34, tr(Str::StorageBtnStandard), s_foc,
+                s_foc ? kAccent : kTextPrimary, 10);
+    draw_button(canvas, 477, 112, 141, 34, tr(Str::SuiteStorageSweep), w_foc,
+                w_foc ? kAccent : kTextPrimary, 10);
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
 
@@ -1345,6 +1385,17 @@ std::vector<InfoRow> build_system_info_rows(const platform::SystemProbeSnapshot&
     });
 
     rows.push_back(InfoRow{
+        tr(Str::RowSdVolume),
+        (snap.sd_free_bytes.ok() && snap.sd_total_bytes.ok())
+            ? tr_fmt(Str::ValSdVolume,
+                     {platform::format_bytes_mib(*snap.sd_free_bytes.value),
+                      platform::format_bytes_mib(*snap.sd_total_bytes.value)})
+            : probe_text(snap.sd_free_bytes),
+        !snap.sd_free_bytes.ok(),
+        snap.sd_free_bytes.ok(),
+    });
+
+    rows.push_back(InfoRow{
         "Vulkan (OunceVK)",
         format_vulkan_summary(snap),
         !snap.vulkan_available,
@@ -1432,13 +1483,92 @@ std::vector<InfoRow> build_comparison_rows(const report::ReportComparison& cmp) 
     return rows;
 }
 
-std::vector<InfoRow> build_storage_placeholder_rows() {
-    return {
-        {tr(Str::RowSeqRw), tr(Str::ValNotImplemented), false, false},
-        {tr(Str::RowRandIops), tr(Str::ValNotImplemented), false, false},
-        {tr(Str::RowTargetScope), tr(Str::ValTargetScope), false, false},
-        {tr(Str::RowCacheSemantics), tr(Str::ValCacheSemantics), false, false},
-    };
+std::vector<InfoRow> build_storage_result_rows(const platform::SystemProbeSnapshot& snap,
+                                                const bench::BenchmarkReport* report) {
+    std::vector<InfoRow> rows;
+    const std::string sd_val =
+        (snap.sd_free_bytes.ok() && snap.sd_total_bytes.ok())
+            ? tr_fmt(Str::ValSdVolume,
+                     {platform::format_bytes_mib(*snap.sd_free_bytes.value),
+                      platform::format_bytes_mib(*snap.sd_total_bytes.value)})
+            : probe_text(snap.sd_free_bytes);
+
+    bool has_storage_results = false;
+    if (report != nullptr) {
+        for (const auto& r : report->results) {
+            if (r.suite == "storage") {
+                has_storage_results = true;
+                break;
+            }
+        }
+    }
+
+    if (!has_storage_results) {
+        rows.push_back(InfoRow{tr(Str::RowStatus), tr(Str::ValNotTestedSelect), false, false});
+        rows.push_back(InfoRow{tr(Str::RowSdVolume), sd_val, !snap.sd_free_bytes.ok(), snap.sd_free_bytes.ok()});
+        rows.push_back(InfoRow{
+            tr(Str::RowIoPath),
+            tr_fmt(Str::ValIoPath, {bench::default_storage_io_path()}),
+            false,
+            false,
+        });
+        rows.push_back(InfoRow{
+            tr(Str::RowWorkloads),
+            "Seq R/W, Rand 4K IOPS, Small Files, Write Sweep",
+            false,
+            false,
+        });
+        return rows;
+    }
+
+    rows.push_back(InfoRow{
+        tr(Str::RowLastRun),
+        report->suite + " \xC2\xB7 " + bench::run_profile_id(report->profile) + " / " +
+            bench::run_status_id(report->status) + " (" + report->run_id + ")",
+        report->status != bench::RunStatus::Completed,
+        report->status == bench::RunStatus::Completed,
+    });
+    rows.push_back(InfoRow{tr(Str::RowSdVolume), sd_val, !snap.sd_free_bytes.ok(), snap.sd_free_bytes.ok()});
+    rows.push_back(InfoRow{
+        tr(Str::RowIoPath),
+        tr_fmt(Str::ValIoPath, {bench::default_storage_io_path()}),
+        false,
+        false,
+    });
+
+    for (const auto& r : report->results) {
+        if (r.suite != "storage") {
+            continue;
+        }
+        if (r.status == bench::SubtestStatus::Completed && r.metrics.median_value.has_value()) {
+            std::string val = format_double_2(*r.metrics.median_value) + " " + r.metrics.unit;
+            if (r.storage_meta.has_value()) {
+                if (r.metrics.unit == "IOPS" && r.storage_meta->throughput_mib_s.has_value()) {
+                    val += " (" + format_double_2(*r.storage_meta->throughput_mib_s) + " MiB/s)";
+                }
+                if (r.storage_meta->fsync) {
+                    val += " [fsync]";
+                }
+            }
+            if (r.metrics.cv_percent.has_value()) {
+                val += " CV " + format_double_1(*r.metrics.cv_percent) + "%";
+            }
+            rows.push_back(InfoRow{r.display_name, val, false, true});
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientStorage) {
+            rows.push_back(InfoRow{r.display_name, skipped_storage_value(r), true, false});
+        } else if (r.status == bench::SubtestStatus::SkippedInsufficientMemory) {
+            rows.push_back(InfoRow{r.display_name, skipped_memory_value(r), true, false});
+        } else if (r.status == bench::SubtestStatus::Cancelled) {
+            rows.push_back(InfoRow{r.display_name, "CANCELLED", true, false});
+        } else {
+            std::string val = std::string(bench::subtest_status_id(r.status));
+            if (r.error.has_value() && !r.error->reason.empty()) {
+                val += ": " + r.error->reason;
+            }
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        }
+    }
+    return rows;
 }
 
 std::vector<InfoRow> build_stress_test_placeholder_rows(
@@ -1464,6 +1594,7 @@ void RecentSuiteReports::remember(const std::shared_ptr<const bench::BenchmarkRe
     if (report->suite == "full" || report->suite == "cpu") cpu = report;
     if (report->suite == "full" || report->suite == "gpu") gpu = report;
     if (report->suite == "full" || report->suite == "memory") memory = report;
+    if (report->suite == "storage" || report->suite == "storage_sweep") storage = report;
 }
 
 void render_app_frame(Canvas& canvas,
@@ -1479,6 +1610,53 @@ void render_app_frame(Canvas& canvas,
         using namespace palette;
         state.max_content_scroll = 0U;
         const auto& confirmation = *state.benchmark_confirmation;
+        if (confirmation.suite == "storage" || confirmation.suite == "storage_sweep") {
+            const std::uint64_t est_bytes =
+                bench::estimate_storage_write_bytes(confirmation.suite, confirmation.profile);
+            const std::string temp_dir = bench::default_storage_temp_directory();
+            draw_page_title(canvas,
+                            tr(Str::ConfirmTitle),
+                            tr(confirmation.suite == "storage_sweep" ? Str::ConfirmSubStorageSweep
+                                                                     : Str::ConfirmSubStorage));
+            draw_text_clipped(canvas,
+                              kContentX,
+                              122,
+                              kContentW,
+                              tr_fmt(Str::ConfirmStorageWriteVol,
+                                     {platform::format_bytes_mib(est_bytes)}),
+                              12,
+                              kAccent);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              154,
+                              kContentW,
+                              tr_fmt(Str::ConfirmStoragePath, {temp_dir}),
+                              10,
+                              kTextPrimary);
+            draw_text_clipped(
+                canvas, kContentX, 177, kContentW, tr(Str::ConfirmStorageCleanup), 10, kTextPrimary);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              208,
+                              kContentW,
+                              tr_fmt(Str::ConfirmStorageCache, {bench::default_storage_io_path()}),
+                              10,
+                              kTextSecondary);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              240,
+                              kContentW,
+                              tr(confirmation.profile == bench::RunProfile::Quick
+                                     ? Str::ConfirmProfileQuick
+                                     : Str::ConfirmProfileStandard),
+                              9,
+                              kTextSecondary);
+            draw_button(
+                canvas, 175, 266, 216, 34, tr(Str::HintBack), !confirmation.start_focused, kTextPrimary);
+            draw_button(
+                canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
+            return;
+        }
         draw_page_title(canvas, tr(Str::ConfirmTitle),
                         tr(confirmation.suite == "full" ? Str::ConfirmSubFull : Str::ConfirmSubGpu));
         draw_text_clipped(canvas, kContentX, 122, kContentW, tr(Str::ConfirmBlack), 13, kTextPrimary);
@@ -1557,16 +1735,16 @@ void render_app_frame(Canvas& canvas,
         case PageId::Memory:
             draw_memory_page(canvas, state, snap, find_current_host_report("memory", snap, latest_report, recent ? recent->memory.get() : nullptr, history_entries));
             break;
-        case PageId::Storage: {
-            const auto rows = build_storage_placeholder_rows();
-            draw_subsystem_placeholder_page(canvas,
-                                            state,
-                                            tr(Str::PageStorage),
-                                            tr(Str::StorageSubtitle),
-                                            rows,
-                                            tr(Str::PlannedStatus));
+        case PageId::Storage:
+            draw_storage_page(canvas,
+                              state,
+                              snap,
+                              find_current_host_report("storage",
+                                                       snap,
+                                                       latest_report,
+                                                       recent ? recent->storage.get() : nullptr,
+                                                       history_entries));
             break;
-        }
         case PageId::StressTest: {
             const auto rows = build_stress_test_placeholder_rows(snap);
             draw_subsystem_placeholder_page(canvas,

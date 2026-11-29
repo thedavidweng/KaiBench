@@ -28,7 +28,7 @@ std::optional<double> compute_metric_value(std::uint64_t work_count,
     } else if (unit == "KDraws/s") {
         // count / (ns * 1e-9) / 1e3 == count / (ns * 1e-6)
         val = (work * 1e6) / ns;
-    } else if (unit == "FPS") {
+    } else if (unit == "FPS" || unit == "IOPS" || unit == "files/s") {
         val = work / (ns * 1e-9);
     } else if (unit == "MiB/s") {
         constexpr double kMiB = 1024.0 * 1024.0;

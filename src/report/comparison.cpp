@@ -273,6 +273,22 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
             reasons.push_back("graphics target definition");
         }
     }
+
+    if (a.storage_meta.has_value() != b.storage_meta.has_value()) {
+        reasons.push_back("storage_meta presence");
+    } else if (a.storage_meta.has_value() && b.storage_meta.has_value()) {
+        const auto& sa = *a.storage_meta;
+        const auto& sb = *b.storage_meta;
+        if (sa.io_path != sb.io_path) {
+            reasons.push_back("storage io_path (" + sa.io_path + " vs " + sb.io_path + ")");
+        }
+        if (sa.fsync != sb.fsync || sa.presized != sb.presized) {
+            reasons.push_back("storage fsync/presized semantics");
+        }
+        if (sa.block_size_bytes != sb.block_size_bytes || sa.dataset_bytes != sb.dataset_bytes) {
+            reasons.push_back("storage block_size/dataset_bytes");
+        }
+    }
 }
 
 std::string join_reasons(const std::vector<std::string>& reasons) {

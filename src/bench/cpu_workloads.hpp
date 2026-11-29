@@ -32,6 +32,7 @@ struct WorkloadSpec {
     std::optional<MemoryWorkloadMeta> memory_meta{};
     std::optional<std::string> resolution{};
     std::optional<GraphicsWorkloadMeta> graphics_meta{};
+    std::optional<StorageWorkloadMeta> storage_meta{};
 };
 
 /// Opaque prepared dataset/buffers allocated during preflight outside timed windows.

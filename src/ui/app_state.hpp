@@ -44,6 +44,13 @@ using CpuFocusItem = SuiteFocusItem;
 using GpuFocusItem = SuiteFocusItem;
 using MemoryFocusItem = SuiteFocusItem;
 
+enum class StorageFocusItem {
+    RunQuick = 0,
+    RunStandard = 1,
+    RunSweep = 2,
+    ResultsList = 3,
+};
+
 enum class HistoryViewMode {
     List = 0,
     Compare = 1,
@@ -92,6 +99,7 @@ struct AppState {
     CpuFocusItem cpu_focus{CpuFocusItem::RunQuick};
     GpuFocusItem gpu_focus{GpuFocusItem::RunQuick};
     MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
+    StorageFocusItem storage_focus{StorageFocusItem::RunQuick};
     std::size_t content_scroll{0U};
     std::size_t max_content_scroll{0U};
     std::string cta_notice{};

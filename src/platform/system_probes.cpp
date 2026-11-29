@@ -2,7 +2,10 @@
 
 #include "i18n/strings.hpp"
 
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
+#include <sys/statvfs.h>
 
 namespace kaibench::platform {
 
@@ -285,6 +288,19 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
     snap.vk_api_version = vk_api_version;
     snap.vk_driver_version = vk_driver_version;
     snap.vk_device_name = std::move(vk_device_name);
+    struct statvfs sv{};
+    errno = 0;
+    if (::statvfs(".", &sv) == 0) {
+        const std::uint64_t unit =
+            (sv.f_frsize > 0UL) ? static_cast<std::uint64_t>(sv.f_frsize)
+                                : static_cast<std::uint64_t>(sv.f_bsize);
+        if (unit > 0ULL) {
+            snap.sd_total_bytes = ProbeValue<std::uint64_t>::ok(
+                static_cast<std::uint64_t>(sv.f_blocks) * unit, "statvfs(.)");
+            snap.sd_free_bytes = ProbeValue<std::uint64_t>::ok(
+                static_cast<std::uint64_t>(sv.f_bavail) * unit, "statvfs(.)");
+        }
+    }
     snap.launch_context = classify_launch_context(snap);
     return snap;
 }

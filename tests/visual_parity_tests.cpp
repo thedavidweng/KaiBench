@@ -560,6 +560,10 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         st.active_page = PageId::Storage;
         render_app_frame(canvas, st, snap);
         capture("storage");
+        st.benchmark_confirmation = BenchmarkConfirmation{"storage", RunProfile::Standard, true};
+        render_app_frame(canvas, st, snap);
+        capture("storage_confirm");
+        st.benchmark_confirmation.reset();
         st.active_page = PageId::StressTest;
         render_app_frame(canvas, st, snap);
         capture("stress");

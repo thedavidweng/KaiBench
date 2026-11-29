@@ -365,13 +365,11 @@ KB_TEST(history_touch_selects_runs_opens_comparison_and_toggles_overview_profile
 KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fake_metrics) {
     const auto snap = make_ui_snap(true);
 
-    const auto storage_rows = build_storage_placeholder_rows();
-    KB_EXPECT_TRUE(storage_rows.size() >= 2U);
-    KB_EXPECT_TRUE(storage_rows[0].value.find("Not implemented") != std::string::npos);
-    KB_EXPECT_TRUE(storage_rows[1].value.find("Not implemented") != std::string::npos);
+    const auto storage_rows = build_storage_result_rows(snap, nullptr);
+    KB_EXPECT_TRUE(storage_rows.size() >= 3U);
+    KB_EXPECT_TRUE(storage_rows[0].value.find("Not tested") != std::string::npos);
     for (const auto& r : storage_rows) {
         KB_EXPECT_TRUE(r.value.find("MiB/s") == std::string::npos);
-        KB_EXPECT_TRUE(r.value.find("IOPS") == std::string::npos);
     }
 
     const auto stress_rows = build_stress_test_placeholder_rows(snap);

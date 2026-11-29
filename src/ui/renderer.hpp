@@ -67,8 +67,10 @@ struct OverviewMetric {
 [[nodiscard]] std::vector<InfoRow> build_comparison_rows(
     const report::ReportComparison& cmp);
 
-/// Builds honest P1 planned/unavailable Storage rows with zero fake metrics.
-[[nodiscard]] std::vector<InfoRow> build_storage_placeholder_rows();
+/// Builds non-destructive SD Storage benchmark detail rows (free capacity, cache tag, IOPS + MiB/s, skips).
+[[nodiscard]] std::vector<InfoRow> build_storage_result_rows(
+    const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* report);
 
 /// Builds honest P1 planned/unavailable Stress Test rows using real thermal probe status only.
 [[nodiscard]] std::vector<InfoRow> build_stress_test_placeholder_rows(
@@ -78,6 +80,7 @@ struct RecentSuiteReports {
     std::shared_ptr<const bench::BenchmarkReport> cpu;
     std::shared_ptr<const bench::BenchmarkReport> gpu;
     std::shared_ptr<const bench::BenchmarkReport> memory;
+    std::shared_ptr<const bench::BenchmarkReport> storage;
 
     void remember(const std::shared_ptr<const bench::BenchmarkReport>& report);
 };

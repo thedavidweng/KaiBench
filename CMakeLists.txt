@@ -55,6 +55,7 @@ add_library(kaibench_core STATIC
     src/bench/memory_workloads.cpp
     src/bench/runner.cpp
     src/bench/stats.cpp
+    src/bench/storage_workloads.cpp
     src/gpu/vulkan_backend.cpp
     src/gpu/vulkan_probe.cpp
     src/i18n/language.cpp
@@ -184,5 +185,6 @@ else()
         kaibench_add_test(history_ui_tests kaibench_history_ui_tests tests/history_ui_tests.cpp)
         kaibench_add_test(visual_parity_tests kaibench_visual_parity_tests tests/visual_parity_tests.cpp)
         kaibench_add_test(i18n_tests kaibench_i18n_tests tests/i18n_tests.cpp)
+        kaibench_add_test(storage_tests kaibench_storage_tests tests/storage_tests.cpp)
     endif()
 endif()

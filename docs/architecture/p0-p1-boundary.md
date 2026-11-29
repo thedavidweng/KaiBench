@@ -22,7 +22,7 @@ This boundary note records the authoritative P0 release contract from `SPEC.md` 
 | CLI / `hbloader` argument-driven execution | US-41 (`KB-017`) | **P1** (contingent on verified `hbloader` argument support) |
 | Desktop JSON diff / regression comparison tool | US-40 (`KB-017`) | **P1** (P0 ships on-device JSON export and in-app A/B comparison) |
 | Reference baseline scoring & category weights | US-36, US-37 (`KB-013`) | **P1** (P0 displays `—` / measured raw units with score pending) |
-| Non-destructive SD storage benchmark | US-42, US-43 (`KB-014`) | **P1** (Storage nav item shows honest unavailable/planned page) |
+| Non-destructive SD storage benchmark | US-42, US-43 (`KB-014`) | **Implemented (P1 opt-in)** — Non-destructive SD suite & Write Sweep under `sdmc:/config/KaiBench/tmp/` with `statvfs` + 512 MiB reserve, RAII cleanup, read-back digest verification, and `[hos_fs_cached_possible]` comparability tag |
 | Opt-in bounded sustained / thermal stress test | US-44, US-45 (`KB-015`) | **P1** (Stress Test nav item shows honest unavailable/planned page) |
 | JIT and hardware video-decoder capability probes | US-46 (`KB-016`) | **P1** |
 

@@ -37,6 +37,7 @@ enum class RunStatus {
 enum class SubtestStatus {
     Completed,
     SkippedInsufficientMemory,
+    SkippedInsufficientStorage,
     Unsupported,
     Failed,
     Cancelled,
@@ -93,6 +94,17 @@ struct MemoryWorkloadMeta {
     std::optional<std::uint64_t> raw_median_batch_ns{};
     std::optional<std::uint64_t> net_median_batch_ns{};
     std::optional<std::uint64_t> min_timer_resolution_ns{};
+};
+
+struct StorageWorkloadMeta {
+    std::string io_path{};
+    bool fsync{false};
+    bool presized{false};
+    std::uint64_t block_size_bytes{0};
+    std::uint64_t dataset_bytes{0};
+    std::uint64_t required_storage_bytes{0};
+    std::optional<std::uint64_t> available_storage_bytes{};
+    std::optional<double> throughput_mib_s{};
 };
 
 struct CacheTransitionInference {
@@ -164,6 +176,7 @@ struct WorkloadResult {
     std::optional<StructuredError> error{};
     std::optional<MemoryWorkloadMeta> memory_meta{};
     std::optional<GraphicsWorkloadMeta> graphics_meta{};
+    std::optional<StorageWorkloadMeta> storage_meta{};
 };
 
 struct BuildInfo {
@@ -267,6 +280,8 @@ struct BenchmarkReport {
             return "COMPLETED";
         case SubtestStatus::SkippedInsufficientMemory:
             return "SKIPPED_INSUFFICIENT_MEMORY";
+        case SubtestStatus::SkippedInsufficientStorage:
+            return "SKIPPED_INSUFFICIENT_STORAGE";
         case SubtestStatus::Unsupported:
             return "UNSUPPORTED";
         case SubtestStatus::Failed:

@@ -31,6 +31,7 @@ VALID_LAUNCH_CONTEXTS = {"ns2_native", "ns1_compat", "unknown"}
 VALID_SUBTEST_STATUSES = {
     "COMPLETED",
     "SKIPPED_INSUFFICIENT_MEMORY",
+    "SKIPPED_INSUFFICIENT_STORAGE",
     "UNSUPPORTED",
     "FAILED",
     "CANCELLED",
@@ -38,6 +39,8 @@ VALID_SUBTEST_STATUSES = {
 CANONICAL_UNITS = {
     "ns",
     "MiB/s",
+    "IOPS",
+    "files/s",
     "GFLOP/s",
     "GOPS",
     "MTris/s",

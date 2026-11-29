@@ -56,6 +56,7 @@ RunStatus parse_run_status(const std::string& s) noexcept {
 SubtestStatus parse_subtest_status(const std::string& s) noexcept {
     if (s == "COMPLETED") return SubtestStatus::Completed;
     if (s == "SKIPPED_INSUFFICIENT_MEMORY") return SubtestStatus::SkippedInsufficientMemory;
+    if (s == "SKIPPED_INSUFFICIENT_STORAGE") return SubtestStatus::SkippedInsufficientStorage;
     if (s == "UNSUPPORTED") return SubtestStatus::Unsupported;
     if (s == "CANCELLED") return SubtestStatus::Cancelled;
     return SubtestStatus::Failed;
@@ -207,7 +208,8 @@ void append_probe_field(std::string& out,
                         const char* key,
                         const ProbeValue<T>& probe,
                         const char* unit,
-                        bool as_signed = false) {
+                        bool as_signed = false,
+                        const char* err_domain = "horizon_svc") {
     append_escaped(out, key);
     out += ":{\"value\":";
     if (probe.ok()) {
@@ -235,7 +237,7 @@ void append_probe_field(std::string& out,
     if (!probe.ok() && (!probe.error_reason.empty() || probe.raw_result != 0U ||
                         probe.status != ProbeStatus::Unavailable)) {
         StructuredError err{
-            "horizon_svc",
+            err_domain,
             probe.raw_result != 0U ? format_hex32(probe.raw_result) : probe_status_str(probe.status),
             probe.error_reason.empty() ? std::string(probe_status_str(probe.status))
                                        : probe.error_reason,
@@ -970,6 +972,10 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
     append_probe_field(out, "soc_temp_mc", report.probes.soc_temp_mc, "mC", /*as_signed=*/true);
     out += ",\n    ";
     append_probe_field(out, "pcb_temp_mc", report.probes.pcb_temp_mc, "mC", /*as_signed=*/true);
+    out += ",\n    ";
+    append_probe_field(out, "sd_total_bytes", report.probes.sd_total_bytes, "bytes", false, "filesystem");
+    out += ",\n    ";
+    append_probe_field(out, "sd_free_bytes", report.probes.sd_free_bytes, "bytes", false, "filesystem");
     out += ",\n    \"hos_version_raw\": " + std::to_string(report.probes.hos_version_raw);
     out += ",\n    \"vulkan_available\": ";
     out += (report.probes.vulkan_available ? "true" : "false");
@@ -1192,6 +1198,28 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         } else {
             out += "null";
         }
+
+        // storage_meta
+        out += ",\"storage_meta\":";
+        if (r.storage_meta.has_value()) {
+            const auto& sm = *r.storage_meta;
+            out += "{\"io_path\":";
+            append_escaped(out, sm.io_path);
+            out += ",\"fsync\":";
+            out += (sm.fsync ? "true" : "false");
+            out += ",\"presized\":";
+            out += (sm.presized ? "true" : "false");
+            out += ",\"block_size_bytes\":" + std::to_string(sm.block_size_bytes);
+            out += ",\"dataset_bytes\":" + std::to_string(sm.dataset_bytes);
+            out += ",\"required_storage_bytes\":" + std::to_string(sm.required_storage_bytes);
+            out += ",\"available_storage_bytes\":";
+            append_opt_u64(out, sm.available_storage_bytes);
+            out += ",\"throughput_mib_s\":";
+            append_opt_double(out, sm.throughput_mib_s);
+            out += "}";
+        } else {
+            out += "null";
+        }
         out += "}";
     }
     out += "\n  ]";
@@ -1350,6 +1378,8 @@ bool deserialize_report_json_v1(std::string_view json_text,
             parse_probe_field(*probes, "emc_clock_hz", rep.probes.emc_clock_hz);
             parse_probe_field(*probes, "soc_temp_mc", rep.probes.soc_temp_mc);
             parse_probe_field(*probes, "pcb_temp_mc", rep.probes.pcb_temp_mc);
+            parse_probe_field(*probes, "sd_total_bytes", rep.probes.sd_total_bytes);
+            parse_probe_field(*probes, "sd_free_bytes", rep.probes.sd_free_bytes);
             rep.probes.hos_version_raw = get_opt_u32(*probes, "hos_version_raw").value_or(0U);
             rep.probes.vulkan_available = get_bool(*probes, "vulkan_available", false);
             if (const auto* vkr = find_key(*probes, "vk_init_result")) {
@@ -1668,6 +1698,21 @@ bool deserialize_report_json_v1(std::string_view json_text,
                         gm.vertex_shader_sha256 = get_str(*gmo, "vertex_shader_sha256");
                         gm.fragment_shader_sha256 = get_str(*gmo, "fragment_shader_sha256");
                         r.graphics_meta = std::move(gm);
+                    }
+                }
+
+                if (const auto* smv = find_key(*ro, "storage_meta")) {
+                    if (const auto* smo = smv->as_obj()) {
+                        StorageWorkloadMeta sm{};
+                        sm.io_path = get_str(*smo, "io_path");
+                        sm.fsync = get_bool(*smo, "fsync", false);
+                        sm.presized = get_bool(*smo, "presized", false);
+                        sm.block_size_bytes = get_u64(*smo, "block_size_bytes", 0ULL);
+                        sm.dataset_bytes = get_u64(*smo, "dataset_bytes", 0ULL);
+                        sm.required_storage_bytes = get_u64(*smo, "required_storage_bytes", 0ULL);
+                        sm.available_storage_bytes = get_opt_u64(*smo, "available_storage_bytes");
+                        sm.throughput_mib_s = get_opt_double(*smo, "throughput_mib_s");
+                        r.storage_meta = std::move(sm);
                     }
                 }
 
