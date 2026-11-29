@@ -14,8 +14,9 @@ using i18n::Str;
 using i18n::tr;
 
 constexpr std::array<Str, kSidebarItemCount> kPageLabels = {
-    Str::PageOverview, Str::PageCpu,        Str::PageGpu,     Str::PageMemory,
-    Str::PageStorage,  Str::PageStressTest, Str::PageHistory, Str::PageSystemInfo,
+    Str::PageOverview, Str::PageCpu,        Str::PageGpu,         Str::PageMemory,
+    Str::PageStorage,  Str::PageStressTest, Str::PageHistory,     Str::PageSystemInfo,
+    Str::PageHostProfile,
 };
 
 constexpr std::int32_t kStickDeadzone = 16384;
@@ -116,9 +117,10 @@ void request_benchmark(AppState& state, const char* suite, bench::RunProfile pro
 }
 
 void close_benchmark_confirmation(AppState& state, bool start) {
-    if (start) {
+    if (state.benchmark_confirmation && start) {
         state.pending_run_suite = state.benchmark_confirmation->suite;
         state.pending_run_request = state.benchmark_confirmation->profile;
+        state.pending_host_allocation = state.benchmark_confirmation->host_allocation;
     }
     state.benchmark_confirmation.reset();
     state.cta_notice = tr(start ? Str::NoticeStartingBenchmark : Str::NoticeNotStarted);
@@ -335,7 +337,7 @@ void cycle_stress_preset_ui(AppState& state) {
 }
 
 void trigger_stress_target(AppState& state, bench::StressTarget target) {
-    if (target == bench::StressTarget::Gpu && !state.thermal_sensor_available) {
+    if (target == bench::StressTarget::Gpu) {
         state.cta_notice = tr(Str::NoticeStressGpuBlockedNoSensor);
         return;
     }
@@ -401,6 +403,105 @@ void handle_stress_buttons(AppState& state, std::uint32_t buttons_pressed) {
             trigger_stress_target(state, bench::StressTarget::Gpu);
         }
     }
+}
+
+void start_host_profile_scan(AppState& state) {
+    state.pending_host_allocation.reset();
+    state.pending_run_suite = "host_profile";
+    state.pending_run_request = bench::RunProfile::Quick;
+    state.cta_notice = tr(Str::NoticeHostScan);
+}
+
+void cycle_allocation_ceiling(HostAllocationOptions& options) {
+    options.ceiling_bytes = options.ceiling_bytes == platform::kHostAllocationProbeMaxBytes
+                                ? platform::kHostAllocationProbeMaxBytes / 4U
+                                : options.ceiling_bytes * 2U;
+}
+
+void cycle_allocation_alignment(HostAllocationOptions& options) {
+    switch (options.alignment_bytes) {
+        case platform::kHostAllocationPageBytes:
+            options.alignment_bytes = platform::kHostAllocationDefaultAlignment;
+            break;
+        case platform::kHostAllocationDefaultAlignment:
+            options.alignment_bytes = platform::kHostAllocationLargeAlignment;
+            break;
+        default:
+            options.alignment_bytes = platform::kHostAllocationPageBytes;
+            break;
+    }
+}
+
+void request_host_allocation_test(AppState& state) {
+    state.benchmark_confirmation =
+        BenchmarkConfirmation{"host_profile", bench::RunProfile::Quick, false, HostAllocationOptions{}};
+    state.cta_notice = tr(Str::NoticeReviewScreen);
+}
+
+void handle_host_profile_buttons(AppState& state, std::uint32_t buttons_pressed) {
+    if ((buttons_pressed & NavButton::B) != 0U) {
+        state.focus_zone = FocusZone::Sidebar;
+        state.focused_nav_index = static_cast<std::size_t>(PageId::HostProfile);
+        return;
+    }
+    if ((buttons_pressed & NavButton::Left) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::AllocationTest) {
+            state.host_profile_focus = HostProfileFocusItem::Scan;
+        } else {
+            state.focus_zone = FocusZone::Sidebar;
+            state.focused_nav_index = static_cast<std::size_t>(PageId::HostProfile);
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Right) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::Scan) {
+            state.host_profile_focus = HostProfileFocusItem::AllocationTest;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Down) != 0U) {
+        if (state.host_profile_focus != HostProfileFocusItem::ResultsList) {
+            if (state.max_content_scroll > 0U) {
+                state.host_profile_focus = HostProfileFocusItem::ResultsList;
+            }
+        } else if (state.content_scroll < state.max_content_scroll) {
+            ++state.content_scroll;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Up) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::ResultsList) {
+            if (state.content_scroll > 0U) {
+                --state.content_scroll;
+            } else {
+                state.host_profile_focus = HostProfileFocusItem::Scan;
+            }
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::A) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::Scan) {
+            start_host_profile_scan(state);
+        } else if (state.host_profile_focus == HostProfileFocusItem::AllocationTest) {
+            request_host_allocation_test(state);
+        }
+    }
+}
+
+bool handle_host_profile_touch(AppState& state, const TouchInput& touch) {
+    if (in_rect(touch.x_logical, touch.y_logical, 175, kBtnY0, 391, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.host_profile_focus = HostProfileFocusItem::Scan;
+        start_host_profile_scan(state);
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, 401, kBtnY0, 618, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.host_profile_focus = HostProfileFocusItem::AllocationTest;
+        request_host_allocation_test(state);
+        return true;
+    }
+    return false;
 }
 
 bool handle_stress_touch(AppState& state, const TouchInput& touch) {
@@ -693,6 +794,14 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
             close_benchmark_confirmation(*this, false);
             return;
         }
+        if (auto& options = benchmark_confirmation->host_allocation; options) {
+            if ((buttons_pressed & NavButton::X) != 0U) {
+                cycle_allocation_ceiling(*options);
+            }
+            if ((buttons_pressed & NavButton::Y) != 0U) {
+                cycle_allocation_alignment(*options);
+            }
+        }
         if ((buttons_pressed & (NavButton::Left | NavButton::Up)) != 0U) {
             benchmark_confirmation->start_focused = false;
         } else if ((buttons_pressed & (NavButton::Right | NavButton::Down)) != 0U) {
@@ -749,6 +858,10 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
     }
     if (active_page == PageId::StressTest) {
         handle_stress_buttons(*this, buttons_pressed);
+        return;
+    }
+    if (active_page == PageId::HostProfile) {
+        handle_host_profile_buttons(*this, buttons_pressed);
         return;
     }
     if (active_page == PageId::History) {
@@ -838,6 +951,18 @@ void AppState::apply_touch(const TouchInput& touch) {
     if (benchmark_confirmation) {
         if (prev_touch_active) return;
         prev_touch_active = true;
+        if (auto& options = benchmark_confirmation->host_allocation; options) {
+            if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kHostAllocationOptionsY,
+                        kBtnLeftX1, kHostAllocationOptionsY + 34)) {
+                cycle_allocation_ceiling(*options);
+                return;
+            }
+            if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kHostAllocationOptionsY,
+                        kBtnRightX1, kHostAllocationOptionsY + 34)) {
+                cycle_allocation_alignment(*options);
+                return;
+            }
+        }
         if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, 266, kBtnLeftX1, 300)) {
             close_benchmark_confirmation(*this, false);
         } else if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, 266, kBtnRightX1, 300)) {
@@ -945,6 +1070,11 @@ void AppState::apply_touch(const TouchInput& touch) {
             return;
         }
     }
+    if (active_page == PageId::HostProfile) {
+        if (handle_host_profile_touch(*this, touch)) {
+            return;
+        }
+    }
     if (active_page == PageId::History) {
         if (handle_history_touch(*this, touch)) {
             return;
@@ -1006,6 +1136,15 @@ std::vector<FooterHint> footer_hints(const AppState& state) {
         return {{K::A, tr(Str::HintSelect)},
                 {K::X, tr(Str::StressHintPreset)},
                 {K::B, tr(Str::HintSidebar)}};
+    }
+    if (state.active_page == PageId::HostProfile) {
+        if (state.host_profile_focus == HostProfileFocusItem::ResultsList) {
+            return scroll;
+        }
+        const Str action = state.host_profile_focus == HostProfileFocusItem::AllocationTest
+                               ? Str::HostBtnAllocation
+                               : Str::HostBtnScan;
+        return {{K::A, tr(action)}, {K::B, tr(Str::HintSidebar)}};
     }
     if (state.active_page == PageId::History) {
         if (state.history_view_mode == HistoryViewMode::Compare) {

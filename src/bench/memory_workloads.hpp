@@ -21,7 +21,7 @@ struct LatencySweepPoint {
                                                                      std::uint64_t seed);
 
 /// Computes net pointer-chase latency per dependent step (ns) after subtracting calibrated control-loop overhead.
-/// Returns std::nullopt if total_steps == 0; clamps net_ns cleanly to 0 when raw_batch_ns <= control_loop_ns.
+/// Returns std::nullopt if total_steps == 0, raw_batch_ns == 0, raw_batch_ns <= control_loop_ns, or result is nonpositive/non-finite.
 [[nodiscard]] std::optional<double> compute_latency_ns_per_step(std::uint64_t raw_batch_ns,
                                                                 std::uint64_t control_loop_ns,
                                                                 std::uint64_t total_steps) noexcept;

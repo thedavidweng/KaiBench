@@ -2,14 +2,20 @@
   "schema_version": "1.0",
   "product": "KaiBench",
   "version": "0.1.0",
+  "license": "MIT",
+  "third_party_notices": "provenance/licenses/",
   "release_artifact": "sdmc:/switch/KaiBench/KaiBench.nro",
   "writable_data_dir": "sdmc:/config/KaiBench/",
   "overall_status": "pending_console_access",
   "hardware_verified": false,
+  "host_cross_build": {
+    "nro_path": "build-ns2/KaiBench.nro",
+    "note": "The packaged copy records the exact NRO size and SHA-256. The archive checksum is in its .sha256 sidecar. Hardware qualification remains pending."
+  },
   "verification_gates": {
     "host_unit_tests": {
       "status": "passed",
-      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, and UI rendering"
+      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, UI rendering, and the read-only Host Profile scan with per-region virtual address measurements"
     },
     "host_sanitizers_asan_ubsan": {
       "status": "passed",

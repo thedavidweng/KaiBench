@@ -77,12 +77,16 @@ struct OverviewMetric {
     const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* report = nullptr);
 
+/// Host Profile categories. Values come from the saved profile; a null profile is the empty state.
+[[nodiscard]] std::vector<InfoRow> build_host_profile_rows(const platform::HostProfile* profile);
+
 struct RecentSuiteReports {
     std::shared_ptr<const bench::BenchmarkReport> cpu;
     std::shared_ptr<const bench::BenchmarkReport> gpu;
     std::shared_ptr<const bench::BenchmarkReport> memory;
     std::shared_ptr<const bench::BenchmarkReport> storage;
     std::shared_ptr<const bench::BenchmarkReport> stress;
+    std::shared_ptr<const bench::BenchmarkReport> host_profile;
 
     void remember(const std::shared_ptr<const bench::BenchmarkReport>& report);
 };

@@ -54,16 +54,16 @@ KB_TEST(sattolo_cycle_is_single_hamiltonian_cycle_and_deterministic) {
     KB_EXPECT_EQ(hops, kCount);
 }
 
-KB_TEST(compute_latency_ns_per_step_subtracts_control_overhead_and_clamps_safely) {
+KB_TEST(compute_latency_ns_per_step_subtracts_control_overhead_and_rejects_nonpositive) {
     // 100,000 ns raw batch - 15,000 ns control overhead over 1,000 steps = 85.0 ns/step
     const auto lat = compute_latency_ns_per_step(100000ULL, 15000ULL, 1000ULL);
     KB_EXPECT_TRUE(lat.has_value());
     KB_EXPECT_TRUE(near(*lat, 85.0));
 
-    // When control overhead >= raw batch, clamp cleanly to 0.0 ns (never negative or NaN)
-    const auto clamped = compute_latency_ns_per_step(10000ULL, 15000ULL, 1000ULL);
-    KB_EXPECT_TRUE(clamped.has_value());
-    KB_EXPECT_TRUE(near(*clamped, 0.0));
+    // When control overhead >= raw batch or raw_batch_ns == 0, reject with nullopt (never 0.0 ns)
+    KB_EXPECT_FALSE(compute_latency_ns_per_step(10000ULL, 15000ULL, 1000ULL).has_value());
+    KB_EXPECT_FALSE(compute_latency_ns_per_step(15000ULL, 15000ULL, 1000ULL).has_value());
+    KB_EXPECT_FALSE(compute_latency_ns_per_step(0ULL, 0ULL, 1000ULL).has_value());
 
     // Zero steps returns nullopt
     KB_EXPECT_FALSE(compute_latency_ns_per_step(100000ULL, 10000ULL, 0ULL).has_value());
@@ -119,18 +119,24 @@ KB_TEST(quick_and_standard_memory_suites_cover_bandwidth_and_sweep_with_validati
         if (w.spec.test_id == "mem.seq.read") {
             saw_read = true;
             KB_EXPECT_EQ(w.spec.unit, "MiB/s");
+            KB_EXPECT_EQ(w.spec.work_unit, "logical_rw_bytes");
+            KB_EXPECT_EQ(w.spec.memory_meta->regime_hint, "stream_logical_rw_excl_rfo");
             KB_EXPECT_EQ(w.spec.memory_meta->bus_traffic_bytes_per_sample,
                          w.spec.memory_meta->payload_bytes_per_sample);
         }
         if (w.spec.test_id == "mem.seq.write") {
             saw_write = true;
             KB_EXPECT_EQ(w.spec.unit, "MiB/s");
+            KB_EXPECT_EQ(w.spec.work_unit, "logical_rw_bytes");
+            KB_EXPECT_EQ(w.spec.memory_meta->regime_hint, "stream_logical_rw_excl_rfo");
             KB_EXPECT_EQ(w.spec.memory_meta->bus_traffic_bytes_per_sample,
                          w.spec.memory_meta->payload_bytes_per_sample);
         }
         if (w.spec.test_id == "mem.seq.copy") {
             saw_copy = true;
             KB_EXPECT_EQ(w.spec.unit, "MiB/s");
+            KB_EXPECT_EQ(w.spec.work_unit, "logical_rw_bytes");
+            KB_EXPECT_EQ(w.spec.memory_meta->regime_hint, "stream_logical_rw_excl_rfo");
             KB_EXPECT_EQ(w.spec.memory_meta->bus_traffic_bytes_per_sample,
                          w.spec.memory_meta->payload_bytes_per_sample * 2ULL);
         }
@@ -141,7 +147,9 @@ KB_TEST(quick_and_standard_memory_suites_cover_bandwidth_and_sweep_with_validati
         }
         if (w.spec.test_id == "mem.latency.64m") {
             saw_64m = true;
-            KB_EXPECT_TRUE(w.spec.work_count >= w.spec.memory_meta->working_set_bytes / 64U);
+            KB_EXPECT_TRUE(w.spec.work_count >= 131072ULL);
+            KB_EXPECT_TRUE(w.spec.required_bytes > w.spec.memory_meta->working_set_bytes +
+                                                      (w.spec.memory_meta->working_set_bytes / 64ULL) * sizeof(std::uint32_t));
             KB_EXPECT_EQ(w.spec.unit, "ns");
             KB_EXPECT_TRUE(static_cast<bool>(w.run_control_slice));
         }

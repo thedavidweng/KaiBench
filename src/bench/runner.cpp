@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -111,6 +112,21 @@ BuildInfo collect_build_info() {
     bi.shader_compiler = std::string(gpu::shaders::kShaderCompiler);
     bi.shader_flags = std::string(gpu::shaders::kShaderCompilerFlags);
     bi.shader_catalog_digest = std::string(gpu::shaders::kShaderCatalogSha256);
+#if defined(KAIBENCH_TARGET_NS2)
+#if defined(KAIBENCH_LIBOUNCE_VERSION)
+    bi.libounce_version = KAIBENCH_LIBOUNCE_VERSION;
+#else
+    bi.libounce_version = "libounce (ns2-sdk)";
+#endif
+#if defined(KAIBENCH_OUNCEVK_VERSION)
+    bi.ouncevk_version = KAIBENCH_OUNCEVK_VERSION;
+#else
+    bi.ouncevk_version = "ouncevk (ns2-sdk)";
+#endif
+#else
+    bi.libounce_version = "unavailable (host)";
+    bi.ouncevk_version = "unavailable (host)";
+#endif
     return bi;
 }
 
@@ -223,6 +239,9 @@ EnvironmentInfo build_environment_info(const platform::SystemProbeSnapshot& snap
         env.allowed_core_mask = platform::format_hex64(*snap.allowed_core_mask.value);
     }
     env.permitted_cores = permitted_cores;
+    if (snap.performance_config.ok()) {
+        env.performance_config = *snap.performance_config.value;
+    }
     return env;
 }
 
@@ -289,6 +308,12 @@ void append_probe_errors(const platform::SystemProbeSnapshot& snap,
     };
     check_probe("program_id", snap.program_id, "horizon_svc");
     check_probe("total_memory_bytes", snap.total_memory_bytes, "horizon_svc");
+    check_probe("used_memory_bytes", snap.used_memory_bytes, "horizon_svc");
+    check_probe("remaining_memory_bytes", snap.remaining_memory_bytes, "horizon_svc");
+    check_probe("allocator_total_bytes", snap.allocator_total_bytes, "allocator");
+    check_probe("allocator_used_bytes", snap.allocator_used_bytes, "allocator");
+    check_probe("allocator_free_bytes", snap.allocator_free_bytes, "allocator");
+    check_probe("allocator_largest_free_block_bytes", snap.allocator_largest_free_block_bytes, "allocator");
     check_probe("allowed_core_mask", snap.allowed_core_mask, "horizon_svc");
     check_probe("cpu_clock_hz", snap.cpu_clock_hz, "horizon_svc");
     check_probe("gpu_clock_hz", snap.gpu_clock_hz, "horizon_svc");
@@ -306,6 +331,315 @@ void append_probe_errors(const platform::SystemProbeSnapshot& snap,
         });
     }
 }
+
+bool is_core_permitted(const std::vector<std::int32_t>& permitted_cores,
+                       std::uint32_t observed_core) noexcept {
+    return std::any_of(permitted_cores.begin(), permitted_cores.end(),
+                       [observed_core](std::int32_t c) {
+                           return c >= 0 && static_cast<std::uint32_t>(c) == observed_core;
+                       });
+}
+
+bool are_scaling_compatible(const WorkloadResult& base_1t, const WorkloadResult& mt) noexcept {
+    return base_1t.workload_version == mt.workload_version &&
+           base_1t.dataset_digest == mt.dataset_digest &&
+           base_1t.precision == mt.precision &&
+           base_1t.backend == mt.backend &&
+           base_1t.timing_method == mt.timing_method &&
+           base_1t.profile == mt.profile &&
+           base_1t.metrics.unit == mt.metrics.unit &&
+           base_1t.metrics.work_unit == mt.metrics.work_unit;
+}
+
+bool is_affinity_verified_for_scaling(const WorkloadResult& r) noexcept {
+    if (r.status != SubtestStatus::Completed || !r.comparable) {
+        return false;
+    }
+    if (r.affinity.migrated) {
+        return false;
+    }
+    if (r.affinity.pin_supported && !r.affinity.pin_succeeded) {
+        return false;
+    }
+    return true;
+}
+
+template <typename Obs, typename TargetVec>
+void record_worker_affinity_observation(const Obs& obs,
+                                        std::vector<WorkerAffinityObservation>& out_vec,
+                                        AffinityReport& affinity,
+                                        const TargetVec& permitted_cores) {
+    WorkerAffinityObservation wao{};
+    wao.worker_index = obs.worker_index;
+    wao.target_core = obs.target_core;
+    wao.observed_core_before = obs.observed_core_before;
+    wao.observed_core_after = obs.observed_core_after;
+    wao.pin_requested = obs.pin_requested;
+    wao.pin_attempted = obs.pin_attempted;
+    wao.pin_succeeded = obs.pin_succeeded;
+    wao.migrated = obs.migrated;
+    if (obs.error.has_value() &&
+        (!obs.error->domain.empty() || !obs.error->code.empty() || !obs.error->reason.empty())) {
+        wao.error = obs.error;
+    }
+    out_vec.push_back(wao);
+
+    if (obs.observed_core_before.has_value()) {
+        push_unique_u32(affinity.observed_cores, *obs.observed_core_before);
+        if (!permitted_cores.empty() && !is_core_permitted(permitted_cores, *obs.observed_core_before)) {
+            affinity.migrated = true;
+        }
+    }
+    if (obs.observed_core_after.has_value()) {
+        push_unique_u32(affinity.observed_cores, *obs.observed_core_after);
+        if (!permitted_cores.empty() && !is_core_permitted(permitted_cores, *obs.observed_core_after)) {
+            affinity.migrated = true;
+        }
+    }
+    if (obs.observed_core_before.has_value() && obs.observed_core_after.has_value() &&
+        *obs.observed_core_before != *obs.observed_core_after) {
+        affinity.migrated = true;
+    }
+    if (obs.pin_succeeded && obs.target_core.has_value()) {
+        if ((obs.observed_core_before.has_value() &&
+             static_cast<std::int32_t>(*obs.observed_core_before) != *obs.target_core) ||
+            (obs.observed_core_after.has_value() &&
+             static_cast<std::int32_t>(*obs.observed_core_after) != *obs.target_core)) {
+            affinity.migrated = true;
+        }
+    }
+    if (obs.migrated) {
+        affinity.migrated = true;
+    }
+    if (obs.pin_requested && obs.pin_attempted && !obs.pin_succeeded) {
+        affinity.pin_succeeded = false;
+    }
+    if (wao.error.has_value() && !affinity.error.has_value()) {
+        affinity.error = wao.error;
+    }
+}
+
+template <typename Ops, typename PinFn, typename ObsFn>
+bool maybe_setup_workers(Ops& w,
+                         PreparedWorkload& prepared,
+                         const std::vector<std::int32_t>& target_cores,
+                         const PinFn& pin_fn,
+                         const ObsFn& obs_fn,
+                         std::string& error_out) {
+    if constexpr (requires { w.setup_workers(prepared, target_cores, pin_fn, obs_fn, nullptr, error_out); }) {
+        if (w.setup_workers) {
+            return w.setup_workers(prepared, target_cores, pin_fn, obs_fn, nullptr, error_out);
+        }
+    } else {
+        (void)w;
+        (void)prepared;
+        (void)target_cores;
+        (void)pin_fn;
+        (void)obs_fn;
+        (void)error_out;
+    }
+    return true;
+}
+
+template <typename Exec>
+void maybe_collect_worker_observations(const Exec& exec,
+                                       SampleRecord& sr,
+                                       AffinityReport& affinity,
+                                       const std::vector<std::int32_t>& permitted_cores) {
+    if constexpr (requires { exec.worker_observations; }) {
+        for (const auto& obs : exec.worker_observations) {
+            record_worker_affinity_observation(obs, sr.worker_observations, affinity, permitted_cores);
+        }
+        if (!sr.worker_observations.empty()) {
+            affinity.worker_observations = sr.worker_observations;
+        }
+    } else {
+        (void)exec;
+        (void)sr;
+        (void)affinity;
+        (void)permitted_cores;
+    }
+}
+
+template <typename Exec>
+void maybe_apply_graphics_sample_fields(const Exec& exec, SampleRecord& sr) {
+    if constexpr (requires { exec.cpu_record_ns; exec.cpu_queue_submit_ns; }) {
+        sr.cpu_record_ns = exec.cpu_record_ns;
+        sr.cpu_queue_submit_ns = exec.cpu_queue_submit_ns;
+    } else {
+        (void)exec;
+        (void)sr;
+    }
+}
+
+template <typename Exec>
+void maybe_apply_graphics_meta_fields(const Exec& last_exec,
+                                      const std::vector<SampleRecord>& raw_samples,
+                                      const std::string& timing_method,
+                                      GraphicsWorkloadMeta& gm) {
+    if constexpr (requires { last_exec.sample_count_msaa; }) {
+        if (last_exec.sample_count_msaa > 0U) {
+            gm.sample_count_msaa = last_exec.sample_count_msaa;
+        }
+    } else {
+        (void)last_exec;
+    }
+    std::vector<std::uint64_t> cpu_records;
+    std::vector<std::uint64_t> cpu_queue_submits;
+    for (const auto& sr : raw_samples) {
+        if (sr.cpu_record_ns.has_value()) {
+            cpu_records.push_back(*sr.cpu_record_ns);
+        }
+        if (sr.cpu_queue_submit_ns.has_value()) {
+            cpu_queue_submits.push_back(*sr.cpu_queue_submit_ns);
+        }
+    }
+    gm.cpu_record_median_ns = compute_percentile_u64(cpu_records, 50.0);
+    gm.cpu_queue_submit_median_ns = compute_percentile_u64(cpu_queue_submits, 50.0);
+    if (timing_method == "cpu_submission") {
+        gm.fps_basis = "not_applicable";
+        if constexpr (requires { last_exec.cpu_record_ns; }) {
+            gm.mean_fps.reset();
+            gm.gpu_exec_median_ns.reset();
+        }
+    } else if (gm.fps_basis.empty()) {
+        gm.fps_basis = "offscreen_gpu_execution";
+    }
+}
+
+struct EnvironmentTracker {
+    platform::OperationMode initial_op{platform::OperationMode::Unknown};
+    platform::PerformanceMode initial_pm{platform::PerformanceMode::Unknown};
+    std::optional<std::uint32_t> initial_perf_cfg{};
+    std::optional<std::uint64_t> initial_core_mask{};
+
+    platform::OperationMode prev_op{platform::OperationMode::Unknown};
+    platform::PerformanceMode prev_pm{platform::PerformanceMode::Unknown};
+    std::optional<std::uint32_t> prev_perf_cfg{};
+    std::optional<std::uint64_t> prev_core_mask{};
+
+    explicit EnvironmentTracker(const platform::SystemProbeSnapshot& initial_probes) {
+        initial_op = initial_probes.operation_mode.ok() ? *initial_probes.operation_mode.value
+                                                        : platform::OperationMode::Unknown;
+        initial_pm = initial_probes.performance_mode.ok() ? *initial_probes.performance_mode.value
+                                                          : platform::PerformanceMode::Unknown;
+        if (initial_probes.performance_config.ok()) {
+            initial_perf_cfg = *initial_probes.performance_config.value;
+        }
+        if (initial_probes.allowed_core_mask.ok()) {
+            initial_core_mask = *initial_probes.allowed_core_mask.value;
+        }
+        prev_op = initial_op;
+        prev_pm = initial_pm;
+        prev_perf_cfg = initial_perf_cfg;
+        prev_core_mask = initial_core_mask;
+    }
+
+    bool differs_from_initial() const noexcept {
+        if (prev_op != initial_op || prev_pm != initial_pm) {
+            return true;
+        }
+        if (initial_perf_cfg.has_value() && prev_perf_cfg.has_value() &&
+            *initial_perf_cfg != *prev_perf_cfg) {
+            return true;
+        }
+        if (initial_core_mask.has_value() && prev_core_mask.has_value() &&
+            *initial_core_mask != *prev_core_mask) {
+            return true;
+        }
+        return false;
+    }
+
+    void poll(const PlatformHooks& hooks,
+              bool prefer_full_refresh,
+              const char* phase,
+              const std::string& test_id,
+              EnvironmentInfo& env_out,
+              std::optional<platform::SystemProbeSnapshot>& snap_out,
+              bool& subtest_affected) {
+        const auto& fn = (prefer_full_refresh && hooks.refresh_probes)
+                             ? hooks.refresh_probes
+                             : (hooks.poll_mode_state ? hooks.poll_mode_state : hooks.refresh_probes);
+        if (!fn) {
+            if (differs_from_initial()) {
+                subtest_affected = true;
+            }
+            return;
+        }
+        platform::SystemProbeSnapshot snap = fn();
+        const auto cur_op = snap.operation_mode.ok() ? *snap.operation_mode.value
+                                                     : platform::OperationMode::Unknown;
+        const auto cur_pm = snap.performance_mode.ok() ? *snap.performance_mode.value
+                                                       : platform::PerformanceMode::Unknown;
+
+        if (cur_op != prev_op) {
+            env_out.environment_changed = true;
+            subtest_affected = true;
+            std::string note = std::string("Operation mode changed (") +
+                               platform::operation_mode_label(prev_op) + " -> " +
+                               platform::operation_mode_label(cur_op) + ")";
+            if (cur_op == initial_op) {
+                note += " [reverted]";
+            }
+            note += " [" + std::string(phase) + " " + test_id + "]";
+            env_out.environment_change_notes.push_back(std::move(note));
+            prev_op = cur_op;
+        }
+
+        if (cur_pm != prev_pm) {
+            env_out.environment_changed = true;
+            subtest_affected = true;
+            std::string note = std::string("Performance mode changed (") +
+                               platform::performance_mode_label(prev_pm) + " -> " +
+                               platform::performance_mode_label(cur_pm) + ")";
+            if (cur_pm == initial_pm) {
+                note += " [reverted]";
+            }
+            note += " [" + std::string(phase) + " " + test_id + "]";
+            env_out.environment_change_notes.push_back(std::move(note));
+            prev_pm = cur_pm;
+        }
+
+        if (snap.performance_config.ok()) {
+            const std::uint32_t cur_cfg = *snap.performance_config.value;
+            if (prev_perf_cfg.has_value() && cur_cfg != *prev_perf_cfg) {
+                env_out.environment_changed = true;
+                subtest_affected = true;
+                std::string note = "Performance config changed (" +
+                                   platform::format_hex32(*prev_perf_cfg) + " -> " +
+                                   platform::format_hex32(cur_cfg) + ")";
+                if (initial_perf_cfg.has_value() && cur_cfg == *initial_perf_cfg) {
+                    note += " [reverted]";
+                }
+                note += " [" + std::string(phase) + " " + test_id + "]";
+                env_out.environment_change_notes.push_back(std::move(note));
+            }
+            prev_perf_cfg = cur_cfg;
+        }
+
+        if (snap.allowed_core_mask.ok()) {
+            const std::uint64_t cur_mask = *snap.allowed_core_mask.value;
+            if (prev_core_mask.has_value() && cur_mask != *prev_core_mask) {
+                env_out.environment_changed = true;
+                subtest_affected = true;
+                std::string note = "Allowed core mask changed (" +
+                                   platform::format_hex64(*prev_core_mask) + " -> " +
+                                   platform::format_hex64(cur_mask) + ")";
+                if (initial_core_mask.has_value() && cur_mask == *initial_core_mask) {
+                    note += " [reverted]";
+                }
+                note += " [" + std::string(phase) + " " + test_id + "]";
+                env_out.environment_change_notes.push_back(std::move(note));
+            }
+            prev_core_mask = cur_mask;
+        }
+
+        if (differs_from_initial()) {
+            subtest_affected = true;
+        }
+        snap_out = std::move(snap);
+    }
+};
 
 }  // namespace
 
@@ -338,7 +672,7 @@ PlatformHooks default_platform_hooks() {
         }
         return PinResult{true, true, 0U, ""};
     };
-    hooks.current_processor_id = []() -> std::uint32_t {
+    hooks.current_processor_id = []() -> std::optional<std::uint32_t> {
         return static_cast<std::uint32_t>(svcGetCurrentProcessorNumber());
     };
 #else
@@ -348,7 +682,7 @@ PlatformHooks default_platform_hooks() {
     hooks.pin_current_thread = [](std::int32_t) -> PinResult {
         return PinResult{false, false, 0U, "Host scheduler (no svcSetThreadCoreMask)"};
     };
-    hooks.current_processor_id = []() -> std::uint32_t { return 0U; };
+    hooks.current_processor_id = []() -> std::optional<std::uint32_t> { return std::nullopt; };
 #endif
     return hooks;
 }
@@ -362,35 +696,57 @@ std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSna
                 cores.push_back(bit);
             }
         }
-        return cores;
+    }
+    return cores;
+}
+
+static std::optional<std::uint64_t> allocator_available_bytes(
+    const platform::ProbeValue<std::uint64_t>& free,
+    const platform::ProbeValue<std::uint64_t>& largest_block) {
+    if (free.ok() && largest_block.ok()) {
+        return std::min(*free.value, *largest_block.value);
+    }
+    return free.ok() ? free.value : (largest_block.ok() ? largest_block.value : std::nullopt);
+}
+
+std::optional<std::uint64_t> compute_available_memory_bytes_for_suite(
+    const platform::SystemProbeSnapshot& snap,
+    std::string_view suite) {
+    std::optional<std::uint64_t> proc_remaining;
+    if (snap.remaining_memory_bytes.ok()) {
+        proc_remaining = *snap.remaining_memory_bytes.value;
+    } else if (snap.total_memory_bytes.ok() && snap.used_memory_bytes.ok()) {
+        const std::uint64_t tot = *snap.total_memory_bytes.value;
+        const std::uint64_t used = *snap.used_memory_bytes.value;
+        proc_remaining = (tot > used) ? (tot - used) : 0ULL;
     }
 
-#if !defined(KAIBENCH_TARGET_NS2)
-    const unsigned hc = std::thread::hardware_concurrency();
-    const unsigned count = (hc > 0U && hc <= 16U) ? hc : (hc > 16U ? 8U : 1U);
-    for (unsigned i = 0U; i < count; ++i) {
-        cores.push_back(static_cast<std::int32_t>(i));
+    if (suite == "gpu") {
+        if (proc_remaining.has_value()) {
+            return proc_remaining;
+        }
+        return std::nullopt;
     }
-#else
-    cores.push_back(0);
-#endif
-    return cores;
+
+    // CPU / Memory allocations use the C/C++ heap (mimalloc in libounce).
+    // Under hbloader envHasHeapOverride(), the heap override is already mapped in UsedMemorySize,
+    // so allocator_free_bytes is the authoritative CPU/Memory budget rather than min(Total - Used, free).
+    if (const auto heap_avail = allocator_available_bytes(
+            snap.allocator_free_bytes, snap.allocator_largest_free_block_bytes)) {
+        return heap_avail;
+    }
+    if (proc_remaining.has_value()) {
+        return proc_remaining;
+    }
+    if (snap.heap_override_size_bytes.ok()) {
+        return *snap.heap_override_size_bytes.value;
+    }
+    return std::nullopt;
 }
 
 std::optional<std::uint64_t> compute_available_memory_bytes(
     const platform::SystemProbeSnapshot& snap) {
-    // The NS2 process memory counter includes the heap pre-reserved by hbloader.
-    // Workload allocations come from that heap, so its free-space counter is authoritative.
-    if (snap.allocator_free_bytes.ok()) {
-        return *snap.allocator_free_bytes.value;
-    }
-
-    if (snap.total_memory_bytes.ok() && snap.used_memory_bytes.ok()) {
-        const std::uint64_t tot = *snap.total_memory_bytes.value;
-        const std::uint64_t used = *snap.used_memory_bytes.value;
-        return (tot > used) ? (tot - used) : 0ULL;
-    }
-    return std::nullopt;
+    return compute_available_memory_bytes_for_suite(snap, "cpu");
 }
 
 BenchmarkRunner::~BenchmarkRunner() {
@@ -505,6 +861,8 @@ void BenchmarkRunner::execute_run(RunConfig config,
         rep.build_info.workload_catalog_version = "stress-v1.0";
     } else if (config.suite == "full") {
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
+    } else if (config.suite == "host_profile") {
+        rep.build_info.workload_catalog_version = "host-profile-v2";
     }
     rep.probes = initial_probes;
 
@@ -525,31 +883,60 @@ void BenchmarkRunner::execute_run(RunConfig config,
     }
 
     std::string report_path;
-    if (config.persist_to_disk && hooks.persist_report) {
-        {
-            std::lock_guard lock(mtx_);
-            progress_.state = RunnerState::Persist;
-            progress_.status_detail = i18n::tr(i18n::Str::RunSaving);
-        }
-        try {
-            const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
-            if (wr.ok) {
-                report_path = wr.final_path;
-            } else {
-                rep.errors.push_back(wr.error);
+    bool persist_attempted = false;
+    bool persist_succeeded = false;
+    bool persist_failed = false;
+    std::string persist_error_reason;
+    if (config.persist_to_disk) {
+        persist_attempted = true;
+        if (!hooks.persist_report) {
+            persist_failed = true;
+            persist_error_reason = "No persistence handler configured";
+            rep.errors.push_back({"storage", "PERSIST_UNAVAILABLE", persist_error_reason, config.report_dir});
+        } else {
+            {
+                std::lock_guard lock(mtx_);
+                progress_.state = RunnerState::Persist;
+                progress_.status_detail = i18n::tr(i18n::Str::RunSaving);
             }
-        } catch (const std::exception& error) {
-            rep.errors.push_back({"storage", "PERSIST_EXCEPTION", error.what(), config.report_dir});
-        } catch (...) {
-            rep.errors.push_back({"storage", "PERSIST_EXCEPTION", "Unexpected report persistence exception", config.report_dir});
+            try {
+                const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
+                if (wr.ok) {
+                    persist_succeeded = true;
+                    report_path = wr.final_path;
+                } else {
+                    persist_failed = true;
+                    persist_error_reason = !wr.error.reason.empty()
+                                               ? wr.error.reason
+                                               : (!wr.error.code.empty() ? wr.error.code : "Failed to save report");
+                    rep.errors.push_back(wr.error);
+                }
+            } catch (const std::exception& error) {
+                persist_failed = true;
+                persist_error_reason = error.what();
+                rep.errors.push_back({"storage", "PERSIST_EXCEPTION", error.what(), config.report_dir});
+            } catch (...) {
+                persist_failed = true;
+                persist_error_reason = "Unexpected report persistence exception";
+                rep.errors.push_back({"storage", "PERSIST_EXCEPTION", persist_error_reason, config.report_dir});
+            }
         }
     }
+
 
     RunnerState final_state = RunnerState::Completed;
     if (rep.status == RunStatus::Cancelled) {
         final_state = RunnerState::Cancelled;
     } else if (rep.status == RunStatus::Failed) {
         final_state = RunnerState::Error;
+    }
+
+    std::string status_detail =
+        (final_state == RunnerState::Cancelled)
+            ? (persist_succeeded ? "Cancelled (partial report saved)" : "Cancelled")
+            : (final_state == RunnerState::Error ? "Failed" : "Completed");
+    if (persist_failed) {
+        status_detail += " (report save failed: " + persist_error_reason + ")";
     }
 
     {
@@ -559,20 +946,166 @@ void BenchmarkRunner::execute_run(RunConfig config,
         progress_.completed_steps = completed_steps;
         progress_.total_steps = total_steps;
         progress_.last_report_path = report_path;
-        progress_.status_detail =
-            (final_state == RunnerState::Cancelled)
-                ? i18n::tr(report_path.empty() ? i18n::Str::StateCancelled : i18n::Str::NoticeCancelledPartial)
-                : i18n::tr(final_state == RunnerState::Error ? i18n::Str::StateFailed
-                                                              : i18n::Str::StateCompleted);
+        progress_.persist_attempted = persist_attempted;
+        progress_.persist_succeeded = persist_succeeded;
+        progress_.persist_failed = persist_failed;
+        progress_.persist_error_reason = persist_error_reason;
+        if (persist_failed) {
+            status_detail = i18n::tr_fmt(i18n::Str::NoticeSaveFailed, {persist_error_reason});
+            if (final_state == RunnerState::Cancelled) {
+                status_detail = i18n::tr_fmt(i18n::Str::NoticeCancelledSaveFailed, {persist_error_reason});
+            }
+        } else if (final_state == RunnerState::Cancelled) {
+            status_detail = i18n::tr(report_path.empty() ? i18n::Str::StateCancelled
+                                                         : i18n::Str::NoticeCancelledPartial);
+        } else if (final_state == RunnerState::Error) {
+            status_detail = i18n::tr(i18n::Str::StateFailed);
+        } else {
+            status_detail = i18n::tr(i18n::Str::StateCompleted);
+        }
+        progress_.status_detail = std::move(status_detail);
     }
 
     running_.store(false, std::memory_order_release);
+}
+
+void run_host_profile_scan(const RunConfig& config,
+                           const platform::SystemProbeSnapshot& initial_probes,
+                           const PlatformHooks& hooks,
+                           BenchmarkReport& rep,
+                           const std::atomic<bool>& cancel_flag) {
+    rep.started_at_ns = hooks.now_ns();
+    rep.environment = build_environment_info(initial_probes, extract_permitted_cores(initial_probes));
+    if (cancel_flag.load(std::memory_order_acquire)) {
+        rep.status = RunStatus::Cancelled;
+        rep.errors.push_back(
+            {"runner", "CANCELLED", "Host profile scan cancelled before collection", "host_profile"});
+        rep.finished_at_ns = hooks.now_ns();
+        return;
+    }
+
+    platform::HostObservation startup =
+        hooks.startup_host_observation.has_value()
+            ? *hooks.startup_host_observation
+            : platform::unavailable_host_observation(
+                  "Startup snapshot was not captured before initialization");
+    platform::HostObservation post_init = hooks.collect_post_init_host_observation
+                                              ? hooks.collect_post_init_host_observation()
+                                              : platform::observation_from_probes(initial_probes);
+    if (hooks.memory_query) {
+        const platform::AddressSpaceMeasurement measured =
+            platform::measure_address_space(hooks.memory_query, hooks.address_space_walk);
+        post_init.snapshot.address_space = measured.process;
+        if (hooks.address_space_walk.stack.present) {
+            post_init.snapshot.stack = measured.stack;
+        }
+        if (hooks.address_space_walk.alias.present) {
+            post_init.snapshot.alias = measured.alias;
+        }
+        if (hooks.address_space_walk.heap.present) {
+            post_init.snapshot.heap = measured.heap;
+        }
+        if (hooks.address_space_walk.aslr.present) {
+            post_init.snapshot.aslr = measured.aslr;
+        }
+    }
+
+    platform::HostProfile profile{};
+    profile.profile_version = "2";
+    profile.console_generation = platform::is_known_console_generation(hooks.console_generation)
+                                     ? hooks.console_generation
+                                     : "unknown";
+    profile.is_real_hardware = hooks.host_profile_device_process;
+    profile.program_id = post_init.program_id.has_value() ? post_init.program_id : startup.program_id;
+    profile.title_name = post_init.title_name.empty() ? "unknown" : post_init.title_name;
+    profile.title_identity_status = post_init.title_identity_status;
+    if (profile.title_identity_status != "ok" && profile.title_identity_status != "unknown" &&
+        profile.title_identity_status != "unavailable") {
+        profile.title_identity_status = "unknown";
+    }
+    profile.syscall_observations = std::move(post_init.syscall_observations);
+    profile.syscall_observations.insert(profile.syscall_observations.end(),
+                                        startup.syscall_observations.begin(),
+                                        startup.syscall_observations.end());
+    profile.service_observations = std::move(post_init.service_observations);
+    profile.service_observations.insert(profile.service_observations.end(),
+                                        startup.service_observations.begin(),
+                                        startup.service_observations.end());
+    profile.service_observations.push_back(
+        {"host_profile",
+         "BUILD_TARGET",
+         "console_generation is the KaiBench build target or an explicit label, not a Program ID inference and not a measured hardware limit.",
+         "console_generation"});
+    profile.service_observations.push_back(
+        {"host_profile",
+         "PROCESS_BUDGET",
+         "physical_memory_bytes is the process memory budget from InfoType_TotalMemorySize, not installed RAM.",
+         "physical_memory_bytes"});
+    profile.service_observations.push_back(
+        {"runtime",
+         "NOT_TESTED",
+         "EGL/OpenGL ES is not linked. JIT was not probed with an executable mapping. Hardware video decode was not probed.",
+         "graphics"});
+    profile.startup = std::move(startup.snapshot);
+    profile.post_init = std::move(post_init.snapshot);
+    platform::apply_profile_context(profile, initial_probes, rep.build_info.app_version, post_init);
+    if (config.host_allocation_bytes.has_value()) {
+        platform::AllocationProbeConfig probe{};
+        probe.cap_bytes = *config.host_allocation_bytes;
+        probe.alignment_bytes = config.host_allocation_alignment;
+#if defined(KAIBENCH_TARGET_NS2)
+        probe.observe_budget = [&] { return platform::observe_device_allocation_budget(probe.alignment_bytes); };
+#else
+        probe.observe_budget = [&]() -> platform::AllocationBudget {
+            const auto free_bytes = [&](const auto& snapshot) {
+                return allocator_available_bytes(snapshot.allocator_free_bytes,
+                                                 snapshot.allocator_largest_free_block_bytes);
+            };
+            return {hooks.refresh_probes ? free_bytes(hooks.refresh_probes()) : free_bytes(profile.post_init)};
+        };
+#endif
+        probe.steps = hooks.allocation_steps;
+        probe.allocate = hooks.allocation_allocate;
+        probe.release = hooks.allocation_release;
+        probe.verify = hooks.allocation_verify;
+        probe.cancelled = [&cancel_flag]() {
+            return cancel_flag.load(std::memory_order_acquire);
+        };
+        profile.allocation_capability = platform::run_bounded_allocation_probe(probe);
+        profile.service_observations.push_back(
+            {"allocation",
+             profile.allocation_capability->last_attempted_bytes ? "ATTEMPTED" : "NO_ATTEMPT",
+             "aligned_alloc reserves a block in the committed heap. The page-touch check verifies readback separately. Physical mapping was not tested.",
+             "allocation_ladder"});
+    } else {
+        profile.allocation_capability = platform::allocation_not_tested();
+        profile.service_observations.push_back(
+            {"allocation",
+             "NOT_TESTED",
+             "Read-only scan did not call a mapping or allocation API.",
+             "allocation_capability"});
+    }
+    rep.host_profile = std::move(profile);
+    rep.finished_at_ns = hooks.now_ns();
+    if (cancel_flag.load(std::memory_order_acquire)) {
+        rep.status = RunStatus::Cancelled;
+        rep.errors.push_back(
+            {"runner", "CANCELLED", "Host profile scan cancelled", "host_profile"});
+        return;
+    }
+    rep.status = RunStatus::Completed;
 }
 
 void BenchmarkRunner::execute_workloads(const RunConfig& config,
                                         const platform::SystemProbeSnapshot& initial_probes,
                                         const PlatformHooks& hooks, BenchmarkReport& rep,
                                         std::uint32_t& total_steps, std::uint32_t& completed_steps) {
+    if (config.suite == "host_profile") {
+        run_host_profile_scan(config, initial_probes, hooks, rep, cancel_requested_);
+        total_steps = 1U;
+        completed_steps = rep.status == RunStatus::Cancelled ? 0U : 1U;
+        return;
+    }
     rep.started_at_ns = hooks.now_ns();
     rep.finished_at_ns = rep.started_at_ns;
     const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);
@@ -583,11 +1116,24 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         suite_gpu_backend = deferred_gpu;
     }
     StorageSuiteOptions storage_opts{};
-    storage_opts.temp_dir = hooks.storage_temp_dir.empty()
-                                ? default_storage_temp_directory(config.report_dir)
-                                : hooks.storage_temp_dir;
     storage_opts.now_ns = hooks.now_ns;
-    const std::vector<CpuWorkloadOps> suite =
+    const bool isolate_storage_run =
+        hooks.storage_temp_dir.empty() &&
+        (config.suite == "storage" || config.suite == "storage_sweep");
+    if (isolate_storage_run) {
+        const std::string storage_root = default_storage_temp_directory(config.report_dir);
+        const StorageCleanupReport stale = cleanup_stale_storage_runs(storage_root);
+        for (const auto& err : stale.errors) {
+            rep.errors.push_back(err);
+        }
+        storage_opts.run_id = sanitize_storage_run_id(rep.run_id);
+        storage_opts.temp_dir = storage_root + "/run-" + storage_opts.run_id;
+    } else {
+        storage_opts.temp_dir = hooks.storage_temp_dir.empty()
+                                    ? default_storage_temp_directory(config.report_dir)
+                                    : hooks.storage_temp_dir;
+    }
+    std::vector<CpuWorkloadOps> suite =
         hooks.build_suite
             ? hooks.build_suite(config.profile, permitted_cores)
             : build_suite_for_config(
@@ -596,7 +1142,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
     rep.environment = build_environment_info(initial_probes, permitted_cores);
     append_probe_errors(initial_probes, rep.errors);
 
-    for (const auto& w : suite) {
+    for (auto& w : suite) {
         total_steps += w.spec.warmup_count +
                        (w.spec.stress_meta.has_value() ? 100U : w.spec.sample_count);
     }
@@ -620,22 +1166,38 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         progress_.status_detail = std::move(detail);
     };
 
-    const std::optional<std::uint64_t> available_mem =
-        hooks.override_available_bytes.has_value()
-            ? hooks.override_available_bytes
-            : compute_available_memory_bytes(initial_probes);
+    EnvironmentTracker env_tracker(initial_probes);
+    std::optional<platform::SystemProbeSnapshot> latest_refreshed_snap;
+    std::optional<platform::SystemProbeSnapshot> unused_snap;
 
     bool cancelled = false;
     bool suite_aborted = false;
+    bool thermal_aborted_run = false;
     bool gpu_phase_prepared = false;
     StructuredError suite_abort_error{};
     std::uint32_t completed_subtests = 0U;
     std::uint32_t failed_or_skipped_subtests = 0U;
 
-    for (const auto& w : suite) {
+    for (auto& w : suite) {
         const WorkloadSpec& spec = w.spec;
         const std::string subtest_suite =
             spec.suite.empty() ? (config.suite.empty() ? "cpu" : config.suite) : spec.suite;
+
+        bool subtest_env_affected = false;
+        env_tracker.poll(hooks,
+                         /*prefer_full_refresh=*/true,
+                         "before",
+                         spec.test_id,
+                         rep.environment,
+                         latest_refreshed_snap,
+                         subtest_env_affected);
+
+        const platform::SystemProbeSnapshot& active_snap =
+            latest_refreshed_snap.has_value() ? *latest_refreshed_snap : initial_probes;
+        const std::optional<std::uint64_t> available_mem =
+            hooks.override_available_bytes.has_value()
+                ? hooks.override_available_bytes
+                : compute_available_memory_bytes_for_suite(active_snap, subtest_suite);
 
         if (cancel_requested_.load(std::memory_order_acquire)) {
             cancelled = true;
@@ -669,18 +1231,24 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
         const bool is_gpu_stress =
             spec.stress_meta.has_value() && spec.backend == "vulkan_ouncevk";
-        if (is_gpu_stress && !is_thermal_sensor_valid(initial_probes)) {
+        if (is_gpu_stress) {
+            // OunceVK suspends the UI framebuffer, so a 5–20 minute GPU stress run would
+            // hide live progress and thermal probes. Do not start it.
             WorkloadResult sr = init_workload_result(
                 spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
             sr.comparable = false;
-            sr.status = SubtestStatus::SkippedThermalSensorUnavailable;
+            sr.status = SubtestStatus::DisabledPendingLiveDisplayLifecycle;
+            sr.metrics.median_value.reset();
+            sr.metrics.sample_count = 0U;
+            sr.raw_samples.clear();
             if (sr.stress_meta.has_value()) {
                 sr.stress_meta->thermal_sensor_monitored = false;
             }
             sr.error = StructuredError{
-                "thermal",
-                "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
-                "GPU sustained stress gated: live read-only SoC thermal sensor (soc_temp_mc) is unavailable",
+                "runner",
+                "disabled_pending_live_display_lifecycle",
+                "Long GPU stress is disabled (disabled_pending_live_display_lifecycle) because "
+                "OunceVK suspends the UI framebuffer, so live progress and thermal probes would not be visible",
                 spec.test_id,
             };
             rep.errors.push_back(*sr.error);
@@ -748,6 +1316,31 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
 
         WorkloadResult res = init_workload_result(
             spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
+
+        if (subtest_suite == "cpu" && permitted_cores.empty()) {
+            const bool mask_unsup =
+                (initial_probes.allowed_core_mask.status == platform::ProbeStatus::Unsupported);
+            res.status = mask_unsup ? SubtestStatus::Unsupported : SubtestStatus::Failed;
+            res.comparable = false;
+            res.affinity.pin_requested = true;
+            res.affinity.pin_supported = false;
+            res.affinity.pin_succeeded = false;
+            res.affinity.verified = false;
+            res.affinity.error = StructuredError{
+                "horizon_svc",
+                initial_probes.allowed_core_mask.raw_result != 0U
+                    ? platform::format_hex32(initial_probes.allowed_core_mask.raw_result)
+                    : "CORE_MASK_UNAVAILABLE",
+                "Allowed core mask unavailable; refusing to fabricate core 0",
+                spec.test_id,
+            };
+            res.error = res.affinity.error;
+            rep.errors.push_back(*res.error);
+            rep.results.push_back(std::move(res));
+            ++failed_or_skipped_subtests;
+            completed_steps += spec.warmup_count + spec.sample_count;
+            continue;
+        }
 
         // Low-memory preflight check
         if (available_mem.has_value()) {
@@ -832,14 +1425,87 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             continue;
         }
 
-        // Target core(s) & affinity setup (CPU & CPU-stress workloads)
+        struct PreparedReleaseGuard {
+            CpuWorkloadOps* ops{nullptr};
+            PreparedWorkload* state{nullptr};
+            BenchmarkReport* report{nullptr};
+            ~PreparedReleaseGuard() {
+                if (ops == nullptr || state == nullptr || report == nullptr || !ops->release_resources) {
+                    return;
+                }
+                try {
+                    if (auto err = ops->release_resources(*state)) {
+                        report->errors.push_back(std::move(*err));
+                    }
+                } catch (const std::exception& ex) {
+                    report->errors.push_back(
+                        StructuredError{"storage", "CLEANUP_FAILED", ex.what(), {}});
+                } catch (...) {
+                    report->errors.push_back(StructuredError{
+                        "storage", "CLEANUP_FAILED", "Storage cleanup failed", {}});
+                }
+            }
+        } release_guard{&w, prepared.get(), &rep};
+
+        // Target core(s) and affinity setup (CPU and CPU stress; never fabricate cores).
         std::vector<std::int32_t> target_cores;
+        std::mutex aff_mtx;
+        bool mt_pin_attempted = false;
+        bool mt_all_pins_ok = true;
+        auto worker_pin_fn = [&](std::int32_t core,
+                                 std::uint32_t& cpu_before,
+                                 std::uint32_t& cpu_after,
+                                 bool& pin_ok,
+                                 StructuredError& pin_err) {
+            pin_ok = false;
+            bool pin_sup = false;
+            if (hooks.pin_current_thread) {
+                const PinResult pr = hooks.pin_current_thread(core);
+                pin_sup = pr.pin_supported;
+                pin_ok = pr.succeeded;
+                if (pr.pin_supported && !pr.succeeded) {
+                    pin_err = StructuredError{
+                        "horizon_svc",
+                        pr.raw_result != 0U ? platform::format_hex32(pr.raw_result) : "AFFINITY_FAILED",
+                        pr.error_reason,
+                        spec.test_id,
+                    };
+                    std::lock_guard<std::mutex> lk(aff_mtx);
+                    res.affinity.pin_supported = true;
+                    res.affinity.pin_succeeded = false;
+                    if (!res.affinity.error.has_value()) {
+                        res.affinity.error = pin_err;
+                    }
+                }
+            }
+            const std::optional<std::uint32_t> obs_cpu =
+                hooks.current_processor_id ? hooks.current_processor_id() : std::nullopt;
+            cpu_before = obs_cpu.value_or(0U);
+            cpu_after = cpu_before;
+            std::lock_guard<std::mutex> lk(aff_mtx);
+            mt_pin_attempted = true;
+            if (pin_sup) {
+                res.affinity.pin_supported = true;
+            }
+            if (!pin_ok) {
+                mt_all_pins_ok = false;
+            }
+            if (spec.thread_count > 1U) {
+                res.affinity.pin_succeeded = mt_pin_attempted && mt_all_pins_ok;
+            }
+            if (obs_cpu.has_value()) {
+                push_unique_u32(res.affinity.observed_cores, *obs_cpu);
+                if (!is_core_permitted(permitted_cores, *obs_cpu) ||
+                    (pin_ok && static_cast<std::int32_t>(*obs_cpu) != core)) {
+                    res.affinity.migrated = true;
+                }
+            }
+        };
+
         if (subtest_suite == "cpu" ||
             (subtest_suite == "stress" && spec.backend != "vulkan_ouncevk")) {
             for (std::uint32_t t = 0; t < spec.thread_count; ++t) {
-                target_cores.push_back(permitted_cores.empty()
-                                           ? static_cast<std::int32_t>(t)
-                                           : permitted_cores[t % permitted_cores.size()]);
+                target_cores.push_back(permitted_cores[t % permitted_cores.size()]);
             }
             res.affinity.pin_requested = true;
             res.affinity.target_cores = target_cores;
@@ -847,6 +1513,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 res.target_core = target_cores[0];
                 if (hooks.pin_current_thread) {
                     const PinResult pr = hooks.pin_current_thread(target_cores[0]);
+                    res.affinity.pin_supported = pr.pin_supported;
                     res.affinity.pin_succeeded = pr.succeeded;
                     if (pr.pin_supported && !pr.succeeded) {
                         res.affinity.error = StructuredError{
@@ -859,49 +1526,26 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     }
                 }
             }
-        }
-
-        std::mutex aff_mtx;
-        bool mt_pin_attempted = false;
-        bool mt_all_pins_ok = true;
-        auto worker_pin_fn = [&](std::int32_t core,
-                                 std::uint32_t& cpu_before,
-                                 std::uint32_t& cpu_after,
-                                 bool& pin_ok,
-                                 StructuredError& pin_err) {
-            pin_ok = false;
-            if (hooks.pin_current_thread) {
-                const PinResult pr = hooks.pin_current_thread(core);
-                pin_ok = pr.succeeded;
-                if (pr.pin_supported && !pr.succeeded) {
-                    pin_err = StructuredError{
-                        "horizon_svc",
-                        pr.raw_result != 0U ? platform::format_hex32(pr.raw_result) : "AFFINITY_FAILED",
-                        pr.error_reason,
+            {
+                std::string setup_err;
+                if (!maybe_setup_workers(
+                        w, *prepared, target_cores, worker_pin_fn, hooks.current_processor_id, setup_err)) {
+                    res.status = SubtestStatus::Failed;
+                    res.comparable = false;
+                    res.error = StructuredError{
+                        "runner",
+                        "WORKER_SETUP_FAILED",
+                        setup_err.empty() ? "Failed to setup persistent CPU workers" : setup_err,
                         spec.test_id,
                     };
-                    std::lock_guard<std::mutex> lk(aff_mtx);
-                    res.affinity.pin_succeeded = false;
-                    if (!res.affinity.error.has_value()) {
-                        res.affinity.error = pin_err;
-                    }
+                    rep.errors.push_back(*res.error);
+                    rep.results.push_back(std::move(res));
+                    ++failed_or_skipped_subtests;
+                    completed_steps += spec.warmup_count + spec.sample_count;
+                    continue;
                 }
             }
-            cpu_before = hooks.current_processor_id ? hooks.current_processor_id() : 0U;
-            cpu_after = cpu_before;
-            std::lock_guard<std::mutex> lk(aff_mtx);
-            mt_pin_attempted = true;
-            if (!pin_ok) {
-                mt_all_pins_ok = false;
-            }
-            if (spec.thread_count > 1U) {
-                res.affinity.pin_succeeded = mt_pin_attempted && mt_all_pins_ok;
-            }
-            push_unique_u32(res.affinity.observed_cores, cpu_before);
-            if (pin_ok && static_cast<std::int32_t>(cpu_before) != core) {
-                res.affinity.migrated = true;
-            }
-        };
+        }
 
         // Warmup slices
         bool warmup_failed = false;
@@ -913,6 +1557,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 cancelled = true;
                 break;
             }
+            env_tracker.poll(hooks, false, "warmup", spec.test_id, rep.environment, unused_snap, subtest_env_affected);
             set_progress(RunnerState::Warmup,
                          &spec,
                          completed_steps,
@@ -1021,7 +1666,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         // Bounded sustained stress measurement loop (strict wall-clock cap + interval telemetry)
         if (res.stress_meta.has_value()) {
             auto& sm = *res.stress_meta;
-            sm.thermal_sensor_monitored = is_thermal_sensor_valid(initial_probes);
+            sm.thermal_sensor_monitored = false;
             const std::uint64_t target_duration_ns =
                 hooks.stress_duration_ns_override.value_or(
                     static_cast<std::uint64_t>(sm.preset_seconds) * 1'000'000'000ULL);
@@ -1069,10 +1714,9 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             std::uint64_t window_measured_ns = 0ULL;
             std::uint64_t total_work_accum = 0ULL;
 
-            auto record_telemetry_window = [&](std::uint64_t elapsed_ns) {
-                if (window_measured_ns == 0ULL || window_work == 0ULL) {
-                    return;
-                }
+            bool thermal_abort = false;
+            StructuredError thermal_err{};
+            auto record_telemetry_window = [&](std::uint64_t elapsed_ns) -> bool {
                 const platform::SystemProbeSnapshot snap_now =
                     hooks.refresh_probes ? hooks.refresh_probes() : initial_probes;
                 observe_probe_extremes(snap_now);
@@ -1090,24 +1734,48 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     rep.environment.environment_changed = true;
                 }
 
-                const auto val = compute_metric_value(window_work, window_measured_ns, spec.unit);
-                if (val.has_value()) {
-                    res.raw_samples.push_back(SampleRecord{
-                        window_measured_ns, val, std::nullopt, std::nullopt, std::nullopt,
-                        std::nullopt, std::nullopt, {}});
-                    StressTelemetryPoint pt{};
-                    pt.elapsed_ms = elapsed_ns / 1'000'000ULL;
-                    pt.throughput_value = *val;
-                    if (snap_now.soc_temp_mc.ok()) pt.soc_temp_mc = *snap_now.soc_temp_mc.value;
-                    if (snap_now.pcb_temp_mc.ok()) pt.pcb_temp_mc = *snap_now.pcb_temp_mc.value;
-                    if (snap_now.cpu_clock_hz.ok()) pt.cpu_clock_hz = *snap_now.cpu_clock_hz.value;
-                    if (snap_now.gpu_clock_hz.ok()) pt.gpu_clock_hz = *snap_now.gpu_clock_hz.value;
-                    if (snap_now.emc_clock_hz.ok()) pt.emc_clock_hz = *snap_now.emc_clock_hz.value;
-                    sm.time_series.push_back(pt);
+                if (window_measured_ns > 0ULL && window_work > 0ULL) {
+                    const auto val = compute_metric_value(window_work, window_measured_ns, spec.unit);
+                    if (val.has_value()) {
+                        res.raw_samples.push_back(SampleRecord{
+                            window_measured_ns, val, std::nullopt, std::nullopt, std::nullopt,
+                            std::nullopt, std::nullopt, {}});
+                        StressTelemetryPoint pt{};
+                        pt.elapsed_ms = elapsed_ns / 1'000'000ULL;
+                        pt.throughput_value = *val;
+                        if (snap_now.soc_temp_mc.ok()) pt.soc_temp_mc = *snap_now.soc_temp_mc.value;
+                        if (snap_now.pcb_temp_mc.ok()) pt.pcb_temp_mc = *snap_now.pcb_temp_mc.value;
+                        if (snap_now.cpu_clock_hz.ok()) pt.cpu_clock_hz = *snap_now.cpu_clock_hz.value;
+                        if (snap_now.gpu_clock_hz.ok()) pt.gpu_clock_hz = *snap_now.gpu_clock_hz.value;
+                        if (snap_now.emc_clock_hz.ok()) pt.emc_clock_hz = *snap_now.emc_clock_hz.value;
+                        sm.time_series.push_back(pt);
+                    }
+                    window_work = 0ULL;
+                    window_measured_ns = 0ULL;
                 }
-                window_work = 0ULL;
-                window_measured_ns = 0ULL;
+
+                const ThermalAbortDecision decision = evaluate_stress_thermal_abort(snap_now);
+                if (decision.kind == ThermalAbortKind::SensorLost) {
+                    sm.thermal_sensor_monitored = false;
+                }
+                if (decision.kind != ThermalAbortKind::None) {
+                    thermal_err = decision.error;
+                    return true;
+                }
+                return false;
             };
+
+            {
+                const platform::SystemProbeSnapshot live =
+                    hooks.refresh_probes ? hooks.refresh_probes() : initial_probes;
+                observe_probe_extremes(live);
+                const ThermalAbortDecision decision = evaluate_stress_thermal_abort(live);
+                sm.thermal_sensor_monitored = decision.kind != ThermalAbortKind::SensorLost;
+                if (decision.kind != ThermalAbortKind::None) {
+                    thermal_abort = true;
+                    thermal_err = decision.error;
+                }
+            }
 
             bool stress_failed = false;
             bool stress_unsupported = false;
@@ -1115,7 +1783,9 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             StructuredError stress_err{};
             constexpr std::uint64_t kMaxStressSlicesSafetyCap = 1'000'000ULL;
 
-            for (std::uint64_t slice_idx = 0ULL; slice_idx < kMaxStressSlicesSafetyCap; ++slice_idx) {
+            for (std::uint64_t slice_idx = 0ULL;
+                 !thermal_abort && slice_idx < kMaxStressSlicesSafetyCap;
+                 ++slice_idx) {
                 if (cancel_requested_.load(std::memory_order_acquire)) {
                     cancelled = true;
                     break;
@@ -1210,7 +1880,10 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 const std::uint64_t elapsed_after =
                     (now_after > stress_t0_ns) ? (now_after - stress_t0_ns) : raw_dt_ns;
                 if (elapsed_after >= next_sample_ns || elapsed_after >= target_duration_ns) {
-                    record_telemetry_window(elapsed_after);
+                    if (record_telemetry_window(elapsed_after)) {
+                        thermal_abort = true;
+                        break;
+                    }
                     next_sample_ns =
                         ((elapsed_after / sample_interval_ns) + 1ULL) * sample_interval_ns;
                 }
@@ -1222,9 +1895,12 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             const std::uint64_t end_ns = hooks.now_ns();
             const std::uint64_t total_elapsed_ns =
                 (end_ns > stress_t0_ns) ? (end_ns - stress_t0_ns) : window_measured_ns;
-            if (window_measured_ns > 0ULL && window_work > 0ULL && res.validation.passed &&
-                !stress_failed && !stress_unsupported && !stress_insufficient_mem) {
-                record_telemetry_window(total_elapsed_ns);
+            if (!thermal_abort && window_measured_ns > 0ULL && window_work > 0ULL &&
+                res.validation.passed && !stress_failed && !stress_unsupported &&
+                !stress_insufficient_mem) {
+                if (record_telemetry_window(total_elapsed_ns)) {
+                    thermal_abort = true;
+                }
             }
 
             if (!sm.time_series.empty()) {
@@ -1246,6 +1922,16 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     "runner", "CANCELLED", "Cancelled during sustained stress test", spec.test_id};
                 rep.errors.push_back(*res.error);
                 rep.results.push_back(std::move(res));
+                break;
+            }
+            if (thermal_abort) {
+                res.status = SubtestStatus::ThermalAbort;
+                res.comparable = false;
+                res.error = thermal_err;
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                ++failed_or_skipped_subtests;
+                thermal_aborted_run = true;
                 break;
             }
             if (stress_insufficient_mem || stress_unsupported || stress_failed) {
@@ -1293,6 +1979,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 cancelled = true;
                 break;
             }
+            env_tracker.poll(hooks, false, "sample", spec.test_id, rep.environment, unused_snap, subtest_env_affected);
             set_progress(RunnerState::Measure,
                          &spec,
                          completed_steps,
@@ -1300,8 +1987,10 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                          i18n::tr_fmt(i18n::Str::RunMeasuring,
                                       {std::to_string(s + 1U), std::to_string(spec.sample_count)}));
 
-            const std::uint32_t cpu_b =
-                (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
+            const std::optional<std::uint32_t> cpu_b =
+                (subtest_suite == "cpu" && hooks.current_processor_id)
+                    ? hooks.current_processor_id()
+                    : std::nullopt;
 
             std::uint64_t t0 = 0ULL;
             std::uint64_t t1 = 0ULL;
@@ -1314,16 +2003,35 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 t1 = hooks.now_ns();
             }
 
-            const std::uint32_t cpu_a =
-                (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
+            const std::optional<std::uint32_t> cpu_a =
+                (subtest_suite == "cpu" && hooks.current_processor_id)
+                    ? hooks.current_processor_id()
+                    : std::nullopt;
 
             if (subtest_suite == "cpu" && spec.thread_count == 1U) {
-                push_unique_u32(res.affinity.observed_cores, cpu_b);
-                push_unique_u32(res.affinity.observed_cores, cpu_a);
-                if (cpu_b != cpu_a ||
-                    (res.affinity.pin_succeeded && res.target_core.has_value() &&
-                     static_cast<std::int32_t>(cpu_b) != *res.target_core)) {
+                if (cpu_b.has_value()) {
+                    push_unique_u32(res.affinity.observed_cores, *cpu_b);
+                    if (!is_core_permitted(permitted_cores, *cpu_b)) {
+                        res.affinity.migrated = true;
+                    }
+                }
+                if (cpu_a.has_value()) {
+                    push_unique_u32(res.affinity.observed_cores, *cpu_a);
+                    if (!is_core_permitted(permitted_cores, *cpu_a)) {
+                        res.affinity.migrated = true;
+                    }
+                }
+                if (cpu_b.has_value() && cpu_a.has_value() && *cpu_b != *cpu_a) {
                     res.affinity.migrated = true;
+                }
+                if (res.affinity.observed_cores.size() > 1U) {
+                    res.affinity.migrated = true;
+                }
+                if (res.affinity.pin_succeeded && res.target_core.has_value()) {
+                    if ((cpu_b.has_value() && static_cast<std::int32_t>(*cpu_b) != *res.target_core) ||
+                        (cpu_a.has_value() && static_cast<std::int32_t>(*cpu_a) != *res.target_core)) {
+                        res.affinity.migrated = true;
+                    }
                 }
             }
 
@@ -1384,17 +2092,39 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                                         : ValidationReport{true, true, "", "", "No validator"};
             if (!res.validation.passed) break;
             if (has_control_calibration) {
-                const std::uint64_t net_dt_ns =
-                    (raw_dt_ns > control_loop_ns) ? (raw_dt_ns - control_loop_ns) : 0ULL;
+                if (raw_dt_ns <= control_loop_ns) {
+                    slice_failed = true;
+                    slice_err = {
+                        "runner",
+                        "INVALID_CALIBRATED_SAMPLE",
+                        "Raw duration did not exceed calibrated control loop overhead",
+                        spec.test_id,
+                    };
+                    break;
+                }
+                const std::uint64_t net_dt_ns = raw_dt_ns - control_loop_ns;
                 const auto metric_val =
                     compute_latency_ns_per_step(raw_dt_ns, control_loop_ns, exec.work_completed);
-                res.raw_samples.push_back(
-                    SampleRecord{net_dt_ns, metric_val, cpu_b, cpu_a, raw_dt_ns, control_loop_ns, std::nullopt, {}});
+                if (!metric_val.has_value() || !std::isfinite(*metric_val) || *metric_val <= 0.0) {
+                    slice_failed = true;
+                    slice_err = {
+                        "runner",
+                        "INVALID_CALIBRATED_SAMPLE",
+                        "Calibrated pointer-chase metric is invalid or non-positive",
+                        spec.test_id,
+                    };
+                    break;
+                }
+                SampleRecord sr{net_dt_ns, metric_val, cpu_b, cpu_a, raw_dt_ns, control_loop_ns, std::nullopt, {}};
+                maybe_collect_worker_observations(exec, sr, res.affinity, permitted_cores);
+                res.raw_samples.push_back(std::move(sr));
             } else {
                 const auto metric_val = compute_metric_value(exec.work_completed, raw_dt_ns, spec.unit);
-                res.raw_samples.push_back(
-                    SampleRecord{raw_dt_ns, metric_val, cpu_b, cpu_a, std::nullopt, std::nullopt,
-                                 exec.cpu_submit_ns, exec.frame_durations_ns});
+                SampleRecord sr{raw_dt_ns, metric_val, cpu_b, cpu_a, std::nullopt, std::nullopt,
+                                exec.cpu_submit_ns, exec.frame_durations_ns};
+                maybe_collect_worker_observations(exec, sr, res.affinity, permitted_cores);
+                maybe_apply_graphics_sample_fields(exec, sr);
+                res.raw_samples.push_back(std::move(sr));
             }
             last_exec = std::move(exec);
             ++completed_steps;
@@ -1487,6 +2217,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                     static_cast<double>(all_frames.size()) /
                     (static_cast<double>(total_frame_gpu_ns) * 1e-9);
             }
+            maybe_apply_graphics_meta_fields(last_exec, res.raw_samples, res.timing_method, *res.graphics_meta);
         }
 
         if (res.storage_meta.has_value() && res.metrics.unit == "IOPS" &&
@@ -1500,6 +2231,17 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             rep.errors.push_back(*res.affinity.error);
         }
 
+        env_tracker.poll(hooks, false, "after", spec.test_id, rep.environment, unused_snap, subtest_env_affected);
+
+        res.affinity.verified = (!permitted_cores.empty() &&
+                                 res.affinity.pin_supported &&
+                                 res.affinity.pin_succeeded &&
+                                 !res.affinity.migrated &&
+                                 !res.affinity.observed_cores.empty());
+        const bool affinity_unverified_failure =
+            (res.affinity.pin_requested &&
+             ((res.affinity.pin_supported && !res.affinity.pin_succeeded) || res.affinity.migrated));
+
         if (!res.validation.passed) {
             res.status = SubtestStatus::Failed;
             res.comparable = false;
@@ -1511,32 +2253,47 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             };
             rep.errors.push_back(*res.error);
             ++failed_or_skipped_subtests;
+        } else if (res.metrics.sample_count == 0U || !res.metrics.median_value.has_value() ||
+                   !std::isfinite(*res.metrics.median_value)) {
+            res.status = SubtestStatus::Failed;
+            res.comparable = false;
+            res.error = StructuredError{
+                "runner",
+                "NO_VALID_SAMPLES",
+                "Subtest completed with zero valid finite samples",
+                spec.test_id,
+            };
+            rep.errors.push_back(*res.error);
+            ++failed_or_skipped_subtests;
         } else {
             res.status = SubtestStatus::Completed;
-            res.comparable = true;
+            res.comparable = !subtest_env_affected && !affinity_unverified_failure;
             ++completed_subtests;
         }
 
         rep.results.push_back(std::move(res));
     }
 
-    // Compute multi-core scaling ratios relative to 1T in the same scaling group
-    std::map<std::string, double> baseline_1t;
+    // Compute multi-core scaling ratios relative to verified compatible 1T baseline in the same scaling group
+    std::map<std::string, const WorkloadResult*> baseline_1t;
     for (std::size_t i = 0; i < suite.size() && i < rep.results.size(); ++i) {
         if (!suite[i].spec.scaling_group.empty() && rep.results[i].thread_count == 1U &&
-            rep.results[i].status == SubtestStatus::Completed &&
+            is_affinity_verified_for_scaling(rep.results[i]) &&
             rep.results[i].metrics.median_value.has_value() &&
             *rep.results[i].metrics.median_value > 0.0) {
-            baseline_1t[suite[i].spec.scaling_group] = *rep.results[i].metrics.median_value;
+            baseline_1t[suite[i].spec.scaling_group] = &rep.results[i];
         }
     }
     for (std::size_t i = 0; i < suite.size() && i < rep.results.size(); ++i) {
         if (!suite[i].spec.scaling_group.empty() &&
-            rep.results[i].status == SubtestStatus::Completed &&
+            is_affinity_verified_for_scaling(rep.results[i]) &&
             rep.results[i].metrics.median_value.has_value()) {
             const auto it = baseline_1t.find(suite[i].spec.scaling_group);
-            if (it != baseline_1t.end() && it->second > 0.0) {
-                rep.results[i].scaling_ratio = *rep.results[i].metrics.median_value / it->second;
+            if (it != baseline_1t.end() &&
+                are_scaling_compatible(*it->second, rep.results[i]) &&
+                *it->second->metrics.median_value > 0.0) {
+                rep.results[i].scaling_ratio =
+                    *rep.results[i].metrics.median_value / *it->second->metrics.median_value;
             }
         }
     }
@@ -1559,37 +2316,25 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
         }
     }
 
-    // Post-run environment change check (invalidate comparability if mode switched mid-run)
-    if (hooks.refresh_probes) {
-        const auto post_probes = hooks.refresh_probes();
-        const auto post_op = post_probes.operation_mode.ok() ? *post_probes.operation_mode.value
-                                                             : platform::OperationMode::Unknown;
-        const auto post_pm = post_probes.performance_mode.ok() ? *post_probes.performance_mode.value
-                                                               : platform::PerformanceMode::Unknown;
-        if (post_op != rep.environment.operation_mode) {
-            rep.environment.environment_changed = true;
-            rep.environment.environment_change_notes.push_back("Operation mode changed during run");
-        }
-        if (post_pm != rep.environment.performance_mode) {
-            rep.environment.environment_changed = true;
-            rep.environment.environment_change_notes.push_back("Performance mode changed during run");
-        }
-        if (rep.environment.environment_changed) {
-            for (auto& r : rep.results) {
-                r.comparable = false;
-            }
-        }
+    // Post-run environment change check (catches any change after the final subtest)
+    {
+        bool post_affected = false;
+        env_tracker.poll(hooks, false, "post_run", rep.suite, rep.environment, unused_snap, post_affected);
     }
 
     rep.finished_at_ns = hooks.now_ns();
 
     if (cancelled || cancel_requested_.load(std::memory_order_acquire)) {
         rep.status = RunStatus::Cancelled;
+    } else if (thermal_aborted_run && completed_subtests > 0U) {
+        rep.status = RunStatus::Partial;
     } else if (completed_subtests > 0U && failed_or_skipped_subtests == 0U) {
         rep.status = RunStatus::Completed;
     } else if (completed_subtests > 0U) {
         rep.status = RunStatus::Partial;
     } else {
+        // A thermal stop with no completed subtest stays Failed so the saved JSON
+        // remains a valid v1 report. The subtest status is THERMAL_ABORT.
         rep.status = RunStatus::Failed;
     }
 }

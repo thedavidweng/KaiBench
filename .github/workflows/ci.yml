@@ -28,6 +28,8 @@ jobs:
 
       - name: Install pinned build dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfreetype-dev
           bash scripts/install-build-deps.sh "$RUNNER_TEMP/kaibench-deps"
           echo "$RUNNER_TEMP/kaibench-deps/bin" >> "$GITHUB_PATH"
           echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/kaibench-deps" >> "$GITHUB_ENV"
@@ -56,7 +58,12 @@ jobs:
           cmake --build build-host-san
           UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-host-san --output-on-failure
 
+      - name: Install Draft 2020-12 JSON Schema validator
+        run: python3 -m pip install --disable-pip-version-check 'jsonschema==4.23.0'
+
       - name: Validate JSON v1 fixtures, SPIR-V digests, provenance, and visual artifacts
+        env:
+          KAIBENCH_REQUIRE_JSONSCHEMA: "1"
         run: python3 scripts/verify-ci.py
 
   nro-build:

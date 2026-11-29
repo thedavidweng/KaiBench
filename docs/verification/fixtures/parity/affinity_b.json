@@ -1,0 +1,414 @@
+{
+  "schema_version": "1.0",
+  "run_id": "fixture-parity-affinity-b",
+  "suite": "cpu",
+  "profile": "standard",
+  "status": "completed",
+  "created_at_utc": "2026-11-27T12:00:00Z",
+  "created_at_epoch_s": 1795780800,
+  "started_at_ns": 1000000000,
+  "finished_at_ns": 12500000000,
+  "build_info": {
+    "app_name": "KaiBench",
+    "app_version": "0.1.0",
+    "target": "ns2",
+    "compiler": "aarch64-none-elf-g++ (GCC 15.2.0)",
+    "cxx_standard": "C++20",
+    "isa_flags": "-mcpu=cortex-a78c+crypto",
+    "optimization_flags": "-O2",
+    "workload_catalog_version": "p0-v1",
+    "zstd_version": "1.5.7",
+    "shader_compiler": "glslangValidator 11:12.0.0",
+    "shader_flags": "-V --target-env vulkan1.2",
+    "shader_catalog_digest": "6461c56597712fe3900cab9af4cd4ac00e73f427e5debd7c4855329374d61d47"
+  },
+  "environment": {
+    "operation_mode": "handheld",
+    "performance_mode": "normal",
+    "hos_version": "20.0.0",
+    "firmware_version": "20.0.0",
+    "allowed_core_mask": "0x000000000000003F",
+    "permitted_cores": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "environment_changed": false,
+    "environment_change_notes": []
+  },
+  "launch_context": {
+    "kind": "ns2_native",
+    "program_id": "0x0400000000010000",
+    "hos_is_kaihen": true,
+    "hos_is_atmosphere": false,
+    "loader_info": "synthetic_host_fixture",
+    "evidence": [
+      "synthetic_fixture: not_real_hardware",
+      "program_id=0x0400000000010000 (ns2_native range)"
+    ]
+  },
+  "probes": {
+    "program_id": {
+      "value": 288230376151777280,
+      "unit": "id",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "is_application": {
+      "value": true,
+      "unit": "bool",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "firmware_version": {
+      "value": "20.0.0",
+      "unit": "string",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "total_memory_bytes": {
+      "value": 4294967296,
+      "unit": "bytes",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "used_memory_bytes": {
+      "value": 268435456,
+      "unit": "bytes",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "total_non_system_memory_bytes": {
+      "value": null,
+      "unit": "bytes",
+      "status": "UNAVAILABLE",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "used_non_system_memory_bytes": {
+      "value": null,
+      "unit": "bytes",
+      "status": "UNAVAILABLE",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "address_space_size_bytes": {
+      "value": null,
+      "unit": "bytes",
+      "status": "UNAVAILABLE",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "heap_region_size_bytes": {
+      "value": null,
+      "unit": "bytes",
+      "status": "UNAVAILABLE",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "heap_override_size_bytes": {
+      "value": 2147483648,
+      "unit": "bytes",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "allocator_total_bytes": {
+      "value": 536870912,
+      "unit": "bytes",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "allocator_free_bytes": {
+      "value": 469762048,
+      "unit": "bytes",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "resource_limit_memory_bytes": {
+      "value": null,
+      "unit": "bytes",
+      "status": "UNAVAILABLE",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "allowed_core_mask": {
+      "value": 63,
+      "unit": "bitmask",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "observed_processor_id": {
+      "value": 0,
+      "unit": "core_id",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "tick_freq_hz": {
+      "value": 31250000,
+      "unit": "Hz",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "cpu_clock_hz": {
+      "value": 1020000000,
+      "unit": "Hz",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "gpu_clock_hz": {
+      "value": 561000000,
+      "unit": "Hz",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "emc_clock_hz": {
+      "value": 2133000000,
+      "unit": "Hz",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "soc_temp_mc": {
+      "value": 42500,
+      "unit": "mC",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "pcb_temp_mc": {
+      "value": 36000,
+      "unit": "mC",
+      "status": "OK",
+      "source": "fixture",
+      "raw_result": 0,
+      "error": null
+    },
+    "hos_version_raw": 1310720,
+    "vulkan_available": true,
+    "vk_init_result": 0,
+    "vk_device_count": 1,
+    "vk_device_name": "Synthetic OunceVK Fixture Device",
+    "vulkan_capabilities": {
+      "available": true,
+      "init_result": 0,
+      "fatal_error": null,
+      "instance_api_version": 4206592,
+      "device_count": 1,
+      "device_api_version": 4206592,
+      "driver_version": 26,
+      "vendor_id": 4318,
+      "device_id": 10240,
+      "device_type": "integrated_gpu",
+      "device_name": "Synthetic OunceVK Fixture Device",
+      "driver_id": 0,
+      "driver_name": "OunceVK",
+      "driver_info": "26.2.2",
+      "conformance_version": "1.3.0.0",
+      "is_unified_memory": true,
+      "memory_budget_ext_supported": true,
+      "selected_compute_queue_family": 0,
+      "timestamp_valid_bits": 64,
+      "timestamp_period_ns": 1,
+      "timestamps_supported": true,
+      "recommended_timing_method": "vk_timestamp",
+      "selected_graphics_queue_family": 0,
+      "graphics_timestamp_valid_bits": 64,
+      "graphics_timestamps_supported": true,
+      "graphics_recommended_timing_method": "vk_timestamp",
+      "features": {
+        "shader_float64": false,
+        "shader_int64": true,
+        "shader_int16": true,
+        "shader_float16": true,
+        "storage_buffer_16bit_access": true,
+        "uniform_and_storage_buffer_16bit_access": true,
+        "subgroup_size_control": false
+      },
+      "ray_tracing": {
+        "acceleration_structure_ext": false,
+        "ray_tracing_pipeline_ext": false,
+        "ray_query_ext": false,
+        "acceleration_structure_supported": false,
+        "ray_tracing_pipeline_supported": false,
+        "ray_query_supported": false
+      },
+      "memory_heaps": [
+        {
+          "heap_index": 0,
+          "flags": 1,
+          "is_device_local": true,
+          "capacity_bytes": 8589934592,
+          "budget_bytes": 5368709120,
+          "usage_bytes": 268435456
+        }
+      ],
+      "queue_families": [
+        {
+          "family_index": 0,
+          "queue_flags": 7,
+          "queue_count": 1,
+          "timestamp_valid_bits": 64,
+          "supports_compute": true,
+          "supports_graphics": true,
+          "supports_transfer": true
+        }
+      ],
+      "extensions_count": 2,
+      "sub_errors": []
+    }
+  },
+  "results": [
+    {
+      "test_id": "cpu.fma",
+      "display_name": "cpu.fma",
+      "suite": "cpu",
+      "workload_version": "1.0",
+      "dataset_digest": "neon-fp32-v1",
+      "resolution": null,
+      "precision": "fp32",
+      "backend": "neon",
+      "timing_method": "arm_cntpct",
+      "profile": "standard",
+      "workload_mode": "single_core",
+      "thread_count": 1,
+      "target_core": 0,
+      "comparable": true,
+      "status": "COMPLETED",
+      "required_bytes": 65536,
+      "available_bytes": 2147483648,
+      "scaling_ratio": null,
+      "metrics": {
+        "unit": "GFLOP/s",
+        "median_value": 12.0,
+        "mean_value": 12.0,
+        "stddev_value": 0.15,
+        "cv_percent": 0.77,
+        "min_value": 12.0,
+        "max_value": 12.0,
+        "median_duration_ns": 250000000,
+        "total_duration_ns": 1250000000,
+        "work_count": 4850000000,
+        "work_unit": "flops",
+        "warmup_count": 2,
+        "sample_count": 5
+      },
+      "raw_samples": [
+        {
+          "duration_ns": 252000000,
+          "value": 12.0,
+          "observed_core_before": 0,
+          "observed_core_after": 0,
+          "raw_duration_ns": null,
+          "control_loop_ns": null,
+          "cpu_submit_ns": null,
+          "frame_durations_ns": []
+        },
+        {
+          "duration_ns": 252000000,
+          "value": 12.0,
+          "observed_core_before": 0,
+          "observed_core_after": 0,
+          "raw_duration_ns": null,
+          "control_loop_ns": null,
+          "cpu_submit_ns": null,
+          "frame_durations_ns": []
+        },
+        {
+          "duration_ns": 252000000,
+          "value": 12.0,
+          "observed_core_before": 0,
+          "observed_core_after": 0,
+          "raw_duration_ns": null,
+          "control_loop_ns": null,
+          "cpu_submit_ns": null,
+          "frame_durations_ns": []
+        },
+        {
+          "duration_ns": 252000000,
+          "value": 12.0,
+          "observed_core_before": 0,
+          "observed_core_after": 0,
+          "raw_duration_ns": null,
+          "control_loop_ns": null,
+          "cpu_submit_ns": null,
+          "frame_durations_ns": []
+        },
+        {
+          "duration_ns": 252000000,
+          "value": 12.0,
+          "observed_core_before": 0,
+          "observed_core_after": 0,
+          "raw_duration_ns": null,
+          "control_loop_ns": null,
+          "cpu_submit_ns": null,
+          "frame_durations_ns": []
+        }
+      ],
+      "validation": {
+        "checked": true,
+        "passed": true,
+        "expected_digest": "0x9f12c3a4",
+        "actual_digest": "0x9f12c3a4",
+        "detail": "within tolerance"
+      },
+      "affinity": {
+        "pin_requested": true,
+        "pin_succeeded": false,
+        "target_cores": [
+          2
+        ],
+        "observed_cores": [],
+        "migrated": false,
+        "error": {
+          "domain": "affinity",
+          "code": "AFFINITY_FAILED",
+          "reason": "pin was not applied",
+          "context": "worker 0"
+        }
+      },
+      "error": null,
+      "memory_meta": null,
+      "graphics_meta": null,
+      "storage_meta": null,
+      "stress_meta": null
+    }
+  ],
+  "inferences": [],
+  "errors": []
+}

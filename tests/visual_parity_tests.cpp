@@ -318,6 +318,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1280, H = 720;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("01_overview_idle_1280x720", W, H, px);
@@ -335,6 +336,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1920, H = 1080;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         render_app_frame(canvas, st, ns2_docked);
         maybe_dump_ppm("02_overview_docked_1920x1080", W, H, px);
@@ -393,6 +395,7 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         constexpr int W = 1280, H = 720;
         std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
         Canvas canvas(px.data(), W, H, W);
+        canvas.set_display_dimensions_px(W, H);
         AppState st;
         st.focus_zone = FocusZone::Content;
 
@@ -423,6 +426,39 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         st.active_page = PageId::SystemInfo;
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("12_system_info", W, H, px);
+
+        st.active_page = PageId::HostProfile;
+        st.cta_notice.clear();
+        render_app_frame(canvas, st, ns2_handheld);
+        maybe_dump_ppm("24_host_profile", W, H, px);
+
+        BenchmarkReport host_report{};
+        host_report.suite = "host_profile";
+        host_report.status = RunStatus::Completed;
+        HostProfile profile{};
+        profile.program_id = "0x0400000000010000";
+        profile.title_name = "Example Title";
+        profile.title_identity_status = "ok";
+        profile.application_version = "1.0.0";
+        profile.application_version_status = "ok";
+        profile.launch_context = "ns2_native";
+        profile.launch_context_status = "ok";
+        profile.console_generation = "ns2";
+        profile.post_init.physical_memory_bytes =
+            ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
+        profile.post_init.physical_memory_used_bytes =
+            ProbeValue<std::uint64_t>::ok(512ULL * 1024ULL * 1024ULL, "svcGetInfo");
+        profile.post_init.core_count = ProbeValue<std::uint32_t>::ok(6U, "derived");
+        profile.post_init.stack.status = ProbeStatus::Ok;
+        profile.post_init.stack.probe_complete = true;
+        profile.post_init.stack.size = 2048ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.mapped_bytes = 64ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.unmapped_bytes = 1984ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.largest_contiguous_unmapped_bytes = 1536ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.aligned_free_span_bytes = 1536ULL * 1024ULL * 1024ULL;
+        host_report.host_profile = std::move(profile);
+        render_app_frame(canvas, st, ns2_handheld, nullptr, &host_report);
+        maybe_dump_ppm("25_host_profile_detail", W, H, px);
     }
 
     // 6. History List + A/B Compare View
@@ -632,6 +668,23 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         sidebar.focused_nav_index = 2U;
         render_app_frame(canvas, sidebar, snap);
         capture("sidebar_hints");
+
+        AppState host_page;
+        host_page.active_page = PageId::HostProfile;
+        host_page.focus_zone = FocusZone::Content;
+        render_app_frame(canvas, host_page, snap);
+        capture("host_profile");
+        host_page.apply_buttons(NavButton::Right);
+        host_page.apply_buttons(NavButton::A);
+        host_page.apply_buttons(NavButton::X);
+        host_page.apply_buttons(NavButton::Y);
+        KB_EXPECT_TRUE(host_page.benchmark_confirmation.has_value());
+        KB_EXPECT_TRUE(host_page.benchmark_confirmation->host_allocation.has_value());
+        render_app_frame(canvas, host_page, snap);
+        const auto button_fill = pal::kButtonBg.to_abgr8888();
+        KB_EXPECT_EQ(px[(2 * (kHostAllocationOptionsY + 5)) * W + 2 * 180], button_fill);
+        KB_EXPECT_EQ(px[(2 * (kHostAllocationOptionsY + 5)) * W + 2 * 406], button_fill);
+        capture("host_allocation_confirm");
     }
 }
 KB_TEST(saved_console_report_replay_when_requested) {

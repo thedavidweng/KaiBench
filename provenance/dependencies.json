@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "project_license": "MIT",
   "audit_date": "2026-11-28",
   "toolchain": {
     "container_image": "kaibench-ns2:latest",
@@ -151,10 +152,10 @@
       "name": "kaihen",
       "upstream": "https://github.com/ouncebrew/kaihen",
       "pinned_commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
-      "license": "GPL-2.0",
+      "license": "GPL-2.0-only (bootstrap/, common/, hen/, ro/) AND ISC (libkaihen/, release/Makefile)",
       "phase": "P0",
-      "status": "reference_only_unlinked",
-      "reuse_decision": "Do not statically link libkaihen.a unless KaiBench adopts GPL-2.0; classify launch context via libounce SVC/env probes first."
+      "status": "partial_isc_headers_only",
+      "reuse_decision": "libkaihen/ is licensed under ISC (libkaihen/LICENSE, kaihen-ISC.txt), whereas bootstrap/, common/, hen/, and ro/ are GPL-2.0-only (with 0BSD exemption for Nintendo-authored code). KaiBench includes only the ISC inline client headers (kaihen.h, kaihen/protocol.h) and never links or bundles GPL-2.0 code."
     },
     {
       "name": "okaihen",
@@ -265,6 +266,18 @@
       "phase": "P1",
       "status": "reference_selective",
       "reuse_decision": "Adapted SD sequential/random 4K/small-file matrix and write-sweep block steps in KB-014 with statvfs+512MiB reserve preflight, RAII temp cleanup under sdmc:/config/KaiBench/tmp/, and read-back digest validation."
+    },
+    {
+      "name": "chromium-nx",
+      "upstream": "https://github.com/shodowlo/chromium-nx",
+      "pinned_commit": "b76cc0ac638311e4b73c84c3e06bef0f3fac0eed",
+      "pinned_path": "gx/host_nx.c",
+      "source_sha256": "4035244f704460ea02861ed8422d2e8fb5f04e3e01d715cc2ea3333eebcb84df",
+      "license": "GPL-2.0-only",
+      "phase": "P0",
+      "status": "reference_only",
+      "linked_into_kaibench": false,
+      "reuse_decision": "Reference-only prior art for region-specific virtual address space, heap override, and guest mapping. KaiBench does not vendor, compile, link, or encode this GPL-2.0-only tree's constants as hardware limits or compatibility rules. See docs/explanation/chromium-nx-prior-art.md."
     }
   ]
 }

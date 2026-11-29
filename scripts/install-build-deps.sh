@@ -27,8 +27,25 @@ tar -xzf zstd.tar.gz
 export PATH="$prefix/bin:$PATH"
 cmake --version
 ninja --version
+jobs="${KAIBENCH_BUILD_JOBS:-}"
+if [[ -z "$jobs" ]]; then
+    jobs=4
+    if command -v nproc >/dev/null 2>&1; then
+        n="$(nproc)"
+        if [[ "$n" -lt "$jobs" ]]; then
+            jobs="$n"
+        fi
+    fi
+    if [[ -r /proc/meminfo ]]; then
+        mem_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo)"
+        if [[ -n "$mem_kb" && "$mem_kb" -lt 4194304 ]]; then
+            jobs=1
+        fi
+    fi
+fi
+
 cmake -S zstd-1.6.0/build/cmake -B build-zstd -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
     -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_SHARED=OFF -DZSTD_BUILD_STATIC=ON "$@"
-cmake --build build-zstd --parallel 4
+cmake --build build-zstd --parallel "$jobs"
 cmake --install build-zstd

@@ -5,19 +5,28 @@
 
 ---
 
-## 1. Pre-Flight & Binary Identity
+## 1. Manual NS2 Test Runbook & Pre-Flight Binary Identity
 
-Before running any test on console, record the exact artifact identity and environment:
+Because no physical Nintendo Switch 2 console is attached to CI/build hosts, execute these steps manually on console:
 
-- [ ] Binary installed at `sdmc:/switch/KaiBench/KaiBench.nro` (from `build-ns2/KaiBench.nro` or verified release archive).
-- [ ] Exact binary checksum recorded:
-  - `sha256sum KaiBench.nro`: `______________________________`
-- [ ] Console model & firmware recorded:
-  - Console: `Nintendo Switch 2` | Firmware (`HOS`): `__________` | HEN / CFW build: `__________`
-- [ ] Clean environment confirmed:
-  - No `sys-clk`, fan overrides, thermal limit overrides, or background overlays running.
-  - Power source & battery level noted (`AC attached` / `Battery ___%`).
-  - `sdmc:/config/KaiBench/` initially empty or backed up; no writes outside `sdmc:/config/KaiBench/`.
+1. **Verify & install archive:**
+   ```sh
+   sha256sum -c KaiBench-v0.1.0-ns2.tar.gz.sha256
+   tar -xzf KaiBench-v0.1.0-ns2.tar.gz
+   sha256sum -c SHA256SUMS
+   cp sdmc/switch/KaiBench/KaiBench.nro /Volumes/<SDCARD>/switch/KaiBench/KaiBench.nro
+   ```
+2. **Record exact artifact identity & environment:**
+   - [ ] Binary installed at `sdmc:/switch/KaiBench/KaiBench.nro` (from `build-ns2/KaiBench.nro` or verified release archive).
+   - [ ] Exact binary checksum recorded (`sha256sum KaiBench.nro`): `______________________________`
+   - [ ] Release archive checksum recorded (`sha256sum KaiBench-v0.1.0-ns2.tar.gz`): `______________________________`
+   - [ ] Console: `Nintendo Switch 2` | Firmware (`HOS`): `__________` | HEN / CFW build: `__________`
+   - [ ] Clean environment confirmed: no `sys-clk`, fan overrides, thermal limit overrides, or background overlays; power source & battery level noted (`AC attached` / `Battery ___%`); `sdmc:/config/KaiBench/` initially empty or backed up.
+3. **Run dual-context qualification:**
+   - Launch `KaiBench.nro` in **Context B (`ns2_native`)** and **Context A (`ns1_compat`, e.g., Seedsow Demo)** using interleaved order `B1 -> A1 -> B2 -> A2 -> B3 -> A3` (`Standard` profile, 30–60 s cooldown between runs).
+   - Exercise **Handheld (`1280×720`)** first, then **Docked** separately.
+   - Verify `(B) Cancel` unwinds in `<= 1 s` and preserves partial JSON.
+   - Copy `sdmc:/config/KaiBench/*.json` and console capture screenshots back for review before updating `provenance/release-status.json` or closing GitHub issue `#1`.
 
 ---
 
@@ -98,3 +107,24 @@ NS1 compatibility-context qualification and cross-context comparisons are deferr
 | NS2 native 3× Standard Runs + Validated Vulkan | **PENDING CONSOLE ACCESS** | JSON reports + offscreen Vulkan evidence |
 | Handheld/Docked Repeats + CV Investigation Gates | **PENDING CONSOLE ACCESS** | Signed summary + capture screenshots |
 | NS1 compatibility-context qualification | **ROADMAP, NOT A RELEASE GATE** | Requires a supported NS1 CFW test environment |
+
+---
+
+## 8. Host Profile across titles
+
+This procedure collects observations. It does not decide whether another homebrew application runs, and it does not mark KaiBench hardware-verified. Leave issue `#1` open. Brotato and It Takes Two are examples, not built-in profiles. Do not invent title-specific resource values.
+
+Use the same `KaiBench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
+
+Read the bundled NRO's SHA-256 from `SHA256SUMS` in the install archive and the archive checksum from its `.sha256` sidecar. `provenance/release-status.json` records the packaged NRO's checksum and retains `hardware_verified: false` pending this procedure.
+
+1. Boot the title. From hbmenu, launch KaiBench. Repeat from a fresh title launch.
+2. Open **Host Profile** and run the read-only scan. The saved profile includes host identity, process memory, CPU and kernel limits, and stack, alias, heap, ASLR, and whole-process virtual address measurements. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.
+3. Copy the new JSON from `sdmc:/config/KaiBench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
+4. Collect at least three independent scans per title.
+5. On a computer, compare Host Profile JSON files with `python3 scripts/kaibench_compare.py`. A resource difference is not a benchmark regression and not a reason one title is universally better.
+6. Chromium-NX, if you launch it, stays outside KaiBench. Read its own log by hand. Do not infer causation from a correlation.
+
+- [ ] Three Host Profile JSON files from the first title. `run_id`s: `______________________________`
+- [ ] Three Host Profile JSON files from the second title. `run_id`s: `______________________________`
+- [ ] Same NRO, firmware, kaiHEN build, and operation mode: `______________________________`

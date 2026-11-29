@@ -3,6 +3,7 @@
 #include "bench/cpu_workloads.hpp"
 #include "bench/types.hpp"
 #include "gpu/vulkan_backend.hpp"
+#include "platform/host_profile.hpp"
 #include "platform/system_probes.hpp"
 
 #include <atomic>
@@ -29,6 +30,10 @@ struct RunnerProgress {
     bool in_timed_slice{false};
     std::string last_report_path{};
     std::string status_detail{};
+    bool persist_attempted{false};
+    bool persist_succeeded{false};
+    bool persist_failed{false};
+    std::string persist_error_reason{};
 };
 
 struct PinResult {
@@ -49,8 +54,9 @@ struct PlatformHooks {
     std::function<std::uint64_t()> tick_freq_hz{};
     std::string timing_method{};
     std::function<PinResult(std::int32_t core_id)> pin_current_thread{};
-    std::function<std::uint32_t()> current_processor_id{};
+    std::function<std::optional<std::uint32_t>()> current_processor_id{};
     std::function<platform::SystemProbeSnapshot()> refresh_probes{};
+    std::function<platform::SystemProbeSnapshot()> poll_mode_state{};
     std::function<std::vector<CpuWorkloadOps>(RunProfile, const std::vector<std::int32_t>&)> build_suite{};
     std::function<PersistReportResult(const std::string& report_dir, const BenchmarkReport& report)> persist_report{};
     std::shared_ptr<gpu::IGpuBackend> gpu_backend{};
@@ -61,6 +67,20 @@ struct PlatformHooks {
     std::string storage_temp_dir{};
     std::optional<std::uint64_t> stress_duration_ns_override{};
     std::optional<std::uint64_t> stress_sample_interval_ns_override{};
+    std::optional<platform::HostObservation> startup_host_observation{};
+    std::function<platform::HostObservation()> collect_post_init_host_observation{};
+    /// True only for the on-device process. Not a hardware-qualification flag.
+    bool host_profile_device_process{false};
+    /// `unknown`, `ns1`, or `ns2`. Build target or an explicit label, never a Program ID inference.
+    std::string console_generation{"unknown"};
+    /// Opt-in ladder seams. Empty callbacks use aligned_alloc, page touch, and free.
+    std::function<platform::AllocationBlock(std::uint64_t bytes, std::uint64_t alignment)>
+        allocation_allocate{};
+    std::function<void(void* ptr, std::uint64_t bytes)> allocation_release{};
+    std::function<platform::PageCheck(void* ptr, std::uint64_t bytes)> allocation_verify{};
+    std::vector<std::uint64_t> allocation_steps{};
+    platform::MemoryQueryFn memory_query{};
+    platform::AddressSpaceWalkConfig address_space_walk{};
 };
 
 struct RunConfig {
@@ -69,18 +89,28 @@ struct RunConfig {
     std::string report_dir{};
     std::string run_id_override{};
     bool persist_to_disk{true};
+    /// Set only for an explicit opt-in. This is the ladder ceiling, not one allocation.
+    /// The read-only scan leaves it empty.
+    std::optional<std::uint64_t> host_allocation_bytes{};
+    std::uint64_t host_allocation_alignment{platform::kHostAllocationDefaultAlignment};
 };
 
 /// Returns default live PlatformHooks for the active target (NS2 SVCs/armGetSystemTick vs host steady_clock).
 [[nodiscard]] PlatformHooks default_platform_hooks();
 
-/// Extracts permitted core IDs from SystemProbeSnapshot::allowed_core_mask (or host concurrency fallback when unavailable).
+/// Extracts permitted core IDs from SystemProbeSnapshot::allowed_core_mask (returns empty when unavailable).
 [[nodiscard]] std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSnapshot& snap);
 
-/// Returns allocatable memory: allocator free space when available, else system total minus used.
-/// Returns nullopt when neither probe is available.
+/// Computes conservative safe available memory bytes before allocation (nullopt if no memory probe is ok).
+/// Distinguishes process remaining, allocator free, largest free block, and heap override fallback.
 [[nodiscard]] std::optional<std::uint64_t> compute_available_memory_bytes(
     const platform::SystemProbeSnapshot& snap);
+
+/// Suite-aware available memory ceiling: CPU/Memory use CPU heap allocator headroom when available
+/// (because libounce pre-maps heap override into UsedMemorySize), while GPU uses unmapped process headroom.
+[[nodiscard]] std::optional<std::uint64_t> compute_available_memory_bytes_for_suite(
+    const platform::SystemProbeSnapshot& snap,
+    std::string_view suite);
 
 /// UI-independent asynchronous benchmark runner with atomic cancellation and slice-freeze isolation.
 class BenchmarkRunner {

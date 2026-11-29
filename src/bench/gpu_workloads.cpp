@@ -15,6 +15,36 @@ namespace {
 
 using namespace kaibench::gpu;
 
+template <typename ExecT>
+void assign_optional_gfx_slice_fields(ExecT& exec,
+                                      const std::optional<std::uint64_t>& cpu_rec_med,
+                                      const std::optional<std::uint64_t>& cpu_qsub_med,
+                                      std::uint32_t msaa) {
+    if constexpr (requires(ExecT e) { e.cpu_record_ns; }) {
+        exec.cpu_record_ns = cpu_rec_med;
+    }
+    if constexpr (requires(ExecT e) { e.cpu_queue_submit_ns; }) {
+        exec.cpu_queue_submit_ns = cpu_qsub_med;
+    }
+    if constexpr (requires(ExecT e) { e.sample_count_msaa; }) {
+        exec.sample_count_msaa = msaa;
+    }
+}
+
+template <typename MetaT>
+void assign_optional_fps_basis(MetaT& meta, const char* basis) {
+    if constexpr (requires(MetaT m) { m.fps_basis; }) {
+        meta.fps_basis = basis;
+    }
+}
+
+template <typename MetaT>
+void append_optional_fps_basis(std::string& key, const MetaT& meta) {
+    if constexpr (requires(MetaT m) { m.fps_basis; }) {
+        key += "|" + meta.fps_basis;
+    }
+}
+
 StructuredError to_structured_error(const VulkanErrorRecord& vk_err, const std::string& fallback_ctx) {
     return StructuredError{
         vk_err.domain.empty() ? "vulkan" : vk_err.domain,
@@ -81,6 +111,21 @@ std::vector<GfxProbePoint> build_gfx_probe_points(GpuGraphicsWorkloadKind kind,
                                                   std::uint32_t w,
                                                   std::uint32_t h,
                                                   std::uint32_t batch_count) {
+    std::vector<GfxProbePoint> pts;
+    if (w < 6U || h < 6U) {
+        return {{0U, 0U}};
+    }
+    // Exterior/corner background pixels + 4x4 interior grid across the full frame
+    pts.push_back({2U, 2U});
+    pts.push_back({w - 3U, h - 3U});
+    for (std::uint32_t gy = 1U; gy <= 4U; ++gy) {
+        const std::uint32_t py = (h * gy) / 5U;
+        for (std::uint32_t gx = 1U; gx <= 4U; ++gx) {
+            const std::uint32_t px = (w * gx) / 5U;
+            pts.push_back({px, py});
+        }
+    }
+
     if (kind == GpuGraphicsWorkloadKind::TechnicalPbr) {
         const std::uint32_t cols = (batch_count <= 4U) ? 2U : 4U;
         constexpr std::uint32_t kRows = 2U;
@@ -95,29 +140,40 @@ std::vector<GfxProbePoint> build_gfx_probe_points(GpuGraphicsWorkloadKind kind,
                 std::clamp((ndc_y * 0.5f + 0.5f) * static_cast<float>(h), 0.0f, static_cast<float>(h - 1U)));
             return GfxProbePoint{px, py};
         };
-        return {
-            {2U, 2U},
-            cell_center(0U, 0U),
-            cell_center(cols - 1U, 0U),
-            cell_center(0U, kRows - 1U),
-            cell_center(cols - 1U, kRows - 1U),
-        };
+        for (std::uint32_t r = 0U; r < kRows; ++r) {
+            for (std::uint32_t c = 0U; c < cols; ++c) {
+                pts.push_back(cell_center(c, r));
+            }
+        }
+        return pts;
     }
     if (kind == GpuGraphicsWorkloadKind::DrawSubmission) {
-        return {
-            {2U, 2U},
-            {w / 4U, h / 4U},
-            {w / 2U, h / 2U},
-            {(w * 3U) / 4U, (h * 3U) / 4U},
+        const std::uint32_t draws = (batch_count == 0U) ? 1U : batch_count;
+        const std::uint32_t cols = (draws <= 1000U) ? 40U : 50U;
+        const std::uint32_t rows = (draws <= 1000U) ? 25U : 40U;
+        auto cell_point = [w, h, cols, rows](std::uint32_t c, std::uint32_t r, float inset) {
+            const float cell_w = 1.80f / static_cast<float>(cols);
+            const float cell_h = 1.80f / static_cast<float>(rows);
+            const float ndc_x = -0.90f + (static_cast<float>(c) + inset) * cell_w;
+            const float ndc_y = -0.90f + (static_cast<float>(r) + inset) * cell_h;
+            const auto px = static_cast<std::uint32_t>(
+                std::clamp((ndc_x * 0.5f + 0.5f) * static_cast<float>(w), 0.0f, static_cast<float>(w - 1U)));
+            const auto py = static_cast<std::uint32_t>(
+                std::clamp((ndc_y * 0.5f + 0.5f) * static_cast<float>(h), 0.0f, static_cast<float>(h - 1U)));
+            return GfxProbePoint{px, py};
         };
+        pts.push_back(cell_point(0U, 0U, 0.45f));
+        pts.push_back(cell_point(cols / 2U, rows / 2U, 0.45f));
+        pts.push_back(cell_point(cols - 1U, rows - 1U, 0.45f));
+        pts.push_back(cell_point(cols / 4U, rows / 4U, 0.45f));
+        pts.push_back(cell_point((cols * 3U) / 4U, (rows * 3U) / 4U, 0.45f));
+        return pts;
     }
-    return {
-        {2U, 2U},
-        {w / 4U, h / 4U},
-        {w / 2U, h / 2U},
-        {(w * 3U) / 4U, h / 4U},
-        {w / 2U, (h * 3U) / 4U},
-    };
+    pts.push_back({w / 4U, h / 4U});
+    pts.push_back({w / 2U, h / 2U});
+    pts.push_back({(w * 3U) / 4U, h / 4U});
+    pts.push_back({w / 2U, (h * 3U) / 4U});
+    return pts;
 }
 
 struct GfxPreparedState : PreparedWorkload {
@@ -220,12 +276,34 @@ SliceExecution run_gpu_graphics_slice(PreparedWorkload& base,
     }
 
     const bool is_cpu_sub = (st.params.kind == GpuGraphicsWorkloadKind::DrawSubmission);
+    if (!is_cpu_sub && gres.timing_method == "cpu_submission") {
+        return SliceExecution{
+            false,
+            0ULL,
+            "",
+            "Invalid timing method 'cpu_submission' reported for GPU execution workload",
+            std::nullopt,
+            gres.timing_method,
+            StructuredError{
+                "vulkan",
+                "INVALID_TIMING_METHOD",
+                "Non-submission graphics workload must use vk_timestamp or wall_clock_fence",
+                st.params.test_id,
+            },
+            false,
+            false,
+        };
+    }
     const std::uint64_t measured_ns =
         is_cpu_sub ? gres.total_cpu_submit_ns : gres.total_gpu_ns;
     const std::string timing_method =
         is_cpu_sub ? "cpu_submission" : gres.timing_method;
     const std::optional<std::uint64_t> cpu_sub_med =
         compute_percentile_u64(gres.frame_cpu_submit_ns, 50.0);
+    const std::optional<std::uint64_t> cpu_rec_med =
+        compute_percentile_u64(gres.frame_cpu_record_ns, 50.0);
+    const std::optional<std::uint64_t> cpu_qsub_med =
+        compute_percentile_u64(gres.frame_cpu_queue_submit_ns, 50.0);
 
     SliceExecution exec{};
     exec.ok = true;
@@ -237,6 +315,7 @@ SliceExecution run_gpu_graphics_slice(PreparedWorkload& base,
     exec.frame_durations_ns = gres.frame_gpu_ns;
     exec.color_format = gres.color_format;
     exec.depth_format = gres.depth_format;
+    assign_optional_gfx_slice_fields(exec, cpu_rec_med, cpu_qsub_med, gres.sample_count_msaa);
     return exec;
 }
 
@@ -421,7 +500,7 @@ CpuWorkloadOps make_graphics_workload(GpuGraphicsWorkloadKind kind,
             break;
         case GpuGraphicsWorkloadKind::DrawSubmission:
             test_id = "gpu.graphics.draw_submission";
-            display_name = "GPU Draw Submission (CPU)";
+            display_name = "CPU Draw Record & Submit";
             precision = "rgba8_unorm";
             workload_mode = "offscreen_draw_submission";
             unit = "KDraws/s";
@@ -450,6 +529,10 @@ CpuWorkloadOps make_graphics_workload(GpuGraphicsWorkloadKind kind,
     meta.presentation_mode = "offscreen_only";
     meta.vertex_shader_sha256 = std::string(vert_sha);
     meta.fragment_shader_sha256 = std::string(frag_sha);
+    assign_optional_fps_basis(
+        meta,
+        (kind == GpuGraphicsWorkloadKind::DrawSubmission) ? "not_applicable"
+                                                          : "offscreen_gpu_execution");
 
     CpuWorkloadOps op{};
     op.spec = WorkloadSpec{
@@ -736,7 +819,15 @@ CpuWorkloadOps make_fp32_workload(RunProfile profile, std::shared_ptr<IGpuComput
         }
         const auto* in_f = reinterpret_cast<const float*>(st.input_bytes.data());
         const auto* out_f = reinterpret_cast<const float*>(st.last_output_bytes.data());
-        // Deterministic spot + full stride check outside timed window
+
+        // Precompute exact reference outputs for the 64 distinct deterministic inputs, then verify 100% of elements.
+        std::array<float, 64U> ref_in{};
+        std::array<float, 64U> ref_out{};
+        for (std::uint32_t k = 0U; k < 64U; ++k) {
+            ref_in[k] = static_cast<float>(k) * 0.03125f;
+            ref_out[k] = reference_fma_fp32_element(ref_in[k], iterations, kScale, kBias);
+        }
+
         double max_abs_err = 0.0;
         std::size_t worst_idx = 0U;
         for (std::uint32_t i = 0U; i < elements; ++i) {
@@ -745,13 +836,14 @@ CpuWorkloadOps make_fp32_workload(RunProfile profile, std::shared_ptr<IGpuComput
                 return ValidationReport{true, false, "finite", "non-finite",
                                         "Non-finite FP32 output at index " + std::to_string(i)};
             }
-            if ((i < 64U) || ((i & 255U) == 0U) || (i + 1U == elements)) {
-                const float exp_v = reference_fma_fp32_element(in_f[i], iterations, kScale, kBias);
-                const double err = std::abs(static_cast<double>(out_v) - static_cast<double>(exp_v));
-                if (err > max_abs_err) {
-                    max_abs_err = err;
-                    worst_idx = i;
-                }
+            const std::uint32_t slot = i % 64U;
+            const float exp_v = (in_f[i] == ref_in[slot])
+                                    ? ref_out[slot]
+                                    : reference_fma_fp32_element(in_f[i], iterations, kScale, kBias);
+            const double err = std::abs(static_cast<double>(out_v) - static_cast<double>(exp_v));
+            if (err > max_abs_err) {
+                max_abs_err = err;
+                worst_idx = i;
             }
         }
         const bool ok = max_abs_err <= 1e-3;
@@ -760,7 +852,7 @@ CpuWorkloadOps make_fp32_workload(RunProfile profile, std::shared_ptr<IGpuComput
             ok,
             format_fp_value(reference_fma_fp32_element(in_f[worst_idx], iterations, kScale, kBias)),
             format_fp_value(out_f[worst_idx]),
-            ok ? ("FP32 FMA verified (max_err=" + format_fp_value(max_abs_err) + ")")
+            ok ? ("FP32 FMA verified 100% (max_err=" + format_fp_value(max_abs_err) + ")")
                : ("FP32 FMA mismatch at idx=" + std::to_string(worst_idx) +
                   " err=" + format_fp_value(max_abs_err)),
         };
@@ -865,6 +957,16 @@ CpuWorkloadOps make_fp16_workload(RunProfile profile, std::shared_ptr<IGpuComput
         }
         const auto* in_h = reinterpret_cast<const std::uint16_t*>(st.input_bytes.data());
         const auto* out_h = reinterpret_cast<const std::uint16_t*>(st.last_output_bytes.data());
+
+        // Precompute exact reference outputs for the 32 distinct deterministic inputs, then verify 100% of elements.
+        std::array<std::uint16_t, 32U> ref_in{};
+        std::array<float, 32U> ref_out{};
+        for (std::uint32_t k = 0U; k < 32U; ++k) {
+            ref_in[k] = float32_to_fp16_bits(static_cast<float>(k) * 0.0625f);
+            ref_out[k] = reference_fma_fp16_element(
+                fp16_bits_to_float32(ref_in[k]), iterations, kScale, kBias);
+        }
+
         double max_abs_err = 0.0;
         std::size_t worst_idx = 0U;
         for (std::uint32_t i = 0U; i < elements; ++i) {
@@ -873,24 +975,25 @@ CpuWorkloadOps make_fp16_workload(RunProfile profile, std::shared_ptr<IGpuComput
                 return ValidationReport{true, false, "finite", "non-finite",
                                         "Non-finite FP16 output at index " + std::to_string(i)};
             }
-            if ((i < 64U) || ((i & 511U) == 0U) || (i + 1U == elements)) {
-                const float in_v = fp16_bits_to_float32(in_h[i]);
-                const float exp_v = reference_fma_fp16_element(in_v, iterations, kScale, kBias);
-                const double err = std::abs(static_cast<double>(out_v) - static_cast<double>(exp_v));
-                if (err > max_abs_err) {
-                    max_abs_err = err;
-                    worst_idx = i;
-                }
+            const std::uint32_t slot = i % 32U;
+            const float exp_v = (in_h[i] == ref_in[slot])
+                                    ? ref_out[slot]
+                                    : reference_fma_fp16_element(
+                                          fp16_bits_to_float32(in_h[i]), iterations, kScale, kBias);
+            const double err = std::abs(static_cast<double>(out_v) - static_cast<double>(exp_v));
+            if (err > max_abs_err) {
+                max_abs_err = err;
+                worst_idx = i;
             }
         }
-        const bool ok = max_abs_err <= 0.05;
+        const bool ok = max_abs_err <= 0.005;
         return ValidationReport{
             true,
             ok,
             format_fp_value(reference_fma_fp16_element(
                 fp16_bits_to_float32(in_h[worst_idx]), iterations, kScale, kBias)),
             format_fp_value(fp16_bits_to_float32(out_h[worst_idx])),
-            ok ? ("FP16 FMA verified (max_err=" + format_fp_value(max_abs_err) + ")")
+            ok ? ("FP16 FMA verified 100% (max_err=" + format_fp_value(max_abs_err) + ")")
                : ("FP16 FMA mismatch at idx=" + std::to_string(worst_idx) +
                   " err=" + format_fp_value(max_abs_err)),
         };
@@ -1191,11 +1294,30 @@ void reference_graphics_pixel(GpuGraphicsWorkloadKind kind,
                 set_clear_pixel(out_rgba);
                 return;
             }
+            const float in_px = ndc_x / 0.85f;
+            const std::uint32_t inst_count = std::max(batch_count, 1U);
+            const float denom = static_cast<float>(std::max(inst_count, 2U) - 1U);
+            float best_z = 2.0f;
+            float best_layer_t = 0.0f;
+            for (std::uint32_t inst = 0U; inst < inst_count; ++inst) {
+                const float layer_t = static_cast<float>(inst) / denom;
+                // Wave amplitude is 0.04; once 0.15 + 0.70*layer_t - 0.04 > best_z, no later instance can win.
+                if (0.15f + 0.70f * layer_t - 0.04f > best_z) {
+                    break;
+                }
+                const float wave =
+                    0.04f * std::sin(in_px * 6.2831853f + static_cast<float>(inst) * 0.37f);
+                const float z = std::clamp(0.15f + 0.70f * layer_t + wave, 0.05f, 0.95f);
+                if (z < best_z) {
+                    best_z = z;
+                    best_layer_t = layer_t;
+                }
+            }
             const float gu = (ndc_x + 0.85f) / 1.70f;
             const float gv = (ndc_y + 0.85f) / 1.70f;
             out_rgba[0] = float_to_unorm8(0.20f + 0.60f * gu);
             out_rgba[1] = float_to_unorm8(0.20f + 0.60f * gv);
-            out_rgba[2] = float_to_unorm8(0.80f);
+            out_rgba[2] = float_to_unorm8(0.25f + 0.55f * (1.0f - best_layer_t));
             out_rgba[3] = 255U;
             return;
         }
@@ -1306,12 +1428,48 @@ void render_reference_graphics_frame(GpuGraphicsWorkloadKind kind,
                                      std::uint32_t batch_count,
                                      std::vector<std::uint8_t>& out_rgba) {
     out_rgba.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U);
-    // Fill clear color fast, then render exact probe points (or full frame for small buffers)
-    for (std::size_t i = 0U; i + 3U < out_rgba.size(); i += 4U) {
-        out_rgba[i + 0U] = 16U;
-        out_rgba[i + 1U] = 17U;
-        out_rgba[i + 2U] = 20U;
-        out_rgba[i + 3U] = 255U;
+    if (width == 0U || height == 0U) {
+        return;
+    }
+    if (kind == GpuGraphicsWorkloadKind::GeometryThroughput) {
+        // Depth/winning layer only depends on px; cache per-x blue channel for fast host test rendering.
+        std::vector<std::uint8_t> row_b(width, 20U);
+        std::vector<std::uint8_t> row_r(width, 16U);
+        std::vector<bool> inside_x(width, false);
+        for (std::uint32_t x = 0U; x < width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+            const float ndc_x = u * 2.0f - 1.0f;
+            if (std::abs(ndc_x) <= 0.85f) {
+                inside_x[x] = true;
+                std::uint8_t px_rgba[4]{};
+                reference_graphics_pixel(kind, width, height, batch_count, x, height / 2U, px_rgba);
+                row_r[x] = px_rgba[0];
+                row_b[x] = px_rgba[2];
+            }
+        }
+        for (std::uint32_t y = 0U; y < height; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+            const float ndc_y = v * 2.0f - 1.0f;
+            const bool in_y = std::abs(ndc_y) <= 0.85f;
+            const std::uint8_t g_val =
+                in_y ? float_to_unorm8(0.20f + 0.60f * ((ndc_y + 0.85f) / 1.70f)) : 17U;
+            for (std::uint32_t x = 0U; x < width; ++x) {
+                const std::size_t off =
+                    (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + x) * 4U;
+                if (in_y && inside_x[x]) {
+                    out_rgba[off + 0U] = row_r[x];
+                    out_rgba[off + 1U] = g_val;
+                    out_rgba[off + 2U] = row_b[x];
+                    out_rgba[off + 3U] = 255U;
+                } else {
+                    out_rgba[off + 0U] = 16U;
+                    out_rgba[off + 1U] = 17U;
+                    out_rgba[off + 2U] = 20U;
+                    out_rgba[off + 3U] = 255U;
+                }
+            }
+        }
+        return;
     }
     for (std::uint32_t y = 0U; y < height; ++y) {
         for (std::uint32_t x = 0U; x < width; ++x) {
@@ -1335,7 +1493,20 @@ std::string comparability_group_key(const WorkloadResult& r) {
                       r.backend + "|" +
                       r.timing_method + "|" +
                       run_profile_id(r.profile) + "|" +
-                      thread_scope;
+                      thread_scope + "|" +
+                      r.metrics.unit + "|" +
+                      r.metrics.work_unit;
+    if (r.graphics_meta.has_value()) {
+        const auto& g = *r.graphics_meta;
+        key += "|" + std::to_string(g.width) + "x" + std::to_string(g.height) +
+               "|msaa:" + std::to_string(g.sample_count_msaa) +
+               "|" + g.color_format +
+               "|" + g.depth_format +
+               "|" + g.presentation_mode +
+               "|" + g.vertex_shader_sha256 +
+               "|" + g.fragment_shader_sha256;
+        append_optional_fps_basis(key, g);
+    }
     if (r.storage_meta.has_value()) {
         const auto& sm = *r.storage_meta;
         key += "|io=" + sm.io_path +

@@ -1,0 +1,1399 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kaibench.local/schemas/report-v1.schema.json",
+  "title": "KaiBench Report v1.0",
+  "description": "Formal JSON Schema Draft 2020-12 contract for KaiBench v1.0 benchmark and diagnostic reports. Backward-compatible with existing v1.0 fixtures and serialized reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "suite",
+    "profile",
+    "status",
+    "created_at_utc",
+    "created_at_epoch_s",
+    "started_at_ns",
+    "finished_at_ns",
+    "build_info",
+    "environment",
+    "launch_context",
+    "probes",
+    "results",
+    "inferences",
+    "errors"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "suite": {
+      "type": "string",
+      "enum": ["cpu", "memory", "gpu", "storage", "storage_sweep", "stress", "host_profile", "full"]
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["quick", "standard"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["completed", "partial", "cancelled", "failed"]
+    },
+    "created_at_utc": {
+      "type": "string",
+      "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "created_at_epoch_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "started_at_ns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "finished_at_ns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "build_info": {
+      "$ref": "#/$defs/BuildInfo"
+    },
+    "environment": {
+      "$ref": "#/$defs/EnvironmentInfo"
+    },
+    "launch_context": {
+      "$ref": "#/$defs/LaunchContext"
+    },
+    "probes": {
+      "$ref": "#/$defs/SystemProbes"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WorkloadResult"
+      }
+    },
+    "inferences": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CacheTransitionInference"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StructuredError"
+      }
+    },
+    "host_profile": {
+      "description": "Optional read-only host resource profile. Omitted on benchmark-only reports. A satisfied profile is not an application compatibility claim.",
+      "anyOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/HostProfile" }
+      ]
+    }
+  },
+  "$defs": {
+    "StructuredError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "code", "reason", "context"],
+      "properties": {
+        "domain": { "type": "string", "minLength": 1 },
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "context": { "type": "string" }
+      }
+    },
+    "VulkanErrorRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "vk_result", "code", "reason", "context"],
+      "properties": {
+        "domain": { "type": "string", "minLength": 1 },
+        "vk_result": { "type": "integer" },
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "context": { "type": "string" }
+      }
+    },
+    "BuildInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_name",
+        "app_version",
+        "target",
+        "compiler",
+        "cxx_standard",
+        "isa_flags",
+        "optimization_flags",
+        "workload_catalog_version",
+        "zstd_version",
+        "shader_compiler",
+        "shader_flags",
+        "shader_catalog_digest"
+      ],
+      "properties": {
+        "app_name": { "type": "string" },
+        "app_version": { "type": "string" },
+        "target": { "type": "string" },
+        "compiler": { "type": "string" },
+        "cxx_standard": { "type": "string" },
+        "isa_flags": { "type": "string" },
+        "optimization_flags": { "type": "string" },
+        "workload_catalog_version": { "type": "string" },
+        "zstd_version": { "type": "string" },
+        "shader_compiler": { "type": "string" },
+        "shader_flags": { "type": "string" },
+        "shader_catalog_digest": { "type": "string" },
+        "libounce_version": { "type": "string" },
+        "ouncevk_version": { "type": "string" }
+      }
+    },
+    "EnvironmentInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_mode",
+        "performance_mode",
+        "hos_version",
+        "firmware_version",
+        "allowed_core_mask",
+        "permitted_cores",
+        "environment_changed",
+        "environment_change_notes"
+      ],
+      "properties": {
+        "operation_mode": {
+          "type": "string",
+          "enum": ["handheld", "docked", "unknown"]
+        },
+        "performance_mode": {
+          "type": "string",
+          "enum": ["normal", "boost", "unknown"]
+        },
+        "hos_version": { "type": ["string", "null"] },
+        "firmware_version": { "type": ["string", "null"] },
+        "allowed_core_mask": { "type": ["string", "null"] },
+        "permitted_cores": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "performance_config": { "type": ["integer", "null"], "minimum": 0 },
+        "environment_changed": { "type": "boolean" },
+        "environment_change_notes": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "if": {
+        "properties": {
+          "environment_changed": { "const": true }
+        }
+      },
+      "then": {
+        "properties": {
+          "environment_change_notes": { "minItems": 1 }
+        }
+      }
+    },
+    "LaunchContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "program_id",
+        "hos_is_kaihen",
+        "hos_is_atmosphere",
+        "loader_info",
+        "evidence"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["ns2_native", "ns1_compat", "unknown"]
+        },
+        "program_id": {
+          "type": ["string", "null"],
+          "pattern": "^0x[0-9A-Fa-f]{16}$"
+        },
+        "hos_is_kaihen": { "type": "boolean" },
+        "hos_is_atmosphere": { "type": "boolean" },
+        "loader_info": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "program_id_classification": { "type": "string" },
+        "hardware_limits_inferred_from_program_id": { "type": "boolean" },
+        "kaihen_hen": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["hen_process_id", "protocol_version", "initialization_result"],
+          "properties": {
+            "hen_process_id": { "type": "integer", "minimum": 0 },
+            "protocol_version": { "type": "integer", "minimum": 0 },
+            "initialization_result": { "type": "integer", "minimum": 0 },
+            "build_identity": { "type": ["string", "null"] },
+            "protocol_identifies_build": { "type": "boolean" }
+          }
+        },
+        "runtime_policy": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "ProbeStatus": {
+      "type": "string",
+      "enum": ["OK", "UNAVAILABLE", "UNSUPPORTED", "FAILED"]
+    },
+    "ProbeUint64": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "status", "source", "raw_result", "error"],
+      "properties": {
+        "value": { "type": ["integer", "null"], "minimum": 0 },
+        "unit": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "source": { "type": "string" },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "OK" } }
+      },
+      "then": {
+        "properties": {
+          "value": { "type": "integer", "minimum": 0 },
+          "error": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "type": "null" }
+        }
+      }
+    },
+    "ProbeUint32": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "status", "source", "raw_result", "error"],
+      "properties": {
+        "value": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295 },
+        "unit": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "source": { "type": "string" },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "OK" } }
+      },
+      "then": {
+        "properties": {
+          "value": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          "error": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "type": "null" }
+        }
+      }
+    },
+    "ProbeInt32": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "status", "source", "raw_result", "error"],
+      "properties": {
+        "value": { "type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647 },
+        "unit": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "source": { "type": "string" },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "OK" } }
+      },
+      "then": {
+        "properties": {
+          "value": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+          "error": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "type": "null" }
+        }
+      }
+    },
+    "ProbeBool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "status", "source", "raw_result", "error"],
+      "properties": {
+        "value": { "type": ["boolean", "null"] },
+        "unit": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "source": { "type": "string" },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "OK" } }
+      },
+      "then": {
+        "properties": {
+          "value": { "type": "boolean" },
+          "error": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "type": "null" }
+        }
+      }
+    },
+    "ProbeString": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "status", "source", "raw_result", "error"],
+      "properties": {
+        "value": { "type": ["string", "null"] },
+        "unit": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "source": { "type": "string" },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "OK" } }
+      },
+      "then": {
+        "properties": {
+          "value": { "type": "string" },
+          "error": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "type": "null" }
+        }
+      }
+    },
+    "VulkanCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "init_result",
+        "fatal_error",
+        "instance_api_version",
+        "device_count",
+        "device_api_version",
+        "driver_version",
+        "vendor_id",
+        "device_id",
+        "device_type",
+        "device_name",
+        "driver_id",
+        "driver_name",
+        "driver_info",
+        "conformance_version",
+        "is_unified_memory",
+        "memory_budget_ext_supported",
+        "selected_compute_queue_family",
+        "timestamp_valid_bits",
+        "timestamp_period_ns",
+        "timestamps_supported",
+        "recommended_timing_method",
+        "selected_graphics_queue_family",
+        "graphics_timestamp_valid_bits",
+        "graphics_timestamps_supported",
+        "graphics_recommended_timing_method",
+        "features",
+        "ray_tracing",
+        "memory_heaps",
+        "queue_families",
+        "extensions_count",
+        "sub_errors"
+      ],
+      "properties": {
+        "available": { "type": "boolean" },
+        "init_result": { "type": "integer" },
+        "fatal_error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/VulkanErrorRecord" }
+          ]
+        },
+        "instance_api_version": { "type": "integer", "minimum": 0 },
+        "device_count": { "type": "integer", "minimum": 0 },
+        "device_api_version": { "type": "integer", "minimum": 0 },
+        "driver_version": { "type": "integer", "minimum": 0 },
+        "vendor_id": { "type": "integer", "minimum": 0 },
+        "device_id": { "type": "integer", "minimum": 0 },
+        "device_type": {
+          "type": "string",
+          "enum": ["other", "integrated_gpu", "discrete_gpu", "virtual_gpu", "cpu", "unknown"]
+        },
+        "device_name": { "type": "string" },
+        "driver_id": { "type": "integer", "minimum": 0 },
+        "driver_name": { "type": "string" },
+        "driver_info": { "type": "string" },
+        "conformance_version": { "type": "string" },
+        "is_unified_memory": { "type": "boolean" },
+        "memory_budget_ext_supported": { "type": "boolean" },
+        "selected_compute_queue_family": { "type": ["integer", "null"], "minimum": 0 },
+        "timestamp_valid_bits": { "type": "integer", "minimum": 0 },
+        "timestamp_period_ns": { "type": "number", "minimum": 0 },
+        "timestamps_supported": { "type": "boolean" },
+        "recommended_timing_method": {
+          "type": "string",
+          "enum": ["vk_timestamp", "wall_clock_fence"]
+        },
+        "selected_graphics_queue_family": { "type": ["integer", "null"], "minimum": 0 },
+        "graphics_timestamp_valid_bits": { "type": "integer", "minimum": 0 },
+        "graphics_timestamps_supported": { "type": "boolean" },
+        "graphics_recommended_timing_method": {
+          "type": "string",
+          "enum": ["vk_timestamp", "wall_clock_fence"]
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shader_float64",
+            "shader_int64",
+            "shader_int16",
+            "shader_float16",
+            "storage_buffer_16bit_access",
+            "uniform_and_storage_buffer_16bit_access",
+            "subgroup_size_control"
+          ],
+          "properties": {
+            "shader_float64": { "type": "boolean" },
+            "shader_int64": { "type": "boolean" },
+            "shader_int16": { "type": "boolean" },
+            "shader_float16": { "type": "boolean" },
+            "storage_buffer_16bit_access": { "type": "boolean" },
+            "uniform_and_storage_buffer_16bit_access": { "type": "boolean" },
+            "subgroup_size_control": { "type": "boolean" }
+          }
+        },
+        "ray_tracing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "acceleration_structure_ext",
+            "ray_tracing_pipeline_ext",
+            "ray_query_ext",
+            "acceleration_structure_supported",
+            "ray_tracing_pipeline_supported",
+            "ray_query_supported"
+          ],
+          "properties": {
+            "acceleration_structure_ext": { "type": "boolean" },
+            "ray_tracing_pipeline_ext": { "type": "boolean" },
+            "ray_query_ext": { "type": "boolean" },
+            "acceleration_structure_supported": { "type": "boolean" },
+            "ray_tracing_pipeline_supported": { "type": "boolean" },
+            "ray_query_supported": { "type": "boolean" }
+          }
+        },
+        "memory_heaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "heap_index",
+              "flags",
+              "is_device_local",
+              "capacity_bytes",
+              "budget_bytes",
+              "usage_bytes"
+            ],
+            "properties": {
+              "heap_index": { "type": "integer", "minimum": 0 },
+              "flags": { "type": "integer", "minimum": 0 },
+              "is_device_local": { "type": "boolean" },
+              "capacity_bytes": { "type": "integer", "minimum": 0 },
+              "budget_bytes": { "type": ["integer", "null"], "minimum": 0 },
+              "usage_bytes": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        },
+        "queue_families": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "family_index",
+              "queue_flags",
+              "queue_count",
+              "timestamp_valid_bits",
+              "supports_compute",
+              "supports_graphics",
+              "supports_transfer"
+            ],
+            "properties": {
+              "family_index": { "type": "integer", "minimum": 0 },
+              "queue_flags": { "type": "integer", "minimum": 0 },
+              "queue_count": { "type": "integer", "minimum": 0 },
+              "timestamp_valid_bits": { "type": "integer", "minimum": 0 },
+              "supports_compute": { "type": "boolean" },
+              "supports_graphics": { "type": "boolean" },
+              "supports_transfer": { "type": "boolean" }
+            }
+          }
+        },
+        "extensions_count": { "type": "integer", "minimum": 0 },
+        "sub_errors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VulkanErrorRecord" }
+        }
+      }
+    },
+    "SystemProbes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "program_id",
+        "is_application",
+        "firmware_version",
+        "total_memory_bytes",
+        "used_memory_bytes",
+        "total_non_system_memory_bytes",
+        "used_non_system_memory_bytes",
+        "address_space_size_bytes",
+        "heap_region_size_bytes",
+        "heap_override_size_bytes",
+        "allocator_total_bytes",
+        "allocator_free_bytes",
+        "resource_limit_memory_bytes",
+        "allowed_core_mask",
+        "observed_processor_id",
+        "tick_freq_hz",
+        "cpu_clock_hz",
+        "gpu_clock_hz",
+        "emc_clock_hz",
+        "soc_temp_mc",
+        "pcb_temp_mc",
+        "hos_version_raw",
+        "vulkan_available",
+        "vk_init_result",
+        "vk_device_count",
+        "vk_device_name",
+        "vulkan_capabilities"
+      ],
+      "properties": {
+        "program_id": { "$ref": "#/$defs/ProbeUint64" },
+        "is_application": { "$ref": "#/$defs/ProbeBool" },
+        "firmware_version": { "$ref": "#/$defs/ProbeString" },
+        "total_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "used_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "remaining_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "total_non_system_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "used_non_system_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "address_space_size_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "heap_region_size_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "heap_override_size_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_total_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_used_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_free_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_largest_free_block_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "resource_limit_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allowed_core_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "observed_processor_id": { "$ref": "#/$defs/ProbeUint32" },
+        "tick_freq_hz": { "$ref": "#/$defs/ProbeUint64" },
+        "cpu_clock_hz": { "$ref": "#/$defs/ProbeUint32" },
+        "gpu_clock_hz": { "$ref": "#/$defs/ProbeUint32" },
+        "emc_clock_hz": { "$ref": "#/$defs/ProbeUint32" },
+        "soc_temp_mc": { "$ref": "#/$defs/ProbeInt32" },
+        "pcb_temp_mc": { "$ref": "#/$defs/ProbeInt32" },
+        "sd_total_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "sd_free_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "hos_version_raw": { "type": "integer", "minimum": 0 },
+        "vulkan_available": { "type": "boolean" },
+        "vk_init_result": { "type": "integer" },
+        "vk_device_count": { "type": "integer", "minimum": 0 },
+        "vk_device_name": { "type": "string" },
+        "vulkan_capabilities": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/VulkanCapabilities" }
+          ]
+        },
+        "display_scaling": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        }
+      }
+    },
+    "WorkerAffinityObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worker_index",
+        "target_core",
+        "observed_core_before",
+        "observed_core_after",
+        "pin_requested",
+        "pin_succeeded",
+        "migrated"
+      ],
+      "properties": {
+        "worker_index": { "type": "integer", "minimum": 0 },
+        "target_core": { "type": ["integer", "null"], "minimum": 0 },
+        "observed_core_before": { "type": ["integer", "null"], "minimum": 0 },
+        "observed_core_after": { "type": ["integer", "null"], "minimum": 0 },
+        "pin_requested": { "type": "boolean" },
+        "pin_attempted": { "type": "boolean" },
+        "pin_succeeded": { "type": "boolean" },
+        "migrated": { "type": "boolean" },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      }
+    },
+    "AggregatedMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "median_value",
+        "mean_value",
+        "stddev_value",
+        "cv_percent",
+        "min_value",
+        "max_value",
+        "median_duration_ns",
+        "total_duration_ns",
+        "work_count",
+        "work_unit",
+        "warmup_count",
+        "sample_count"
+      ],
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": [
+            "ns",
+            "MiB/s",
+            "IOPS",
+            "files/s",
+            "GFLOP/s",
+            "GOPS",
+            "MTris/s",
+            "MPix/s",
+            "MTex/s",
+            "FPS",
+            "KDraws/s"
+          ]
+        },
+        "median_value": { "type": ["number", "null"] },
+        "mean_value": { "type": ["number", "null"] },
+        "stddev_value": { "type": ["number", "null"], "minimum": 0 },
+        "cv_percent": { "type": ["number", "null"], "minimum": 0 },
+        "min_value": { "type": ["number", "null"] },
+        "max_value": { "type": ["number", "null"] },
+        "median_duration_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "total_duration_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "work_count": { "type": ["integer", "null"], "minimum": 0 },
+        "work_unit": { "type": "string" },
+        "warmup_count": { "type": "integer", "minimum": 0 },
+        "sample_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SampleRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration_ns",
+        "value",
+        "observed_core_before",
+        "observed_core_after",
+        "raw_duration_ns",
+        "control_loop_ns",
+        "cpu_submit_ns",
+        "frame_durations_ns"
+      ],
+      "properties": {
+        "duration_ns": { "type": "integer", "minimum": 0 },
+        "value": { "type": ["number", "null"] },
+        "observed_core_before": { "type": ["integer", "null"], "minimum": 0 },
+        "observed_core_after": { "type": ["integer", "null"], "minimum": 0 },
+        "raw_duration_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "control_loop_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_submit_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_record_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_queue_submit_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "frame_durations_ns": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "worker_observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/WorkerAffinityObservation" }
+        }
+      }
+    },
+    "ValidationReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checked", "passed", "expected_digest", "actual_digest", "detail"],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "passed": { "type": "boolean" },
+        "expected_digest": { "type": "string" },
+        "actual_digest": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "AffinityReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pin_requested",
+        "pin_succeeded",
+        "target_cores",
+        "observed_cores",
+        "migrated",
+        "error"
+      ],
+      "properties": {
+        "pin_requested": { "type": "boolean" },
+        "pin_supported": { "type": "boolean" },
+        "pin_succeeded": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "target_cores": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "observed_cores": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "migrated": { "type": "boolean" },
+        "worker_observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/WorkerAffinityObservation" }
+        },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        }
+      }
+    },
+    "MemoryWorkloadMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "working_set_bytes",
+        "alignment_bytes",
+        "access_pattern",
+        "regime_hint",
+        "payload_bytes_per_sample",
+        "bus_traffic_bytes_per_sample",
+        "steps_per_sample",
+        "control_loop_ns",
+        "raw_median_batch_ns",
+        "net_median_batch_ns",
+        "min_timer_resolution_ns"
+      ],
+      "properties": {
+        "working_set_bytes": { "type": "integer", "minimum": 1 },
+        "alignment_bytes": { "type": "integer", "minimum": 1 },
+        "access_pattern": { "type": "string", "minLength": 1 },
+        "regime_hint": { "type": "string" },
+        "payload_bytes_per_sample": { "type": "integer", "minimum": 0 },
+        "bus_traffic_bytes_per_sample": { "type": "integer", "minimum": 0 },
+        "logical_rw_bytes_per_sample": { "type": ["integer", "null"], "minimum": 0 },
+        "traffic_accounting_model": { "type": "string" },
+        "steps_per_sample": { "type": "integer", "minimum": 0 },
+        "control_loop_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "raw_median_batch_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "net_median_batch_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "min_timer_resolution_ns": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "GraphicsWorkloadMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height",
+        "sample_count_msaa",
+        "color_format",
+        "depth_format",
+        "triangles_per_frame",
+        "draw_calls_per_frame",
+        "completed_frames",
+        "mean_fps",
+        "median_frame_ms",
+        "median_frame_ns",
+        "p95_frame_ns",
+        "p99_frame_ns",
+        "cpu_submit_median_ns",
+        "gpu_exec_median_ns",
+        "presentation_mode",
+        "vertex_shader_sha256",
+        "fragment_shader_sha256"
+      ],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "sample_count_msaa": { "type": "integer", "minimum": 1 },
+        "color_format": { "type": "string", "minLength": 1 },
+        "depth_format": { "type": "string", "minLength": 1 },
+        "triangles_per_frame": { "type": "integer", "minimum": 0 },
+        "draw_calls_per_frame": { "type": "integer", "minimum": 0 },
+        "completed_frames": { "type": "integer", "minimum": 0 },
+        "fps_basis": {
+          "type": "string",
+          "enum": ["offscreen_gpu_execution", "not_applicable", "onscreen_presented"]
+        },
+        "mean_fps": { "type": ["number", "null"] },
+        "presented_fps": { "type": ["number", "null"] },
+        "median_frame_ms": { "type": ["number", "null"] },
+        "median_frame_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "p95_frame_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "p99_frame_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_submit_median_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_record_median_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_queue_submit_median_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "gpu_exec_median_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "presentation_mode": { "type": "string", "minLength": 1 },
+        "vertex_shader_sha256": { "type": "string" },
+        "fragment_shader_sha256": { "type": "string" }
+      }
+    },
+    "WorkloadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "test_id",
+        "display_name",
+        "suite",
+        "workload_version",
+        "dataset_digest",
+        "resolution",
+        "precision",
+        "backend",
+        "timing_method",
+        "profile",
+        "workload_mode",
+        "thread_count",
+        "target_core",
+        "comparable",
+        "status",
+        "required_bytes",
+        "available_bytes",
+        "scaling_ratio",
+        "metrics",
+        "raw_samples",
+        "validation",
+        "affinity",
+        "error",
+        "memory_meta",
+        "graphics_meta"
+      ],
+      "properties": {
+        "test_id": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string" },
+        "suite": { "type": "string", "enum": ["cpu", "memory", "gpu", "storage", "stress"] },
+        "workload_version": { "type": "string", "minLength": 1 },
+        "dataset_digest": { "type": "string" },
+        "resolution": { "type": ["string", "null"] },
+        "precision": { "type": "string" },
+        "backend": { "type": "string" },
+        "timing_method": { "type": "string" },
+        "profile": { "type": "string", "enum": ["quick", "standard"] },
+        "workload_mode": { "type": "string" },
+        "thread_count": { "type": "integer", "minimum": 1 },
+        "target_core": { "type": ["integer", "null"], "minimum": 0 },
+        "comparable": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "COMPLETED",
+            "SKIPPED_INSUFFICIENT_MEMORY",
+            "SKIPPED_INSUFFICIENT_STORAGE",
+            "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
+            "UNSUPPORTED",
+            "FAILED",
+            "CANCELLED",
+            "THERMAL_ABORT",
+            "disabled_pending_live_display_lifecycle"
+          ]
+        },
+        "required_bytes": { "type": "integer", "minimum": 0 },
+        "available_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "scaling_ratio": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "metrics": { "$ref": "#/$defs/AggregatedMetrics" },
+        "raw_samples": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SampleRecord" }
+        },
+        "validation": { "$ref": "#/$defs/ValidationReport" },
+        "affinity": { "$ref": "#/$defs/AffinityReport" },
+        "error": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StructuredError" }
+          ]
+        },
+        "memory_meta": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/MemoryWorkloadMeta" }
+          ]
+        },
+        "graphics_meta": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/GraphicsWorkloadMeta" }
+          ]
+        },
+        "storage_meta": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StorageWorkloadMeta" }
+          ]
+        },
+        "stress_meta": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/StressWorkloadMeta" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "status": { "const": "COMPLETED" } }
+          },
+          "then": {
+            "properties": {
+              "error": { "type": "null" },
+              "metrics": {
+                "properties": {
+                  "median_value": { "type": "number" },
+                  "sample_count": { "type": "integer", "minimum": 1 }
+                }
+              },
+              "validation": {
+                "properties": {
+                  "checked": { "const": true },
+                  "passed": { "const": true }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "comparable": { "const": false },
+              "error": { "$ref": "#/$defs/StructuredError" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "SKIPPED_INSUFFICIENT_MEMORY",
+                  "SKIPPED_INSUFFICIENT_STORAGE",
+                  "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
+                  "UNSUPPORTED",
+                  "disabled_pending_live_display_lifecycle"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "raw_samples": { "maxItems": 0 },
+              "metrics": {
+                "properties": {
+                  "median_value": { "type": "null" },
+                  "sample_count": { "const": 0 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CacheTransitionInference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "from_working_set_bytes",
+        "to_working_set_bytes",
+        "from_latency_ns",
+        "to_latency_ns",
+        "jump_ratio",
+        "summary"
+      ],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "from_working_set_bytes": { "type": "integer", "minimum": 1 },
+        "to_working_set_bytes": { "type": "integer", "minimum": 1 },
+        "from_latency_ns": { "type": "number", "exclusiveMinimum": 0 },
+        "to_latency_ns": { "type": "number", "exclusiveMinimum": 0 },
+        "jump_ratio": { "type": "number", "exclusiveMinimum": 0 },
+        "summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "StorageWorkloadMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "io_path",
+        "fsync",
+        "presized",
+        "block_size_bytes",
+        "dataset_bytes",
+        "required_storage_bytes",
+        "available_storage_bytes",
+        "throughput_mib_s"
+      ],
+      "properties": {
+        "io_path": { "type": "string", "minLength": 1 },
+        "fsync": { "type": "boolean" },
+        "presized": { "type": "boolean" },
+        "block_size_bytes": { "type": "integer", "minimum": 0 },
+        "dataset_bytes": { "type": "integer", "minimum": 0 },
+        "required_storage_bytes": { "type": "integer", "minimum": 0 },
+        "available_storage_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "throughput_mib_s": { "type": ["number", "null"] }
+      }
+    },
+    "StressTelemetryPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elapsed_ms",
+        "throughput_value",
+        "soc_temp_mc",
+        "pcb_temp_mc",
+        "cpu_clock_hz",
+        "gpu_clock_hz",
+        "emc_clock_hz"
+      ],
+      "properties": {
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "throughput_value": { "type": ["number", "null"] },
+        "soc_temp_mc": { "type": ["integer", "null"] },
+        "pcb_temp_mc": { "type": ["integer", "null"] },
+        "cpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "gpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "emc_clock_hz": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "StressWorkloadMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preset_seconds",
+        "sample_interval_ms",
+        "thermal_sensor_monitored",
+        "initial_throughput",
+        "final_throughput",
+        "sustained_ratio",
+        "peak_soc_temp_mc",
+        "peak_pcb_temp_mc",
+        "min_cpu_clock_hz",
+        "max_cpu_clock_hz",
+        "min_gpu_clock_hz",
+        "max_gpu_clock_hz",
+        "time_series"
+      ],
+      "properties": {
+        "preset_seconds": { "type": "integer", "minimum": 1 },
+        "sample_interval_ms": { "type": "integer", "minimum": 0 },
+        "thermal_sensor_monitored": { "type": "boolean" },
+        "initial_throughput": { "type": ["number", "null"] },
+        "final_throughput": { "type": ["number", "null"] },
+        "sustained_ratio": { "type": ["number", "null"] },
+        "peak_soc_temp_mc": { "type": ["integer", "null"] },
+        "peak_pcb_temp_mc": { "type": ["integer", "null"] },
+        "min_cpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "max_cpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "min_gpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "max_gpu_clock_hz": { "type": ["integer", "null"], "minimum": 0 },
+        "time_series": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StressTelemetryPoint" }
+        }
+      }
+    },
+    "HostVirtualRegion": {
+      "description": "One kernel region after clipping the process memory map to its bounds. Measurements are virtual address space, not physical capacity and not mapping permission. probe_complete is false when the bounds or the walk did not cover the region.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "size", "status", "raw_result"],
+      "properties": {
+        "base": { "type": ["integer", "null"], "minimum": 0 },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_contiguous_unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "aligned_free_span_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_span_count": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_bytes": { "type": "integer", "minimum": 1 },
+        "margin_bytes": { "type": "integer", "minimum": 0 },
+        "probe_complete": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "raw_result": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "HostAddressSpace": {
+      "description": "One bounded svcQueryMemory traversal of the process address space. largest_contiguous_unmapped_bytes is virtual capacity, not a mapping that succeeded. A truncated or failed walk sets probe_complete false and must not be read as a complete measurement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_bytes",
+        "mapped_bytes",
+        "unmapped_bytes",
+        "largest_contiguous_unmapped_bytes",
+        "aligned_free_span_bytes",
+        "alignment_bytes",
+        "margin_bytes",
+        "status",
+        "raw_result"
+      ],
+      "properties": {
+        "total_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_contiguous_unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "aligned_free_span_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_span_count": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_bytes": { "type": "integer", "minimum": 1 },
+        "margin_bytes": { "type": "integer", "minimum": 0 },
+        "probe_complete": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/ProbeStatus" },
+        "raw_result": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "HostKernelLimit": {
+      "description": "Limit and current value of one LimitableResource. Unsupported when the resource-limit syscall is not hinted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit", "current"],
+      "properties": {
+        "limit": { "$ref": "#/$defs/ProbeUint64" },
+        "current": { "$ref": "#/$defs/ProbeUint64" }
+      }
+    },
+    "HostSnapshot": {
+      "description": "One guarded observation point. physical_memory_bytes is the process memory budget from InfoType_TotalMemorySize, not installed RAM. Allocator, address space, kernel limits, and the allocation test are separate observations.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "physical_memory_bytes",
+        "allocator_free_bytes",
+        "allocator_largest_free_block_bytes",
+        "stack",
+        "alias",
+        "heap",
+        "aslr",
+        "address_space"
+      ],
+      "properties": {
+        "physical_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "physical_memory_used_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "physical_memory_remaining_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "non_system_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "non_system_memory_used_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "heap_override_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_total_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_free_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_largest_free_block_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "stack": { "$ref": "#/$defs/HostVirtualRegion" },
+        "alias": { "$ref": "#/$defs/HostVirtualRegion" },
+        "heap": { "$ref": "#/$defs/HostVirtualRegion" },
+        "aslr": { "$ref": "#/$defs/HostVirtualRegion" },
+        "address_space": { "$ref": "#/$defs/HostAddressSpace" },
+        "kernel_resource_limit": { "$ref": "#/$defs/ProbeUint64" },
+        "kernel_resource_used": { "$ref": "#/$defs/ProbeUint64" },
+        "available_thread_count": { "$ref": "#/$defs/ProbeUint32" },
+        "core_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "core_count": { "$ref": "#/$defs/ProbeUint32" },
+        "preferred_core": { "$ref": "#/$defs/ProbeInt32" },
+        "affinity_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "priority_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "thread_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "event_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "transfer_memory_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "session_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "memory_limit": { "$ref": "#/$defs/HostKernelLimit" }
+      }
+    },
+    "HostAllocationCapability": {
+      "description": "Opt-in bounded allocation ladder. Separated from the read-only scan. not_tested means the scan did not allocate. largest_reserved_bytes records allocator success, largest_verified_bytes records a completed page-touch and readback, and last_attempted_bytes records the last aligned_alloc request. mapped_bytes is a legacy field and does not attest to physical mapping.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tested", "status", "requested_bytes", "mapped_bytes", "raw_result"],
+      "properties": {
+        "tested": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["not_tested", "ok", "failed", "unavailable", "cancelled", "integrity_failed"]
+        },
+        "requested_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "last_attempted_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_reserved_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_pool_safety_reserve_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_verified_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "safety_reserve_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "preflight_ceiling_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_bytes": { "type": "integer", "minimum": 0 },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "stop_reason": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "HostGraphicsObservation": {
+      "description": "Read-only graphics and runtime capability notes. EGL, JIT, and hardware video decode stay unsupported or not_tested unless a pinned SDK probe already ran.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vulkan_status", "egl_gles_status", "jit_status", "video_decoder_status"],
+      "properties": {
+        "vulkan_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "device_name": { "type": "string" },
+        "driver_name": { "type": "string" },
+        "driver_info": { "type": "string" },
+        "queue_family_count": { "type": ["integer", "null"], "minimum": 0 },
+        "api_version": { "type": ["integer", "null"], "minimum": 0 },
+        "extension_count": { "type": ["integer", "null"], "minimum": 0 },
+        "device_local_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "device_local_budget_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "memory_budget_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "features": { "type": "string" },
+        "egl_gles_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "jit_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "video_decoder_status": { "$ref": "#/$defs/HostCapabilityStatus" }
+      }
+    },
+    "HostCapabilityStatus": {
+      "type": "string",
+      "enum": ["ok", "not_tested", "unsupported", "unavailable", "failed", "cancelled", "integrity_failed", "unknown"]
+    },
+    "HostIdentityStatus": {
+      "type": "string",
+      "enum": ["ok", "unknown", "unavailable", "unsupported", "not_tested", "failed"]
+    },
+    "HostProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_version",
+        "program_id",
+        "title_name",
+        "title_identity_status",
+        "console_generation",
+        "is_real_hardware",
+        "startup",
+        "post_init"
+      ],
+      "properties": {
+        "profile_version": { "enum": ["1", "2"] },
+        "program_id": {
+          "type": ["string", "null"],
+          "pattern": "^0x[0-9A-Fa-f]{16}$"
+        },
+        "title_name": { "type": "string" },
+        "title_identity_status": {
+          "type": "string",
+          "enum": ["ok", "unknown", "unavailable"]
+        },
+        "application_version": { "type": "string" },
+        "application_version_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "launch_context": { "type": "string" },
+        "launch_context_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "hos_version": { "type": "string" },
+        "hos_version_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "hen_identity": { "type": "string" },
+        "hen_identity_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "loader_identity": { "type": "string" },
+        "loader_identity_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "kaibench_build_version": { "type": "string" },
+        "kaibench_build_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "donor_modules_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "bootstrap_entrypoint_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "console_generation": {
+          "description": "KaiBench build target or an explicitly recorded label. Never inferred from Program ID. unknown is not evidence of a console generation.",
+          "type": "string",
+          "enum": ["unknown", "ns1", "ns2"]
+        },
+        "is_real_hardware": { "type": "boolean" },
+        "startup": { "$ref": "#/$defs/HostSnapshot" },
+        "post_init": { "$ref": "#/$defs/HostSnapshot" },
+        "kaibench_footprint_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "later_snapshots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/HostSnapshot" }
+        },
+        "graphics": { "$ref": "#/$defs/HostGraphicsObservation" },
+        "syscall_observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StructuredError" }
+        },
+        "service_observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StructuredError" }
+        },
+        "allocation_capability": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/HostAllocationCapability" }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@
 
 ## Decision
 
-KaiBench selects **native `libounce` linear `Framebuffer` (`PIXEL_FORMAT_RGBA_8888`)** over an internal 640×360-logical / 1280×720-physical software RGBA8888 canvas (`kaibench::ui::Canvas`), paired with **`OunceVK` (`-lvulkan` → `libouncevk.a`)** for Vulkan capability probes and offscreen GPU benchmarks.
+KaiBench selects **native `libounce` linear `Framebuffer` (`PIXEL_FORMAT_RGBA_8888`)** over an internal 640×360-logical software RGBA8888 canvas (`kaibench::ui::Canvas`, scaled cleanly to `1280×720` or native `1920×1080` via `appletGetDefaultDisplayResolution`), using `switch-freetype` + `pl:u` system shared fonts (with built-in `7×10` bitmap fallback when unavailable) and paired with **`OunceVK` (`-lvulkan` → `libouncevk.a`)** for Vulkan capability probes and offscreen GPU benchmarks.
 
 ## Evidence from `ounce-devkit:latest` Inspection
 

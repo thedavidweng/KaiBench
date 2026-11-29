@@ -1,0 +1,32 @@
+# Case	Test ID	Comparability	Value A	Value B	Observation A	Observation B	Differs	Reason or note
+host_allocation_partial	program_id	comparable	0x0400000000010000	0x0400000000010000	ok	ok	false
+host_allocation_partial	application_version	comparable	1.0.0	1.0.1	ok	ok	true
+host_allocation_partial	launch_context	comparable	ns2_native	applet	ok	ok	true
+host_allocation_partial	hos_version	comparable	20.0.0	20.0.1	ok	ok	true
+host_allocation_partial	hen_identity	comparable	kaihen protocol=3	kaihen protocol=3	ok	ok	false	HEN build unverified
+host_allocation_partial	loader_identity	comparable	Synthetic loader 0	Synthetic loader 1	ok	ok	true
+host_allocation_partial	kaibench_build	comparable	0.1.0 @fixture-0	0.1.0 @fixture-1	ok	ok	true
+host_allocation_partial	gpu_device_local	comparable	4294967296	4831838208	ok	ok	true
+host_allocation_partial	gpu_device_local_budget	comparable	2147483648	2415919104	ok	ok	true
+host_allocation_partial	startup.allocator_free	comparable	1610612736	1543503872	ok	ok	true
+host_allocation_partial	allocator_free	comparable	1342177280	1275068416	ok	ok	true
+host_allocation_partial	stack_free_spans	comparable	1	2	ok	ok	true
+host_allocation_partial	stack_aligned	incomparable	4096	0	ok	ok	-	alignment or margin mismatch
+host_allocation_partial	priority_mask	comparable	0x8000000000000004	0x8000000000000008	ok	ok	true	-0x0000000000000004 +0x0000000000000008
+host_allocation_partial	memory_limit	comparable	4294967296	4294967296	ok	ok	false
+host_allocation_partial	memory_current	incomparable	4026531840		ok	failed	-	unknown probe
+host_allocation_partial	largest_tested_allocation	comparable	536870912	268435456	failed	cancelled	true
+host_allocation_partial	largest_reserved_allocation	comparable	536870912	536870912	failed	cancelled	false
+host_allocation_partial	allocation_last_attempt	comparable	1073741824	536870912	failed	cancelled	true
+host_allocation_partial	allocation_preflight_ceiling	comparable	1073741824	1073741824	failed	cancelled	false
+host_allocation_partial	allocation_safety_reserve	comparable	268435456	268435456	failed	cancelled	false
+host_allocation_partial	allocation_alignment	comparable	65536	4096	failed	cancelled	true
+host_allocation_partial	allocation_stop_reason	comparable	allocation_failed	cancelled	ok	ok	true
+host_allocation_partial	allocation_status	comparable			failed	cancelled	true
+host_allocation_partial	jit	comparable			not_tested	not_tested	false
+host_allocation_integrity	hen_identity	comparable	kaihen protocol=3	kaihen protocol=4	ok	ok	true	HEN build unverified
+host_allocation_integrity	loader_identity	incomparable	Synthetic loader 0	unknown	ok	failed	-	unknown probe
+host_allocation_integrity	gpu_device_local_budget	incomparable	2147483648		ok	unsupported	-	unknown probe
+host_allocation_integrity	memory_limit	incomparable	4294967296		ok	unsupported	-	unknown probe
+host_allocation_integrity	stack_aligned	incomparable	4096	0	ok	ok	-	alignment or margin mismatch
+host_allocation_integrity	largest_tested_allocation	comparable	536870912	268435456	failed	integrity_failed	true	Page readback failed in one or both runs

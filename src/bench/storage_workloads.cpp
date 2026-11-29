@@ -39,6 +39,14 @@ std::uint64_t next_xorshift64(std::uint64_t& state) noexcept {
     return state;
 }
 
+/// Best-effort one-byte fault injection. A short write leaves the file unchanged.
+void inject_corrupt_byte(int fd, std::uint8_t bad) noexcept {
+    const ssize_t wrote = ::write(fd, &bad, 1U);
+    if (wrote != 1) {
+        return;
+    }
+}
+
 class AlignedBuffer4K {
 public:
     explicit AlignedBuffer4K(std::size_t size_bytes)
@@ -134,6 +142,44 @@ std::string small_file_path(const std::string& dir, std::uint32_t index) {
     char name[32];
     std::snprintf(name, sizeof(name), "/s%04u.tmp", static_cast<unsigned>(index));
     return dir + name;
+}
+
+std::string small_file_leaf(std::uint32_t index) {
+    char name[16];
+    std::snprintf(name, sizeof(name), "s%04u.tmp", static_cast<unsigned>(index));
+    return name;
+}
+
+bool is_valid_storage_run_id_local(std::string_view id) noexcept {
+    if (id.empty() || id.size() > 80U) {
+        return false;
+    }
+    for (unsigned char c : id) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_safe_relative_storage_name(std::string_view name) noexcept {
+    if (name.empty() || name.size() > 128U || name.front() == '.') {
+        return false;
+    }
+    if (name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos ||
+        name.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (unsigned char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '.' || c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool verify_written_file_blocks(const std::string& path,
@@ -250,6 +296,7 @@ struct StoragePreparedState : PreparedWorkload {
     bool use_fsync{false};
     bool use_presize{false};
     bool inject_corruption{false};
+    std::function<int(int)> fsync_fn{};
     std::function<std::uint64_t()> now_ns{};
     std::string expected_digest{};
     std::string last_actual_digest{};
@@ -262,6 +309,25 @@ struct StoragePreparedState : PreparedWorkload {
         fill_incompressible_pattern(buffer.data(), buffer.size());
     }
 };
+
+int call_measured_fsync(const StoragePreparedState& st, int fd) {
+    if (st.fsync_fn) {
+        return st.fsync_fn(fd);
+    }
+    return ::fsync(fd);
+}
+
+bool bind_storage_owner(StoragePreparedState& st, const StorageSuiteOptions& opts, std::string& err_out) {
+    st.fsync_fn = opts.fsync_fn;
+    st.guard.set_run_id(opts.run_id);
+    return st.guard.write_marker(err_out);
+}
+
+void attach_storage_release(CpuWorkloadOps& op) {
+    op.release_resources = [](PreparedWorkload& base) -> std::optional<StructuredError> {
+        return static_cast<StoragePreparedState&>(base).guard.cleanup_now();
+    };
+}
 
 StructuredError make_io_error(const char* code, int err_num, const std::string& reason, const std::string& ctx) {
     return StructuredError{
@@ -322,7 +388,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
         sm,
     };
 
-    op.prepare = [temp_dir, dataset_bytes, block_bytes, do_fsync, do_presize, now_fn,
+    op.prepare = [temp_dir, dataset_bytes, block_bytes, do_fsync, do_presize, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
             err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
@@ -343,6 +409,9 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
         st->use_presize = do_presize;
         st->inject_corruption = corrupt;
         st->now_ns = now_fn;
+        if (!bind_storage_owner(*st, owner, err_out)) {
+            return nullptr;
+        }
         return st;
     };
 
@@ -403,7 +472,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
             }
         }
 
-        if (st.use_fsync && ::fsync(fd) != 0) {
+        if (st.use_fsync && call_measured_fsync(st, fd) != 0) {
             const int e = errno;
             ::close(fd);
             ::unlink(st.primary_file.c_str());
@@ -423,7 +492,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
             const int cfd = ::open(st.primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
@@ -444,6 +513,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
         return ValidationReport{true, ok, exp, act, detail};
     };
 
+    attach_storage_release(op);
     return op;
 }
 
@@ -487,7 +557,7 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
         sm,
     };
 
-    op.prepare = [temp_dir, dataset_bytes, now_fn,
+    op.prepare = [temp_dir, dataset_bytes, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
             err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
@@ -506,6 +576,9 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
         st->block_bytes = kSeqChunkBytes;
         st->inject_corruption = corrupt;
         st->now_ns = now_fn;
+        if (!bind_storage_owner(*st, owner, err_out)) {
+            return nullptr;
+        }
         st->expected_digest = compute_expected_seq_digest(
             st->buffer.data(), st->buffer.size(), dataset_bytes);
         if (!populate_reference_file(st->primary_file, st->buffer, dataset_bytes, err_out)) {
@@ -515,7 +588,7 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
             const int cfd = ::open(st->primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
@@ -571,6 +644,7 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
             st.expected_digest, exec.actual_digest, "Sequential read stream digest verified");
     };
 
+    attach_storage_release(op);
     return op;
 }
 
@@ -618,7 +692,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
         sm,
     };
 
-    op.prepare = [temp_dir, dataset_bytes, op_count, is_write, now_fn,
+    op.prepare = [temp_dir, dataset_bytes, op_count, is_write, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
             err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
@@ -643,6 +717,9 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
         st->use_fsync = is_write;
         st->inject_corruption = corrupt;
         st->now_ns = now_fn;
+        if (!bind_storage_owner(*st, owner, err_out)) {
+            return nullptr;
+        }
 
         if (!populate_reference_file(st->primary_file, st->buffer, dataset_bytes, err_out)) {
             return nullptr;
@@ -667,7 +744,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
                     (void)::lseek(cfd, static_cast<off_t>(first_blk * kRandBlockBytes), SEEK_SET);
                     const std::uint8_t bad =
                         static_cast<std::uint8_t>(st->buffer.data()[(first_blk * kRandBlockBytes) % kSeqChunkBytes] ^ 0xFFU);
-                    (void)::write(cfd, &bad, 1U);
+                    inject_corrupt_byte(cfd, bad);
                     ::close(cfd);
                 }
             }
@@ -724,7 +801,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
             }
         }
 
-        if (is_write && ::fsync(fd) != 0) {
+        if (is_write && call_measured_fsync(st, fd) != 0) {
             const int e = errno;
             ::close(fd);
             return SliceExecution{false, 0ULL, "", "fsync failed", std::nullopt, "",
@@ -737,7 +814,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
             const int cfd = ::open(st.primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
@@ -762,6 +839,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
         return ValidationReport{true, ok, exp, act, detail};
     };
 
+    attach_storage_release(op);
     return op;
 }
 
@@ -810,7 +888,7 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
         sm,
     };
 
-    op.prepare = [temp_dir, file_count, now_fn](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
+    op.prepare = [temp_dir, file_count, now_fn, owner = opts](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
             err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
             return nullptr;
@@ -827,6 +905,9 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
         st->block_bytes = kRandBlockBytes;
         st->dataset_bytes = static_cast<std::uint64_t>(file_count) * kRandBlockBytes;
         st->now_ns = now_fn;
+        if (!bind_storage_owner(*st, owner, err_out)) {
+            return nullptr;
+        }
         return st;
     };
 
@@ -847,20 +928,20 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
             int io_err = 0;
             for (std::uint32_t i = 0U; i < st.op_count; ++i) {
                 if ((i & 31U) == 0U && cancel_flag.load(std::memory_order_acquire)) {
-                    st.guard.cleanup_now();
+                    (void)st.guard.cleanup_now();
                     return SliceExecution{false, i, "", "Cancelled"};
                 }
                 const std::string p = small_file_path(dir, i);
                 const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
                 if (fd < 0) {
                     const int e = errno;
-                    st.guard.cleanup_now();
+                    (void)st.guard.cleanup_now();
                     return SliceExecution{false, 0ULL, "", "open failed", std::nullopt, "",
                                           make_io_error("OPEN_FAILED", e, "Small file create failed", test_id)};
                 }
                 if (!write_all_fd(fd, st.buffer.data(), kRandBlockBytes, io_err)) {
                     ::close(fd);
-                    st.guard.cleanup_now();
+                    (void)st.guard.cleanup_now();
                     return SliceExecution{false, 0ULL, "", "write failed", std::nullopt, "",
                                           make_io_error("WRITE_FAILED", io_err, "Small file 4K write failed", test_id)};
                 }
@@ -879,20 +960,20 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
         int io_err = 0;
         for (std::uint32_t i = 0U; i < st.op_count; ++i) {
             if ((i & 31U) == 0U && cancel_flag.load(std::memory_order_acquire)) {
-                st.guard.cleanup_now();
+                (void)st.guard.cleanup_now();
                 return SliceExecution{false, 0ULL, "", "Cancelled"};
             }
             const std::string p = small_file_path(dir, i);
             const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (fd < 0) {
                 const int e = errno;
-                st.guard.cleanup_now();
+                (void)st.guard.cleanup_now();
                 return SliceExecution{false, 0ULL, "", "setup open failed", std::nullopt, "",
                                       make_io_error("OPEN_FAILED", e, "Small file delete setup failed", test_id)};
             }
             if (!write_all_fd(fd, st.buffer.data(), kRandBlockBytes, io_err)) {
                 ::close(fd);
-                st.guard.cleanup_now();
+                (void)st.guard.cleanup_now();
                 return SliceExecution{false, 0ULL, "", "setup write failed", std::nullopt, "",
                                       make_io_error("WRITE_FAILED", io_err, "Small file delete setup write failed", test_id)};
             }
@@ -902,12 +983,12 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
         const std::uint64_t t0 = st.now_ns();
         for (std::uint32_t i = 0U; i < st.op_count; ++i) {
             if ((i & 31U) == 0U && cancel_flag.load(std::memory_order_acquire)) {
-                st.guard.cleanup_now();
+                (void)st.guard.cleanup_now();
                 return SliceExecution{false, i, "", "Cancelled"};
             }
             if (::unlink(small_file_path(dir, i).c_str()) != 0) {
                 const int e = errno;
-                st.guard.cleanup_now();
+                (void)st.guard.cleanup_now();
                 return SliceExecution{false, 0ULL, "", "unlink failed", std::nullopt, "",
                                       make_io_error("UNLINK_FAILED", e, "Small file unlink failed", test_id)};
             }
@@ -956,7 +1037,85 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
         };
     };
 
+    attach_storage_release(op);
     return op;
+}
+
+}  // namespace
+
+namespace {
+
+std::string marker_path_for(const std::string& temp_dir) {
+    return temp_dir + "/" + kStorageOwnershipMarkerName;
+}
+
+bool split_lines(const std::string& text, std::vector<std::string>& lines) {
+    lines.clear();
+    std::string cur;
+    for (char c : text) {
+        if (c == '\n') {
+            if (!cur.empty() && cur.back() == '\r') {
+                cur.pop_back();
+            }
+            lines.push_back(std::move(cur));
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) {
+        if (cur.back() == '\r') {
+            cur.pop_back();
+        }
+        lines.push_back(std::move(cur));
+    }
+    return true;
+}
+
+std::optional<std::string> relative_owned_name(const std::string& temp_dir, const std::string& path) {
+    if (temp_dir.empty() || path.empty()) {
+        return std::nullopt;
+    }
+    const std::string prefix = temp_dir.back() == '/' ? temp_dir : temp_dir + "/";
+    if (path.rfind(prefix, 0) != 0) {
+        return std::nullopt;
+    }
+    const std::string rel = path.substr(prefix.size());
+    if (!is_safe_relative_storage_name(rel)) {
+        return std::nullopt;
+    }
+    return rel;
+}
+
+bool read_file_limited(const std::string& path, std::string& out, std::string& error_out) {
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd < 0) {
+        error_out = std::string("open marker failed: ") + std::strerror(errno);
+        return false;
+    }
+    out.clear();
+    char buf[512];
+    while (out.size() <= 65536U) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            error_out = std::string("read marker failed: ") + std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
+        if (n == 0) {
+            break;
+        }
+        out.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    if (out.size() > 65536U) {
+        error_out = "ownership marker exceeds 64 KiB";
+        return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -964,7 +1123,10 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
 StorageTempGuard::StorageTempGuard(std::string temp_dir) : temp_dir_(std::move(temp_dir)) {}
 
 StorageTempGuard::~StorageTempGuard() {
-    cleanup_now();
+    try {
+        (void)cleanup_now();
+    } catch (...) {
+    }
 }
 
 void StorageTempGuard::track_file(std::string file_path) {
@@ -975,31 +1137,220 @@ void StorageTempGuard::track_small_files(std::uint32_t count) {
     small_file_count_ = std::max(small_file_count_, count);
 }
 
-void StorageTempGuard::cleanup_now() noexcept {
-    for (const auto& f : tracked_files_) {
-        if (!f.empty()) {
-            (void)::unlink(f.c_str());
+void StorageTempGuard::set_run_id(std::string run_id) {
+    run_id_ = std::move(run_id);
+}
+
+bool StorageTempGuard::write_marker(std::string& error_out) {
+    if (temp_dir_.empty()) {
+        error_out = "Storage temp directory is empty";
+        return false;
+    }
+    std::string body(kStorageOwnershipMagic);
+    body.push_back('\n');
+    if (is_valid_storage_run_id_local(run_id_)) {
+        body += run_id_;
+    }
+    body.push_back('\n');
+    for (const auto& path : tracked_files_) {
+        const auto rel = relative_owned_name(temp_dir_, path);
+        if (rel.has_value()) {
+            body += *rel;
+            body.push_back('\n');
         }
+    }
+    for (std::uint32_t i = 0U; i < small_file_count_; ++i) {
+        body += small_file_leaf(i);
+        body.push_back('\n');
+    }
+    const std::string path = marker_path_for(temp_dir_);
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        error_out = std::string("Failed to write storage ownership marker: ") + std::strerror(errno);
+        return false;
+    }
+    std::size_t done = 0U;
+    while (done < body.size()) {
+        const ssize_t n = ::write(fd, body.data() + done, body.size() - done);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            const int e = errno;
+            ::close(fd);
+            ::unlink(path.c_str());
+            error_out = std::string("Failed to write storage ownership marker: ") + std::strerror(e);
+            return false;
+        }
+        if (n == 0) {
+            ::close(fd);
+            ::unlink(path.c_str());
+            error_out = "Short write on storage ownership marker";
+            return false;
+        }
+        done += static_cast<std::size_t>(n);
+    }
+    if (::fsync(fd) != 0) {
+        const int e = errno;
+        ::close(fd);
+        ::unlink(path.c_str());
+        error_out = std::string("Failed to fsync storage ownership marker: ") + std::strerror(e);
+        return false;
+    }
+    if (::close(fd) != 0) {
+        ::unlink(path.c_str());
+        error_out = "Failed to close storage ownership marker";
+        return false;
+    }
+    return true;
+}
+
+std::optional<StructuredError> StorageTempGuard::cleanup_now() {
+    std::string failures;
+    auto note_unlink = [&](const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        if (::unlink(path.c_str()) != 0 && errno != ENOENT) {
+            failures += path + " unlink failed: " + std::strerror(errno) + "; ";
+        }
+    };
+    for (const auto& f : tracked_files_) {
+        note_unlink(f);
     }
     if (!temp_dir_.empty()) {
         for (std::uint32_t i = 0U; i < small_file_count_; ++i) {
-            (void)::unlink(small_file_path(temp_dir_, i).c_str());
+            note_unlink(small_file_path(temp_dir_, i));
         }
+        note_unlink(marker_path_for(temp_dir_));
         std::error_code ec;
         if (std::filesystem::is_directory(temp_dir_, ec)) {
-            for (const auto& ent : std::filesystem::directory_iterator(temp_dir_, ec)) {
-                if (ec) break;
-                std::error_code fec;
-                if (ent.is_regular_file(fec)) {
-                    const auto ext = ent.path().extension();
-                    if (ext == ".tmp" || ext == ".bin") {
-                        std::filesystem::remove(ent.path(), fec);
-                    }
+            if (!std::filesystem::remove(temp_dir_, ec) || ec) {
+                failures += "directory still occupied (" + temp_dir_ + ")";
+                if (ec) {
+                    failures += ": " + ec.message();
                 }
             }
-            (void)std::filesystem::remove(temp_dir_, ec);
         }
     }
+    if (failures.empty()) {
+        return std::nullopt;
+    }
+    return StructuredError{"storage", "CLEANUP_FAILED", failures, temp_dir_};
+}
+
+std::string sanitize_storage_run_id(std::string_view raw) {
+    std::string out;
+    out.reserve(std::min<std::size_t>(raw.size(), 80U));
+    for (unsigned char c : raw) {
+        if (out.size() >= 80U) {
+            break;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+            c == '-') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    if (out.empty()) {
+        out = "kb-run";
+    }
+    return out;
+}
+
+StorageCleanupReport cleanup_stale_storage_runs(const std::string& tmp_root) {
+    StorageCleanupReport report{};
+    if (tmp_root.empty()) {
+        return report;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(tmp_root, ec)) {
+        return report;
+    }
+    if (!std::filesystem::is_directory(tmp_root, ec) || ec) {
+        report.errors.push_back(StructuredError{
+            "storage",
+            "CLEANUP_FAILED",
+            "Storage temp root is not a directory",
+            tmp_root,
+        });
+        return report;
+    }
+
+    std::vector<std::filesystem::path> children;
+    for (const auto& ent : std::filesystem::directory_iterator(tmp_root, ec)) {
+        if (ec) {
+            break;
+        }
+        std::error_code dec;
+        if (ent.is_directory(dec) && !dec) {
+            children.push_back(ent.path());
+        }
+    }
+    if (ec) {
+        report.errors.push_back(StructuredError{
+            "storage",
+            "CLEANUP_FAILED",
+            "Failed to list storage temp root: " + ec.message(),
+            tmp_root,
+        });
+        return report;
+    }
+
+    for (const auto& dir : children) {
+        const std::string name = dir.filename().string();
+        constexpr std::string_view kPrefix = "run-";
+        if (name.size() <= kPrefix.size() || std::string_view(name).substr(0, kPrefix.size()) != kPrefix) {
+            continue;
+        }
+        const std::string id = name.substr(kPrefix.size());
+        if (!is_valid_storage_run_id_local(id)) {
+            continue;
+        }
+        const std::string marker = marker_path_for(dir.string());
+        std::error_code mec;
+        if (!std::filesystem::is_regular_file(marker, mec)) {
+            continue;
+        }
+        std::string body;
+        std::string read_err;
+        if (!read_file_limited(marker, body, read_err)) {
+            continue;
+        }
+        std::vector<std::string> lines;
+        split_lines(body, lines);
+        if (lines.size() < 2U || lines[0] != kStorageOwnershipMagic || lines[1] != id) {
+            continue;
+        }
+
+        std::string failures;
+        for (std::size_t i = 2U; i < lines.size(); ++i) {
+            if (!is_safe_relative_storage_name(lines[i])) {
+                continue;
+            }
+            const std::string victim = dir.string() + "/" + lines[i];
+            if (::unlink(victim.c_str()) != 0 && errno != ENOENT) {
+                failures += victim + " unlink failed: " + std::strerror(errno) + "; ";
+            }
+        }
+        if (::unlink(marker.c_str()) != 0 && errno != ENOENT) {
+            failures += marker + " unlink failed: " + std::strerror(errno) + "; ";
+        }
+        std::error_code rec;
+        if (!std::filesystem::remove(dir, rec) || rec) {
+            failures += "directory still occupied (" + dir.string() + ")";
+            if (rec) {
+                failures += ": " + rec.message();
+            }
+            report.errors.push_back(StructuredError{"storage", "CLEANUP_FAILED", failures, dir.string()});
+            continue;
+        }
+        if (!failures.empty()) {
+            report.errors.push_back(StructuredError{"storage", "CLEANUP_FAILED", failures, dir.string()});
+            continue;
+        }
+        ++report.removed_run_dirs;
+    }
+    return report;
 }
 
 std::string default_storage_temp_directory(const std::string& report_dir) {

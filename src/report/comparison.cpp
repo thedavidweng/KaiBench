@@ -1,10 +1,12 @@
 #include "report/comparison.hpp"
 
 #include "i18n/strings.hpp"
+#include "platform/host_profile.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <string_view>
 #include <utility>
 
 namespace kaibench::report {
@@ -61,9 +63,23 @@ std::string format_driver_summary(const SystemProbeSnapshot& p) {
 
 std::string format_sdk_summary(const BuildInfo& b) {
     std::string s = b.app_version + " / " + b.compiler;
+    if (!b.libounce_version.empty()) s += " / " + b.libounce_version;
+    if (!b.ouncevk_version.empty()) s += " / " + b.ouncevk_version;
     if (!b.optimization_flags.empty()) s += " / " + b.optimization_flags;
     if (!b.shader_catalog_digest.empty()) {
         s += " / shd:" + b.shader_catalog_digest.substr(0, std::min<std::size_t>(8U, b.shader_catalog_digest.size()));
+    }
+    return s;
+}
+
+std::string format_program_id_summary(const SystemProbeSnapshot& p) {
+    if (!p.program_id.ok()) {
+        return "unavailable";
+    }
+    std::string s = format_hex64(*p.program_id.value);
+    if (!p.launch_context.program_id_classification.empty() &&
+        p.launch_context.program_id_classification != "unavailable") {
+        s += " (" + p.launch_context.program_id_classification + ")";
     }
     return s;
 }
@@ -75,6 +91,20 @@ std::string format_fw_summary(const EnvironmentInfo& env, const SystemProbeSnaps
         fw += " (HOS " + *env.hos_version + ")";
     }
     return fw;
+}
+
+std::optional<std::string> observed_program_id(const BenchmarkReport& report) {
+    if (report.host_profile && report.host_profile->program_id) {
+        auto id = *report.host_profile->program_id;
+        for (char& digit : id) {
+            if (digit >= 'a' && digit <= 'f') {
+                digit = static_cast<char>(digit - 'a' + 'A');
+            }
+        }
+        return id;
+    }
+    return report.probes.program_id.ok() ? std::make_optional(format_hex64(*report.probes.program_id.value))
+                                         : std::nullopt;
 }
 
 ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
@@ -114,12 +144,21 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
 
     const std::string lc_a = launch_context_short_id(a.probes.launch_context.kind);
     const std::string lc_b = launch_context_short_id(b.probes.launch_context.kind);
-    const auto host_id = [](const SystemProbeSnapshot& p) {
-        return p.program_id.ok() ? format_hex64(*p.program_id.value) : tr(Str::ValUnknown);
-    };
-    const bool known_hosts = a.probes.program_id.ok() && b.probes.program_id.ok();
-    add_item(tr(Str::EnvHostProgramId), host_id(a.probes), host_id(b.probes), known_hosts, !known_hosts);
+    const auto host_a = observed_program_id(a);
+    const auto host_b = observed_program_id(b);
+    const bool known_hosts = host_a.has_value() && host_b.has_value();
+    add_item(tr(Str::EnvHostProgramId), host_a.value_or(tr(Str::ValUnknown)),
+             host_b.value_or(tr(Str::ValUnknown)), known_hosts, !known_hosts);
     add_item(tr(Str::RowLaunchContext), lc_a, lc_b, true, false);
+
+    const std::string pid_a = format_program_id_summary(a.probes);
+    const std::string pid_b = format_program_id_summary(b.probes);
+    add_item("Title / Program ID", pid_a, pid_b, true, false);
+    if (a.probes.launch_context.kind == LaunchContextKind::Ns1Compat ||
+        b.probes.launch_context.kind == LaunchContextKind::Ns1Compat) {
+        ctx.title_scope_note =
+            "NS1 compatibility results are title-specific (Program ID policy); do not generalize from one NS1 title";
+    }
 
     const std::string mode_a = std::string(operation_mode_label(a.environment.operation_mode)) + "/" +
                                performance_mode_label(a.environment.performance_mode);
@@ -269,7 +308,10 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
         if (ga.width != gb.width || ga.height != gb.height ||
             ga.sample_count_msaa != gb.sample_count_msaa ||
             ga.color_format != gb.color_format || ga.depth_format != gb.depth_format ||
-            ga.presentation_mode != gb.presentation_mode) {
+            ga.presentation_mode != gb.presentation_mode ||
+            ga.fps_basis != gb.fps_basis ||
+            ga.vertex_shader_sha256 != gb.vertex_shader_sha256 ||
+            ga.fragment_shader_sha256 != gb.fragment_shader_sha256) {
             reasons.push_back("graphics target definition");
         }
     }
@@ -289,6 +331,406 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
             reasons.push_back("storage block_size/dataset_bytes");
         }
     }
+
+    if (a.stress_meta.has_value() != b.stress_meta.has_value()) {
+        reasons.push_back("stress_meta presence");
+    } else if (a.stress_meta.has_value() && b.stress_meta.has_value()) {
+        if (a.stress_meta->preset_seconds != b.stress_meta->preset_seconds) {
+            reasons.push_back("stress preset duration");
+        }
+        if (a.stress_meta->thermal_sensor_monitored != b.stress_meta->thermal_sensor_monitored) {
+            reasons.push_back("stress thermal sensor monitoring");
+        }
+    }
+
+    const auto affinity_invalid = [](const AffinityReport& af) {
+        return af.error.has_value() || (af.pin_requested && !af.pin_succeeded);
+    };
+    if (affinity_invalid(a.affinity) || affinity_invalid(b.affinity)) {
+        reasons.push_back("invalid affinity");
+    }
+}
+
+bool known_generation(const std::string& generation) noexcept {
+    return generation == "ns1" || generation == "ns2";
+}
+
+void push_host_item(ReportComparison& cmp, SubtestComparison item) {
+    if (item.status == ComparisonStatus::Comparable) {
+        ++cmp.comparable_count;
+    } else if (item.status == ComparisonStatus::MissingInA ||
+               item.status == ComparisonStatus::MissingInB) {
+        ++cmp.missing_count;
+    } else {
+        ++cmp.incomparable_count;
+    }
+    cmp.items.push_back(std::move(item));
+}
+
+bool known_capability_status(std::string_view status) noexcept {
+    return status == "ok" || status == "not_tested" || status == "unsupported" ||
+           status == "unavailable" || status == "failed" || status == "cancelled" ||
+           status == "integrity_failed";
+}
+
+bool absent_probe(const ProbeValue<std::uint64_t>& probe) noexcept {
+    return probe.source.empty() && !probe.ok();
+}
+
+bool absent_probe(const ProbeValue<std::uint32_t>& probe) noexcept {
+    return probe.source.empty() && !probe.ok();
+}
+
+std::optional<std::uint64_t> remaining_budget(const HostSnapshot& snap) {
+    if (snap.physical_memory_remaining_bytes.ok()) {
+        return *snap.physical_memory_remaining_bytes.value;
+    }
+    if (!absent_probe(snap.physical_memory_remaining_bytes) ||
+        !snap.physical_memory_bytes.ok() || !snap.physical_memory_used_bytes.ok()) {
+        return std::nullopt;
+    }
+    const std::uint64_t total = *snap.physical_memory_bytes.value;
+    const std::uint64_t used = *snap.physical_memory_used_bytes.value;
+    if (used > total) {
+        return std::nullopt;
+    }
+    return total - used;
+}
+
+std::optional<std::uint64_t> observed_core_count(const HostSnapshot& snap) {
+    if (snap.core_count.ok()) {
+        return *snap.core_count.value;
+    }
+    if (!absent_probe(snap.core_count) || !snap.core_mask.ok()) {
+        return std::nullopt;
+    }
+    return popcount64(*snap.core_mask.value);
+}
+
+std::optional<std::uint64_t> complete_space_value(const HostAddressSpace& space,
+                                                 const std::optional<std::uint64_t>& value) {
+    if (space.status != ProbeStatus::Ok || !space.probe_complete) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::uint64_t> tested_allocation_bytes(const HostAllocationCapability& cap) {
+    if (cap.largest_verified_bytes) {
+        return cap.largest_verified_bytes;
+    }
+    return cap.status == AllocationCapabilityStatus::Ok ? cap.mapped_bytes : std::nullopt;
+}
+
+std::string hen_observation(std::string_view identity) {
+    // Older reports included the runtime PID and initialization Result in this field.
+    if (identity.starts_with("pid=")) {
+        const auto pos = identity.find(" protocol=");
+        if (pos != std::string_view::npos) {
+            const auto end = identity.find(' ', pos + 1U);
+            return "kaihen" + std::string(identity.substr(pos, end - pos));
+        }
+    }
+    return std::string(identity);
+}
+
+std::string probe_state(ProbeStatus status) {
+    switch (status) {
+        case ProbeStatus::Ok: return "ok";
+        case ProbeStatus::Unavailable: return "unavailable";
+        case ProbeStatus::Unsupported: return "unsupported";
+        case ProbeStatus::Failed: return "failed";
+    }
+    return "unknown";
+}
+
+void append_host_profile_items(const BenchmarkReport& report_a,
+                               const BenchmarkReport& report_b,
+                               ReportComparison& cmp) {
+    if (!report_a.host_profile && !report_b.host_profile) {
+        return;
+    }
+    if (!report_a.host_profile || !report_b.host_profile) {
+        SubtestComparison item{};
+        item.test_id = "host_profile";
+        item.display_name = tr(Str::PageHostProfile);
+        item.suite = "host_profile";
+        item.unit = "profile";
+        item.direction = MetricDirection::Neutral;
+        item.status = report_a.host_profile ? ComparisonStatus::MissingInB : ComparisonStatus::MissingInA;
+        item.mismatch_reasons.push_back("missing profile");
+        item.summary_line = report_a.host_profile ? "Missing in candidate" : "Missing in baseline";
+        push_host_item(cmp, std::move(item));
+        return;
+    }
+
+    const auto& a = *report_a.host_profile;
+    const auto& b = *report_b.host_profile;
+    const auto row = [&](std::string id, std::string name, std::string unit,
+                         std::string left, std::string right, std::string status_a,
+                         std::string status_b, std::string reason = {}, std::string note = {}) {
+        SubtestComparison item{};
+        item.test_id = "host_profile." + id;
+        item.display_name = std::move(name);
+        item.suite = "host_profile";
+        item.unit = std::move(unit);
+        item.direction = MetricDirection::Neutral;
+        item.observed_a = std::move(left);
+        item.observed_b = std::move(right);
+        item.observation_status_a = std::move(status_a);
+        item.observation_status_b = std::move(status_b);
+        item.observation_note = std::move(note);
+        if (reason.empty()) {
+            item.status = ComparisonStatus::Comparable;
+            item.observation_differs = item.unit == "status"
+                ? item.observation_status_a != item.observation_status_b : item.observed_a != item.observed_b;
+        } else {
+            item.mismatch_reasons.push_back(std::move(reason));
+        }
+        const auto display = [&](const std::string& value, const std::string& status) {
+            if (value.empty()) {
+                return status == "ok" && item.unit != "status" ? std::string("—") : status;
+            }
+            return status == "ok" ? value : value + " (" + status + ")";
+        };
+        item.summary_line = display(item.observed_a, item.observation_status_a) + " vs " +
+                            display(item.observed_b, item.observation_status_b);
+        if (item.unit != "id" && item.unit != "status" && item.unit != "bitmask") {
+            item.summary_line += " " + item.unit;
+        }
+        if (!item.mismatch_reasons.empty()) {
+            const auto& mismatch = item.mismatch_reasons.front();
+            if (mismatch == "alignment or margin mismatch") {
+                item.summary_line += std::string(" · ") + tr(Str::HostCmpAlignmentMismatch);
+            } else if (mismatch == "alignment or margin unknown") {
+                item.summary_line += std::string(" · ") + tr(Str::HostCmpAlignmentUnknown);
+            }
+        }
+        if (!item.observation_note.empty()) {
+            item.summary_line += " · ";
+            if (item.observation_note == "HEN build unverified") {
+                item.summary_line += tr(Str::HostCmpHenUnverified);
+            } else if (item.observation_note == "Page readback failed in one or both runs") {
+                item.summary_line += tr(Str::HostRowAllocationIntegrity);
+            } else {
+                item.summary_line += item.observation_note;
+            }
+        }
+        return item;
+    };
+    const auto text = [&](const char* id, const char* name, std::string left, std::string right,
+                          const std::string& status_a, const std::string& status_b,
+                          std::string reason = {}, std::string note = {}) {
+        if (reason.empty() && (status_a != "ok" || status_b != "ok" ||
+                               left.empty() || right.empty() || left == "unknown" || right == "unknown")) {
+            reason = "unknown probe";
+        }
+        push_host_item(cmp, row(id, name, "id", std::move(left), std::move(right), status_a, status_b,
+                                std::move(reason), std::move(note)));
+    };
+    const auto state = [&](const char* id, const char* name, const std::string& left, const std::string& right) {
+        push_host_item(cmp, row(id, name, "status", "", "", left, right,
+                                known_capability_status(left) && known_capability_status(right)
+                                    ? "" : "unknown probe"));
+    };
+    const auto measure = [&](std::string id, std::string name, const char* unit,
+                             auto left, auto right, std::string status_a, std::string status_b,
+                             std::string reason = {}, std::string note = {}) {
+        if (reason.empty() && (!left || !right)) {
+            reason = "unknown probe";
+        }
+        const bool bitset = std::string_view(unit) == "bitmask";
+        const auto display = [&](auto value) -> std::string {
+            if (!value) return {};
+            return bitset ? format_hex64(static_cast<std::uint64_t>(*value)) : std::to_string(*value);
+        };
+        if (bitset && left && right && *left != *right) {
+            const auto removed = static_cast<std::uint64_t>(*left & ~*right);
+            const auto added = static_cast<std::uint64_t>(*right & ~*left);
+            note = "-" + format_hex64(removed) + " +" + format_hex64(added);
+        }
+        auto item = row(std::move(id), std::move(name), unit, display(left), display(right),
+                        std::move(status_a), std::move(status_b), std::move(reason), std::move(note));
+        if (!bitset) {
+            if (left) item.value_a = static_cast<double>(*left);
+            if (right) item.value_b = static_cast<double>(*right);
+        }
+        push_host_item(cmp, std::move(item));
+    };
+    const auto probe = [&](std::string id, std::string name, const char* unit, const auto& left, const auto& right) {
+        measure(std::move(id), std::move(name), unit, left.ok() ? left.value : std::nullopt,
+                right.ok() ? right.value : std::nullopt, probe_state(left.status), probe_state(right.status));
+    };
+    const auto derived = [&](std::string id, std::string name, const char* unit, auto left, auto right,
+                             ProbeStatus status_a, ProbeStatus status_b) {
+        measure(std::move(id), std::move(name), unit, left, right,
+                left ? "ok" : probe_state(status_a), right ? "ok" : probe_state(status_b));
+    };
+
+    const auto id_a = observed_program_id(report_a);
+    const auto id_b = observed_program_id(report_b);
+    text("program_id", tr(Str::HostRowProgram), id_a.value_or(""), id_b.value_or(""),
+         id_a ? "ok" : "unknown", id_b ? "ok" : "unknown");
+    text("title_name", tr(Str::HostRowTitle), a.title_name, b.title_name, a.title_identity_status, b.title_identity_status);
+    text("application_version", tr(Str::HostRowAppVersion), a.application_version, b.application_version,
+         a.application_version_status, b.application_version_status);
+    text("launch_context", tr(Str::HostRowLaunch), a.launch_context, b.launch_context,
+         a.launch_context_status, b.launch_context_status);
+    text("hos_version", tr(Str::HostRowHos), a.hos_version, b.hos_version, a.hos_version_status, b.hos_version_status);
+    const auto hen_a = hen_observation(a.hen_identity);
+    const auto hen_b = hen_observation(b.hen_identity);
+    const bool hen_same_kind = (hen_a == "kaihen") == (hen_b == "kaihen");
+    text("hen_identity", tr(Str::HostRowHen), hen_a, hen_b, a.hen_identity_status, b.hen_identity_status,
+         hen_same_kind || a.hen_identity_status != "ok" || b.hen_identity_status != "ok"
+             ? "" : "different HEN identity detail",
+         "HEN build unverified");
+    text("loader_identity", tr(Str::HostRowLoader), a.loader_identity, b.loader_identity,
+         a.loader_identity_status, b.loader_identity_status);
+    text("kaibench_build", tr(Str::HostRowBuild), a.kaibench_build_version, b.kaibench_build_version,
+         a.kaibench_build_status, b.kaibench_build_status);
+    state("donor_modules", tr(Str::HostRowDonor), a.donor_modules_status, b.donor_modules_status);
+    state("bootstrap_entrypoint", tr(Str::HostRowBootstrap), a.bootstrap_entrypoint_status, b.bootstrap_entrypoint_status);
+    const bool known_a = known_generation(a.console_generation);
+    const bool known_b = known_generation(b.console_generation);
+    text("generation", tr(Str::HostRowGeneration), a.console_generation, b.console_generation,
+         known_a ? "ok" : "unknown", known_b ? "ok" : "unknown",
+         !known_a || !known_b ? "generation unknown" :
+         a.console_generation != b.console_generation ? "generation mismatch" : "");
+
+    const auto add_snapshot = [&](const HostSnapshot& left, const HostSnapshot& right, bool startup) {
+        const std::string prefix = startup ? "startup." : "";
+        const std::string label = std::string(tr(startup ? Str::HostPhaseStartup : Str::HostPhasePostInit)) + " · ";
+        const auto add_probe = [&](const char* id, const char* name, const char* unit, auto member) {
+            probe(prefix + id, label + name, unit, left.*member, right.*member);
+        };
+        add_probe("physical_total", tr(Str::HostRowPhysical), "bytes", &HostSnapshot::physical_memory_bytes);
+        add_probe("physical_used", tr(Str::HostRowUsed), "bytes", &HostSnapshot::physical_memory_used_bytes);
+        derived(prefix + "physical_remaining", label + tr(Str::HostRowRemaining), "bytes",
+                remaining_budget(left), remaining_budget(right),
+                left.physical_memory_remaining_bytes.status, right.physical_memory_remaining_bytes.status);
+        add_probe("non_system_total", tr(Str::HostRowNonSystem), "bytes", &HostSnapshot::non_system_memory_bytes);
+        add_probe("non_system_used", tr(Str::HostRowNonSystemUsed), "bytes", &HostSnapshot::non_system_memory_used_bytes);
+        add_probe("heap_override", tr(Str::HostRowHeapOverride), "bytes", &HostSnapshot::heap_override_bytes);
+        add_probe("allocator_total", tr(Str::HostRowAllocatorTotal), "bytes", &HostSnapshot::allocator_total_bytes);
+        add_probe("allocator_free", tr(Str::HostRowAllocator), "bytes", &HostSnapshot::allocator_free_bytes);
+        if (!startup) {
+            probe("kaibench_footprint", tr(Str::HostRowFootprint), "bytes", a.kaibench_footprint_bytes,
+                  b.kaibench_footprint_bytes);
+        }
+        derived(prefix + "core_count", label + tr(Str::HostRowCoreCount), "count", observed_core_count(left),
+                observed_core_count(right), left.core_count.status, right.core_count.status);
+        add_probe("preferred_core", tr(Str::HostRowPreferred), "core_id", &HostSnapshot::preferred_core);
+        add_probe("core_mask", tr(Str::HostRowCoreMask), "bitmask", &HostSnapshot::core_mask);
+        add_probe("affinity_mask", tr(Str::HostRowAffinity), "bitmask", &HostSnapshot::affinity_mask);
+        add_probe("priority_mask", tr(Str::HostRowPriority), "bitmask", &HostSnapshot::priority_mask);
+        add_probe("free_threads", tr(Str::HostRowThreads), "count", &HostSnapshot::available_thread_count);
+        add_probe("kernel_resource_limit", tr(Str::HostRowKernelLimit), "bytes", &HostSnapshot::kernel_resource_limit);
+        add_probe("kernel_resource_used", tr(Str::HostRowKernelUsed), "bytes", &HostSnapshot::kernel_resource_used);
+
+        const auto add_limit = [&](std::string id, std::string name, const char* unit,
+                                   const HostKernelLimit& lhs, const HostKernelLimit& rhs) {
+            probe(prefix + id + "_limit", label + name + " · " + tr(Str::HostCmpLimit), unit, lhs.limit, rhs.limit);
+            probe(prefix + id + "_current", label + name + " · " + tr(Str::HostCmpCurrent), unit, lhs.current, rhs.current);
+        };
+        add_limit("thread", tr(Str::HostCmpThreads), "count", left.thread_limit, right.thread_limit);
+        add_limit("event", tr(Str::HostCmpEvents), "count", left.event_limit, right.event_limit);
+        add_limit("transfer_memory", tr(Str::HostCmpTransfer), "count", left.transfer_memory_limit, right.transfer_memory_limit);
+        add_limit("session", tr(Str::HostCmpSessions), "count", left.session_limit, right.session_limit);
+        add_limit("memory", tr(Str::PageMemory), "bytes", left.memory_limit, right.memory_limit);
+
+        const auto space = [&](const auto& lhs, const auto& rhs, std::string id, std::string name,
+                               std::string largest, std::string aligned, bool known_parameters = true) {
+            const auto add = [&](std::string key, std::string title, const char* unit,
+                                 auto lv, auto rv, bool compare_alignment = false) {
+                const auto status = [](const auto& value) {
+                    return value.status == ProbeStatus::Ok && !value.probe_complete
+                               ? std::string("incomplete") : probe_state(value.status);
+                };
+                const auto ls = status(lhs);
+                const auto rs = status(rhs);
+                const bool compatible = lhs.alignment_bytes == rhs.alignment_bytes &&
+                                        lhs.margin_bytes == rhs.margin_bytes;
+                std::string reason;
+                if (compare_alignment && lv && rv && ls == "ok" && rs == "ok") {
+                    if (!known_parameters) {
+                        reason = "alignment or margin unknown";
+                    } else if (!compatible) {
+                        reason = "alignment or margin mismatch";
+                    }
+                }
+                measure(prefix + key, label + title, unit, ls == "ok" ? lv : std::nullopt,
+                        rs == "ok" ? rv : std::nullopt, ls, rs, std::move(reason));
+            };
+            add(id + "_mapped", name + " · " + tr(Str::HostRowMapped), "bytes", lhs.mapped_bytes, rhs.mapped_bytes);
+            add(id + "_unmapped", name + " · " + tr(Str::HostRowUnmappedTotal), "bytes", lhs.unmapped_bytes, rhs.unmapped_bytes);
+            add(std::move(largest), name + " · " + tr(Str::HostRowUnmapped), "bytes",
+                lhs.largest_contiguous_unmapped_bytes, rhs.largest_contiguous_unmapped_bytes);
+            add(std::move(aligned), name + " · " + tr(Str::HostRowAligned), "bytes",
+                lhs.aligned_free_span_bytes, rhs.aligned_free_span_bytes, true);
+            add(id + "_free_spans", name + " · " + tr(Str::HostCmpFreeSpans), "count", lhs.unmapped_span_count, rhs.unmapped_span_count);
+        };
+        const auto& la = left.address_space;
+        const auto& ra = right.address_space;
+        derived(prefix + "process_total", label + tr(Str::HostRegionProcess) + " · " + tr(Str::HostRowSize), "bytes",
+                complete_space_value(la, la.total_bytes), complete_space_value(ra, ra.total_bytes),
+                la.status, ra.status);
+        space(la, ra, "process", tr(Str::HostRegionProcess), "largest_unmapped", "aligned_free");
+        const auto region = [&](std::string id, std::string name, const HostVirtualRegion& lhs,
+                                const HostVirtualRegion& rhs) {
+            measure(prefix + id + "_size", label + name + " · " + tr(Str::HostRowSize), "bytes", lhs.size, rhs.size,
+                    probe_state(lhs.status), probe_state(rhs.status));
+            space(lhs, rhs, id, name, id + "_largest", id + "_aligned",
+                  lhs.alignment_parameters_known && rhs.alignment_parameters_known);
+        };
+        region("stack", tr(Str::HostRegionStack), left.stack, right.stack);
+        region("alias", tr(Str::HostRegionAlias), left.alias, right.alias);
+        region("heap", tr(Str::HostRegionHeap), left.heap, right.heap);
+        region("aslr", tr(Str::HostRegionAslr), left.aslr, right.aslr);
+    };
+    add_snapshot(a.post_init, b.post_init, false);
+    add_snapshot(a.startup, b.startup, true);
+
+    const auto& ga = a.graphics;
+    const auto& gb = b.graphics;
+    const auto add_graphics = [&](const char* id, const char* name, auto member,
+                                  const std::string& sa, const std::string& sb) {
+        measure(id, name, "bytes", sa == "ok" ? ga.*member : std::nullopt,
+                sb == "ok" ? gb.*member : std::nullopt, sa, sb);
+    };
+    add_graphics("gpu_device_local", tr(Str::HostCmpGpuCapacity), &HostGraphicsObservation::device_local_bytes,
+                 ga.vulkan_status, gb.vulkan_status);
+    add_graphics("gpu_device_local_budget", tr(Str::HostCmpGpuBudget),
+                 &HostGraphicsObservation::device_local_budget_bytes, ga.memory_budget_status, gb.memory_budget_status);
+
+    const auto ca = a.allocation_capability.value_or(HostAllocationCapability{});
+    const auto cb = b.allocation_capability.value_or(HostAllocationCapability{});
+    const std::string sa = allocation_capability_status_id(ca.status);
+    const std::string sb = allocation_capability_status_id(cb.status);
+    const auto alloc = [&](const char* id, const char* name, auto left, auto right,
+                           std::string note = {}) {
+        measure(id, name, "bytes", left, right, sa, sb, {}, std::move(note));
+    };
+    alloc("largest_tested_allocation", tr(Str::HostRowLargestTested), tested_allocation_bytes(ca),
+          tested_allocation_bytes(cb), sa == "integrity_failed" || sb == "integrity_failed"
+                                           ? "Page readback failed in one or both runs" : "");
+    alloc("largest_reserved_allocation", tr(Str::HostRowAllocationReserved),
+          ca.largest_reserved_bytes, cb.largest_reserved_bytes);
+    alloc("allocation_last_attempt", tr(Str::HostRowAllocationAttempt), ca.last_attempted_bytes, cb.last_attempted_bytes);
+    alloc("allocation_requested_ceiling", tr(Str::HostRowAllocationCeiling), ca.requested_bytes, cb.requested_bytes);
+    alloc("allocation_preflight_ceiling", tr(Str::HostRowPreflightCeiling),
+          ca.preflight_ceiling_bytes, cb.preflight_ceiling_bytes);
+    alloc("allocation_alignment", tr(Str::HostRowAlignment),
+          ca.alignment_bytes != 0U ? std::make_optional(ca.alignment_bytes) : std::nullopt,
+          cb.alignment_bytes != 0U ? std::make_optional(cb.alignment_bytes) : std::nullopt);
+    alloc("allocation_safety_reserve", tr(Str::HostCmpReserve), ca.safety_reserve_bytes, cb.safety_reserve_bytes);
+    alloc("allocation_pool_reserve", tr(Str::HostCmpPoolReserve),
+          ca.alignment_pool_safety_reserve_bytes, cb.alignment_pool_safety_reserve_bytes);
+    text("allocation_stop_reason", tr(Str::HostCmpStop), ca.stop_reason, cb.stop_reason, "ok", "ok");
+    state("allocation_status", tr(Str::HostRowAllocation), sa, sb);
+    state("vulkan", tr(Str::HostRowVulkan), ga.vulkan_status, gb.vulkan_status);
+    state("egl_gles", tr(Str::HostRowEgl), ga.egl_gles_status, gb.egl_gles_status);
+    state("jit", tr(Str::HostRowJit), ga.jit_status, gb.jit_status);
+    state("video_decoder", tr(Str::HostRowVideo), ga.video_decoder_status, gb.video_decoder_status);
 }
 
 std::string join_reasons(const std::vector<std::string>& reasons) {
@@ -465,6 +907,7 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         }
     }
 
+    append_host_profile_items(report_a, report_b, cmp);
     return cmp;
 }
 

@@ -34,8 +34,35 @@ struct StressSuiteOptions {
 /// Default interval between read-only thermal/clock telemetry samples outside timed slices.
 inline constexpr std::uint32_t kDefaultStressSampleIntervalMs = 10000U;
 
-/// Returns true iff live read-only SoC temperature (`soc_temp_mc`) is Ok and within sane mC bounds.
+/// Sane millidegree-Celsius window for a live temperature reading.
+/// Readings outside this window are treated as a lost sensor, not as a threshold crossing.
+inline constexpr std::int32_t kThermalSaneMinMc = -20000;
+inline constexpr std::int32_t kThermalSaneMaxMc = 150000;
+
+/// Conservative software protection defaults for sustained CPU stress.
+/// These are not official hardware limits, SoC ratings, or system thermal limits.
+/// KaiBench never changes clocks, voltages, fan curves, or system thermal limits.
+inline constexpr std::int32_t kSoftwareSocAbortTempMc = 80000;  // 80 °C
+inline constexpr std::int32_t kSoftwarePcbAbortTempMc = 65000;  // 65 °C
+
+enum class ThermalAbortKind {
+    None = 0,
+    ThresholdExceeded,
+    SensorLost,
+};
+
+struct ThermalAbortDecision {
+    ThermalAbortKind kind{ThermalAbortKind::None};
+    StructuredError error{};
+};
+
+/// Both SoC and PCB must be Ok and inside the sane window.
 [[nodiscard]] bool is_thermal_sensor_valid(const platform::SystemProbeSnapshot& snap) noexcept;
+
+/// Required-sensor decision used at each stress telemetry interval.
+/// Sensor loss (missing, failed, or outside the sane window) is reported before a threshold crossing.
+[[nodiscard]] ThermalAbortDecision evaluate_stress_thermal_abort(
+    const platform::SystemProbeSnapshot& snap);
 
 /// Returns preset duration in seconds (300, 600, or 1200).
 [[nodiscard]] constexpr std::uint32_t stress_preset_seconds(StressPreset preset) noexcept {

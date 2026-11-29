@@ -42,6 +42,11 @@ enum class SubtestStatus {
     Unsupported,
     Failed,
     Cancelled,
+    /// Sustained stress stopped because a required thermal sensor crossed the
+    /// conservative software threshold or became invalid. Not an official hardware limit.
+    ThermalAbort,
+    /// Long GPU stress is not started: OunceVK suspends the UI framebuffer.
+    DisabledPendingLiveDisplayLifecycle,
 };
 
 struct StructuredError {
@@ -49,6 +54,24 @@ struct StructuredError {
     std::string code{};
     std::string reason{};
     std::string context{};
+};
+
+}  // namespace kaibench::bench
+
+#include "platform/host_profile_types.hpp"
+
+namespace kaibench::bench {
+
+struct WorkerAffinityObservation {
+    std::uint32_t worker_index{0};
+    std::optional<std::int32_t> target_core{};
+    std::optional<std::uint32_t> observed_core_before{};
+    std::optional<std::uint32_t> observed_core_after{};
+    bool pin_requested{false};
+    bool pin_attempted{false};
+    bool pin_succeeded{false};
+    bool migrated{false};
+    std::optional<StructuredError> error{};
 };
 
 struct SampleRecord {
@@ -60,6 +83,9 @@ struct SampleRecord {
     std::optional<std::uint64_t> control_loop_ns{};
     std::optional<std::uint64_t> cpu_submit_ns{};
     std::vector<std::uint64_t> frame_durations_ns{};
+    std::vector<WorkerAffinityObservation> worker_observations{};
+    std::optional<std::uint64_t> cpu_record_ns{};
+    std::optional<std::uint64_t> cpu_queue_submit_ns{};
 };
 
 struct GraphicsWorkloadMeta {
@@ -81,6 +107,10 @@ struct GraphicsWorkloadMeta {
     std::string presentation_mode{"offscreen_only"};
     std::string vertex_shader_sha256{};
     std::string fragment_shader_sha256{};
+    std::string fps_basis{"offscreen_gpu_execution"};
+    std::optional<double> presented_fps{};
+    std::optional<std::uint64_t> cpu_record_median_ns{};
+    std::optional<std::uint64_t> cpu_queue_submit_median_ns{};
 };
 
 struct MemoryWorkloadMeta {
@@ -95,6 +125,8 @@ struct MemoryWorkloadMeta {
     std::optional<std::uint64_t> raw_median_batch_ns{};
     std::optional<std::uint64_t> net_median_batch_ns{};
     std::optional<std::uint64_t> min_timer_resolution_ns{};
+    std::optional<std::uint64_t> logical_rw_bytes_per_sample{};
+    std::string traffic_accounting_model{};
 };
 
 struct StorageWorkloadMeta {
@@ -167,6 +199,9 @@ struct AffinityReport {
     std::vector<std::uint32_t> observed_cores{};
     bool migrated{false};
     std::optional<StructuredError> error{};
+    bool pin_supported{false};
+    bool verified{false};
+    std::vector<WorkerAffinityObservation> worker_observations{};
 };
 
 struct ValidationReport {
@@ -220,6 +255,8 @@ struct BuildInfo {
     std::string shader_compiler{};
     std::string shader_flags{};
     std::string shader_catalog_digest{};
+    std::string libounce_version{};
+    std::string ouncevk_version{};
 
     bool operator==(const BuildInfo&) const = default;
 };
@@ -233,6 +270,7 @@ struct EnvironmentInfo {
     std::vector<std::int32_t> permitted_cores{};
     bool environment_changed{false};
     std::vector<std::string> environment_change_notes{};
+    std::optional<std::uint32_t> performance_config{};
 };
 
 struct BenchmarkReport {
@@ -251,6 +289,8 @@ struct BenchmarkReport {
     std::vector<WorkloadResult> results{};
     std::vector<StructuredError> errors{};
     std::vector<CacheTransitionInference> inferences{};
+    /// Omitted on benchmark-only reports. Present host profiles are not compatibility claims.
+    std::optional<platform::HostProfile> host_profile{};
 };
 
 [[nodiscard]] constexpr const char* run_profile_id(RunProfile p) noexcept {
@@ -318,6 +358,10 @@ struct BenchmarkReport {
             return "FAILED";
         case SubtestStatus::Cancelled:
             return "CANCELLED";
+        case SubtestStatus::ThermalAbort:
+            return "THERMAL_ABORT";
+        case SubtestStatus::DisabledPendingLiveDisplayLifecycle:
+            return "disabled_pending_live_display_lifecycle";
     }
     return "FAILED";
 }
