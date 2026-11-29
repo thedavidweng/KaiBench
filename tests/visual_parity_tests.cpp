@@ -1,5 +1,6 @@
 #include "test_runner.hpp"
 #include "compiled_shaders.hpp"
+#include "i18n/strings.hpp"
 #include "platform/system_probes.hpp"
 #include "report/comparison.hpp"
 #include "report/report_store.hpp"
@@ -497,6 +498,119 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
     }
 }
 
+KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin) {
+    namespace i18n = kaibench::i18n;
+    struct RestoreEnglish {
+        ~RestoreEnglish() { i18n::set_language(i18n::Language::En); }
+    } restore;
+
+    const auto snap = make_ns2_probe_snapshot(OperationMode::Handheld, /*vk_ok=*/true);
+    const auto no_vk = make_ns2_probe_snapshot(OperationMode::Handheld, /*vk_ok=*/false);
+    const auto rich_report = make_rich_full_report();
+
+    SavedReportEntry a{};
+    a.file_name = "run-a.json";
+    a.display_datetime = "2026-11-27 12:00:00Z";
+    a.report = rich_report;
+    a.report.run_id = "kb-20261127-120000-0002";
+    a.report.status = RunStatus::Completed;
+    SavedReportEntry b = a;
+    b.file_name = "run-b.json";
+    b.display_datetime = "2026-11-27 11:30:00Z";
+    b.report.run_id = "kb-20261127-113000-0001";
+    b.report.status = RunStatus::Partial;
+    b.report.probes.launch_context.kind = LaunchContextKind::Ns1Compat;
+    b.report.results.back().timing_method = "wall_clock_fence";
+    b.report.results[0].metrics.median_value = 12.10;
+    const std::vector<SavedReportEntry> hist = {a, b};
+
+    constexpr int W = 1280, H = 720;
+    std::vector<std::uint32_t> px(static_cast<std::size_t>(W * H), 0U);
+    Canvas canvas(px.data(), W, H, W);
+    const std::uint32_t bg = pal::kBackground.to_abgr8888();
+
+    for (std::size_t li = 0; li < i18n::kLanguageCount; ++li) {
+        const auto lang = static_cast<i18n::Language>(li);
+        i18n::set_language(lang);
+        const std::string prefix = std::string("i18n_") + i18n::language_tag(lang) + "_";
+        int shot = 0;
+        const auto capture = [&](const char* name) {
+            maybe_dump_ppm(prefix + std::to_string(++shot) + "_" + name, W, H, px);
+            KB_EXPECT_FALSE(region_has_non_bg_color(px, W, 1242, 100, 1278, 640, bg));
+            // Long footer hint labels must not run past the left margin.
+            KB_EXPECT_FALSE(region_has_non_bg_color(px, W, 0, 650, 20, 700, bg));
+        };
+
+        AppState st;
+        st.focus_zone = FocusZone::Content;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report, &hist);
+        capture("overview");
+
+        st.active_page = PageId::Cpu;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report);
+        capture("cpu");
+        st.active_page = PageId::Memory;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report);
+        capture("memory");
+        st.active_page = PageId::Gpu;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report);
+        capture("gpu");
+        render_app_frame(canvas, st, no_vk, nullptr, nullptr);
+        capture("gpu_unavailable");
+        st.active_page = PageId::Storage;
+        render_app_frame(canvas, st, snap);
+        capture("storage");
+        st.active_page = PageId::StressTest;
+        render_app_frame(canvas, st, snap);
+        capture("stress");
+        st.active_page = PageId::SystemInfo;
+        render_app_frame(canvas, st, snap);
+        capture("system_info");
+
+        st.active_page = PageId::History;
+        st.set_history_run_ids({a.report.run_id, b.report.run_id});
+        st.selected_run_a_id = a.report.run_id;
+        st.selected_run_b_id = b.report.run_id;
+        st.history_focus = HistoryFocusItem::CompareBtn;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report, &hist);
+        capture("history");
+        st.history_view_mode = HistoryViewMode::Compare;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report, &hist);
+        capture("compare");
+        st.history_view_mode = HistoryViewMode::List;
+        st.confirm_clear_history = true;
+        render_app_frame(canvas, st, snap, nullptr, &rich_report, &hist);
+        capture("history_clear");
+
+        AppState confirm;
+        confirm.apply_buttons(NavButton::A);
+        render_app_frame(canvas, confirm, snap);
+        capture("confirm");
+
+        AppState running;
+        running.benchmark_running = true;
+        running.active_run_suite = "full";
+        RunnerProgress prog{};
+        prog.state = RunnerState::Measure;
+        prog.profile = RunProfile::Standard;
+        prog.current_test_name = "GPU Graphics Technical PBR";
+        prog.completed_steps = 11U;
+        prog.total_steps = 20U;
+        prog.status_detail = i18n::tr_fmt(i18n::Str::RunMeasuring, {"3", "5"});
+        render_app_frame(canvas, running, snap, &prog, nullptr);
+        capture("progress");
+        prog.cancel_requested = true;
+        render_app_frame(canvas, running, snap, &prog, nullptr);
+        capture("progress_cancelling");
+
+        AppState sidebar;
+        sidebar.focus_zone = FocusZone::Sidebar;
+        sidebar.active_page = PageId::History;
+        sidebar.focused_nav_index = 2U;
+        render_app_frame(canvas, sidebar, snap);
+        capture("sidebar_hints");
+    }
+}
 KB_TEST(saved_console_report_replay_when_requested) {
     const char* directory = std::getenv("KAIBENCH_REPLAY_REPORT_DIR");
     if (!directory || !directory[0]) return;

@@ -3,17 +3,20 @@
 #include "bench/runner.hpp"
 #include "gpu/vulkan_backend.hpp"
 #include "gpu/vulkan_probe.hpp"
+#include "i18n/strings.hpp"
 #include "platform/system_probes.hpp"
 #include "report/report_store.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 #include "ui/display_coexistence.hpp"
+#include "ui/font.hpp"
 #include "ui/renderer.hpp"
 
 #include <switch.h>
 
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -117,6 +120,27 @@ int main(int argc, char* argv[]) {
         }
     };
     record_stage("startup", 0);
+
+    // Read-only: the UI follows the console language and never writes system settings. An
+    // unreadable language leaves the UI in English.
+    Result language_rc = setInitialize();
+    if (R_SUCCEEDED(language_rc)) {
+        u64 language_code = 0;
+        language_rc = setGetLanguageCode(&language_code);
+        if (R_SUCCEEDED(language_rc)) {
+            kaibench::i18n::set_language(kaibench::i18n::language_from_code(language_code));
+        }
+        setExit();
+    }
+    record_stage("language_detect", language_rc);
+
+    try {
+        kaibench::ui::init_fonts();
+    } catch (const std::exception& error) {
+        record_stage((std::string("fonts_failed: ") + error.what()).c_str(), -1);
+        return 1;
+    }
+    record_stage("fonts_loaded", 0);
 
     // The temporary probe retires its GSV session before the framebuffer opens.
     auto gpu_caps = kaibench::gpu::probe_default_vulkan_capabilities();
@@ -255,7 +279,7 @@ int main(int argc, char* argv[]) {
                     status != kaibench::ui::CoexistenceStatus::VulkanUnavailable) {
                     record_stage("gpu_handoff_failed", static_cast<std::int32_t>(status));
                     if (!restore_ui()) break;
-                    app_state.cta_notice = "GPU handoff failed; see lifecycle.log";
+                    app_state.cta_notice = kaibench::i18n::tr(kaibench::i18n::Str::NoticeGpuHandoffFailed);
                     continue;
                 }
             }
@@ -287,7 +311,7 @@ int main(int argc, char* argv[]) {
             } else {
                 record_stage("benchmark_start_failed", 0);
                 if (gpu_session_active && !restore_ui()) break;
-                app_state.cta_notice = "Could not start benchmark; see lifecycle.log";
+                app_state.cta_notice = kaibench::i18n::tr(kaibench::i18n::Str::NoticeStartFailed);
             }
         }
 
@@ -298,10 +322,10 @@ int main(int argc, char* argv[]) {
             last_report.reset();
             recent = {};
             if (cleared.ok) {
-                app_state.cta_notice =
-                    "Cleared " + std::to_string(cleared.removed_count) + " KaiBench reports";
+                app_state.cta_notice = kaibench::i18n::tr_fmt(
+                    kaibench::i18n::Str::NoticeCleared, {std::to_string(cleared.removed_count)});
             } else {
-                app_state.cta_notice = "Clear history completed with errors";
+                app_state.cta_notice = kaibench::i18n::tr(kaibench::i18n::Str::NoticeClearErrors);
             }
         }
 
@@ -318,11 +342,14 @@ int main(int argc, char* argv[]) {
             reload_history(history_entries);
             const auto prog_done = runner.snapshot_progress();
             if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
-                app_state.cta_notice = prog_done.last_report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)";
+                app_state.cta_notice = kaibench::i18n::tr(prog_done.last_report_path.empty()
+                                                              ? kaibench::i18n::Str::StateCancelled
+                                                              : kaibench::i18n::Str::NoticeCancelledPartial);
             } else if (!prog_done.last_report_path.empty()) {
-                app_state.cta_notice = "Saved: " + prog_done.last_report_path;
+                app_state.cta_notice =
+                    kaibench::i18n::tr_fmt(kaibench::i18n::Str::NoticeSaved, {prog_done.last_report_path});
             } else {
-                app_state.cta_notice = "Benchmark finished";
+                app_state.cta_notice = kaibench::i18n::tr(kaibench::i18n::Str::NoticeFinished);
             }
         }
 

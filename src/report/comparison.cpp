@@ -1,5 +1,7 @@
 #include "report/comparison.hpp"
 
+#include "i18n/strings.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -11,6 +13,9 @@ namespace {
 
 using namespace kaibench::bench;
 using namespace kaibench::platform;
+using i18n::Str;
+using i18n::tr;
+using i18n::tr_fmt;
 
 std::string format_signed_2(double v) {
     char buf[48];
@@ -37,7 +42,7 @@ std::string format_clocks_summary(const SystemProbeSnapshot& p) {
 
 std::string format_driver_summary(const SystemProbeSnapshot& p) {
     if (!p.vulkan_available) {
-        return "Vulkan unavailable (" + std::to_string(p.vk_init_result) + ")";
+        return tr_fmt(Str::CmpVulkanUnavailable, {std::to_string(p.vk_init_result)});
     }
     if (p.gpu_capabilities.has_value()) {
         const auto& c = *p.gpu_capabilities;
@@ -65,7 +70,7 @@ std::string format_sdk_summary(const BuildInfo& b) {
 
 std::string format_fw_summary(const EnvironmentInfo& env, const SystemProbeSnapshot& p) {
     std::string fw = env.firmware_version.value_or(
-        p.firmware_version.ok() ? *p.firmware_version.value : "unknown");
+        p.firmware_version.ok() ? *p.firmware_version.value : tr(Str::ValUnknown));
     if (env.hos_version.has_value() && *env.hos_version != fw) {
         fw += " (HOS " + *env.hos_version + ")";
     }
@@ -79,9 +84,7 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
     ctx.has_partial_or_cancelled_run =
         (a.status != RunStatus::Completed) || (b.status != RunStatus::Completed);
     if (ctx.has_partial_or_cancelled_run) {
-        ctx.partial_notice =
-            "Partial/cancelled run (" + std::string(run_status_id(a.status)) + " vs " +
-            run_status_id(b.status) + "): no category scores; comparable completed subtests only";
+        ctx.partial_notice = tr_fmt(Str::CmpPartial, {run_status_id(a.status), run_status_id(b.status)});
     }
 
     auto add_item = [&](const char* label,
@@ -112,19 +115,19 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
     const std::string lc_a = launch_context_short_id(a.probes.launch_context.kind);
     const std::string lc_b = launch_context_short_id(b.probes.launch_context.kind);
     const auto host_id = [](const SystemProbeSnapshot& p) {
-        return p.program_id.ok() ? format_hex64(*p.program_id.value) : "Unknown";
+        return p.program_id.ok() ? format_hex64(*p.program_id.value) : tr(Str::ValUnknown);
     };
     const bool known_hosts = a.probes.program_id.ok() && b.probes.program_id.ok();
-    add_item("Host Program ID", host_id(a.probes), host_id(b.probes), known_hosts, !known_hosts);
-    add_item("Launch Context", lc_a, lc_b, true, false);
+    add_item(tr(Str::EnvHostProgramId), host_id(a.probes), host_id(b.probes), known_hosts, !known_hosts);
+    add_item(tr(Str::RowLaunchContext), lc_a, lc_b, true, false);
 
     const std::string mode_a = std::string(operation_mode_label(a.environment.operation_mode)) + "/" +
                                performance_mode_label(a.environment.performance_mode);
     const std::string mode_b = std::string(operation_mode_label(b.environment.operation_mode)) + "/" +
                                performance_mode_label(b.environment.performance_mode);
-    add_item("Mode / Perf", mode_a, mode_b, true, false);
+    add_item(tr(Str::EnvModePerf), mode_a, mode_b, true, false);
 
-    add_item("Firmware / HOS",
+    add_item(tr(Str::EnvFirmware),
              format_fw_summary(a.environment, a.probes),
              format_fw_summary(b.environment, b.probes),
              false,
@@ -132,40 +135,40 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
     const bool different_driver_version =
         a.probes.gpu_capabilities && b.probes.gpu_capabilities &&
         a.probes.gpu_capabilities->driver_version != b.probes.gpu_capabilities->driver_version;
-    add_item("Driver / GPU",
+    add_item(tr(Str::EnvDriverGpu),
              format_driver_summary(a.probes),
              format_driver_summary(b.probes),
              false,
              true,
              different_driver_version);
-    add_item("SDK / Build",
+    add_item(tr(Str::EnvSdkBuild),
              format_sdk_summary(a.build_info),
              format_sdk_summary(b.build_info),
              false,
              true,
              a.build_info != b.build_info);
-    add_item("Clocks",
+    add_item(tr(Str::EnvClocks),
              format_clocks_summary(a.probes),
              format_clocks_summary(b.probes),
              false,
              true);
     const auto core_mask = [](const SystemProbeSnapshot& p) {
-        return p.allowed_core_mask.ok() ? format_hex64(*p.allowed_core_mask.value) : "Unknown";
+        return p.allowed_core_mask.ok() ? format_hex64(*p.allowed_core_mask.value) : tr(Str::ValUnknown);
     };
     const auto memory_budget = [](const SystemProbeSnapshot& p) {
-        return p.total_memory_bytes.ok() ? format_bytes_mib(*p.total_memory_bytes.value) : "Unknown";
+        return p.total_memory_bytes.ok() ? format_bytes_mib(*p.total_memory_bytes.value) : tr(Str::ValUnknown);
     };
     const auto perf_config = [](const SystemProbeSnapshot& p) {
-        return p.performance_config.ok() ? format_hex32(*p.performance_config.value) : "Unknown";
+        return p.performance_config.ok() ? format_hex32(*p.performance_config.value) : tr(Str::ValUnknown);
     };
     const auto temperature = [](const SystemProbeSnapshot& p) {
-        return p.soc_temp_mc.ok() ? format_temp_mc(*p.soc_temp_mc.value) : "Unknown";
+        return p.soc_temp_mc.ok() ? format_temp_mc(*p.soc_temp_mc.value) : tr(Str::ValUnknown);
     };
-    add_item("Allowed CPU mask", core_mask(a.probes), core_mask(b.probes), true, false);
-    add_item("Process memory budget", memory_budget(a.probes), memory_budget(b.probes), true, false);
-    add_item("Performance config", perf_config(a.probes), perf_config(b.probes), false, true);
-    add_item("SoC temperature", temperature(a.probes), temperature(b.probes), false, true);
-    add_item("Profile / Status",
+    add_item(tr(Str::EnvCpuMask), core_mask(a.probes), core_mask(b.probes), true, false);
+    add_item(tr(Str::EnvMemBudget), memory_budget(a.probes), memory_budget(b.probes), true, false);
+    add_item(tr(Str::EnvPerfConfig), perf_config(a.probes), perf_config(b.probes), false, true);
+    add_item(tr(Str::EnvSocTemp), temperature(a.probes), temperature(b.probes), false, true);
+    add_item(tr(Str::EnvProfileStatus),
              std::string(run_profile_id(a.profile)) + " (" + run_status_id(a.status) + ")",
              std::string(run_profile_id(b.profile)) + " (" + run_status_id(b.status) + ")",
              false,
@@ -187,6 +190,7 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
         ctx.experiment_class = ComparisonExperimentClass::Controlled;
     }
     ctx.classification_label = experiment_class_label(ctx.experiment_class);
+    ctx.attribution_note = tr(Str::CmpAttribution);
     return ctx;
 }
 
@@ -202,16 +206,16 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
         reasons.push_back("environment_changed in Run B");
     }
     if (a.status != SubtestStatus::Completed) {
-        reasons.push_back(std::string("Run A status: ") + subtest_status_id(a.status));
+        reasons.push_back(tr_fmt(Str::CmpRunStatus, {"A", subtest_status_id(a.status)}));
     }
     if (b.status != SubtestStatus::Completed) {
-        reasons.push_back(std::string("Run B status: ") + subtest_status_id(b.status));
+        reasons.push_back(tr_fmt(Str::CmpRunStatus, {"B", subtest_status_id(b.status)}));
     }
     if (a.status == SubtestStatus::Completed && !a.comparable) {
-        reasons.push_back("Run A marked non-comparable");
+        reasons.push_back(tr_fmt(Str::CmpNonComparable, {"A"}));
     }
     if (b.status == SubtestStatus::Completed && !b.comparable) {
-        reasons.push_back("Run B marked non-comparable");
+        reasons.push_back(tr_fmt(Str::CmpNonComparable, {"B"}));
     }
 
     if (a.workload_version != b.workload_version) {
@@ -294,15 +298,15 @@ MetricDirection metric_direction_for_unit(const std::string& unit) noexcept {
 const char* experiment_class_label(ComparisonExperimentClass c) noexcept {
     switch (c) {
         case ComparisonExperimentClass::Controlled:
-            return "Controlled comparison";
+            return tr(Str::ExpControlled);
         case ComparisonExperimentClass::IntentionalCrossContext:
-            return "Cross-host / context / mode";
+            return tr(Str::ExpIntentional);
         case ComparisonExperimentClass::CrossContextWithUncontrolledDiffs:
-            return "Cross-context + uncontrolled diffs";
+            return tr(Str::ExpCrossUncontrolled);
         case ComparisonExperimentClass::UncontrolledDifferences:
-            return "Uncontrolled differences";
+            return tr(Str::ExpUncontrolled);
     }
-    return "Controlled comparison";
+    return tr(Str::ExpControlled);
 }
 
 ReportComparison compare_reports(const BenchmarkReport& report_a,
@@ -335,8 +339,8 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
             item.thread_count_a = ra.thread_count;
             item.workload_mode_a = ra.workload_mode;
             item.timing_method_a = ra.timing_method;
-            item.mismatch_reasons.push_back("Missing in Run B");
-            item.summary_line = "INCOMPARABLE (Missing in Run B)";
+            item.mismatch_reasons.push_back(tr(Str::CmpMissingB));
+            item.summary_line = tr_fmt(Str::CmpIncomparable, {tr(Str::CmpMissingB)});
             ++cmp.missing_count;
             cmp.items.push_back(std::move(item));
             continue;
@@ -370,16 +374,16 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
             std::isfinite(*item.value_a) && std::isfinite(*item.value_b);
         if (item.mismatch_reasons.empty()) {
             if (!values_finite) {
-                item.mismatch_reasons.push_back("Missing or non-finite median value");
+                item.mismatch_reasons.push_back(tr(Str::CmpMissingValue));
             } else if (*item.value_b <= 0.0 ||
                        (item.direction == MetricDirection::LowerIsBetter && *item.value_a <= 0.0)) {
-                item.mismatch_reasons.push_back("Invalid denominator (zero or non-positive)");
+                item.mismatch_reasons.push_back(tr(Str::CmpInvalidDenominator));
             }
         }
 
         if (!item.mismatch_reasons.empty()) {
             item.status = ComparisonStatus::Incomparable;
-            item.summary_line = "INCOMPARABLE (" + join_reasons(item.mismatch_reasons) + ")";
+            item.summary_line = tr_fmt(Str::CmpIncomparable, {join_reasons(item.mismatch_reasons)});
             ++cmp.incomparable_count;
             cmp.items.push_back(std::move(item));
             continue;
@@ -395,8 +399,8 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         if (!std::isfinite(delta) || !std::isfinite(ratio) ||
             !std::isfinite(raw_pct) || !std::isfinite(gain_pct)) {
             item.status = ComparisonStatus::Incomparable;
-            item.mismatch_reasons.push_back("Non-finite comparison");
-            item.summary_line = "INCOMPARABLE (Non-finite comparison)";
+            item.mismatch_reasons.push_back(tr(Str::CmpNonFinite));
+            item.summary_line = tr_fmt(Str::CmpIncomparable, {tr(Str::CmpNonFinite)});
             ++cmp.incomparable_count;
             cmp.items.push_back(std::move(item));
             continue;
@@ -408,9 +412,9 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         item.raw_percent_delta = raw_pct;
         item.normalized_gain_percent = gain_pct;
 
-        std::string dir_lbl = (item.direction == MetricDirection::LowerIsBetter)
-                                  ? "lower is better"
-                                  : "higher is better";
+        const std::string dir_lbl = tr(item.direction == MetricDirection::LowerIsBetter
+                                           ? Str::CmpLowerBetter
+                                           : Str::CmpHigherBetter);
         std::string thread_tag;
         if (ra.workload_mode == "max_permitted_cores" && ra.thread_count != rb.thread_count) {
             thread_tag = " [" + std::to_string(ra.thread_count) + "T vs " +
@@ -438,8 +442,8 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
             item.thread_count_b = rb.thread_count;
             item.workload_mode_b = rb.workload_mode;
             item.timing_method_b = rb.timing_method;
-            item.mismatch_reasons.push_back("Missing in Run A");
-            item.summary_line = "INCOMPARABLE (Missing in Run A)";
+            item.mismatch_reasons.push_back(tr(Str::CmpMissingA));
+            item.summary_line = tr_fmt(Str::CmpIncomparable, {tr(Str::CmpMissingA)});
             ++cmp.missing_count;
             cmp.items.push_back(std::move(item));
         }

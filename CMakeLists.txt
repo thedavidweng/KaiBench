@@ -24,19 +24,30 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(KAIBENCH_FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 
-# Embed the UI font so host captures and the NRO rasterize the same glyphs.
-set(KAIBENCH_UI_FONT "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSans-Regular.ttf")
-set(KAIBENCH_UI_FONT_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_font.cpp")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KAIBENCH_UI_FONT}")
-file(READ "${KAIBENCH_UI_FONT}" KAIBENCH_UI_FONT_HEX HEX)
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," KAIBENCH_UI_FONT_BYTES "${KAIBENCH_UI_FONT_HEX}")
-file(WRITE "${KAIBENCH_UI_FONT_CPP}.tmp"
-    "#include <cstddef>\n"
-    "namespace kaibench::ui {\n"
-    "extern const unsigned char kEmbeddedUiFont[] = {${KAIBENCH_UI_FONT_BYTES}};\n"
-    "extern const std::size_t kEmbeddedUiFontSize = sizeof(kEmbeddedUiFont);\n"
-    "}  // namespace kaibench::ui\n")
-configure_file("${KAIBENCH_UI_FONT_CPP}.tmp" "${KAIBENCH_UI_FONT_CPP}" COPYONLY)
+# Embeds a TTF as a byte array; symbol is the C++ identifier (<symbol> and <symbol>Size).
+function(kaibench_embed_font out_var ttf symbol)
+    set(out_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/${symbol}.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ttf}")
+    file(READ "${ttf}" font_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," font_bytes "${font_hex}")
+    file(WRITE "${out_cpp}.tmp"
+        "#include <cstddef>\n"
+        "namespace kaibench::ui {\n"
+        "extern const unsigned char ${symbol}[] = {${font_bytes}};\n"
+        "extern const std::size_t ${symbol}Size = sizeof(${symbol});\n"
+        "}  // namespace kaibench::ui\n")
+    configure_file("${out_cpp}.tmp" "${out_cpp}" COPYONLY)
+    set(${out_var} "${out_cpp}" PARENT_SCOPE)
+endfunction()
+
+# Console builds use the Horizon shared fonts; only the Thai subset is embedded there. The
+# Latin subset exists for host captures and tests, which have no shared fonts.
+kaibench_embed_font(KAIBENCH_THAI_FONT_CPP
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSansThai-Subset.ttf" kEmbeddedThaiFont)
+if(NOT NINTENDO_SWITCH2)
+    kaibench_embed_font(KAIBENCH_LATIN_FONT_CPP
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSans-Latin-Subset.ttf" kEmbeddedLatinFont)
+endif()
 
 add_library(kaibench_core STATIC
     src/bench/cpu_workloads.cpp
@@ -46,6 +57,8 @@ add_library(kaibench_core STATIC
     src/bench/stats.cpp
     src/gpu/vulkan_backend.cpp
     src/gpu/vulkan_probe.cpp
+    src/i18n/language.cpp
+    src/i18n/strings.cpp
     src/platform/system_probes.cpp
     src/report/comparison.cpp
     src/report/json_v1.cpp
@@ -54,8 +67,8 @@ add_library(kaibench_core STATIC
     src/ui/canvas.cpp
     src/ui/display_coexistence.cpp
     src/ui/font.cpp
+    src/ui/font_select.cpp
     src/ui/renderer.cpp
-    "${KAIBENCH_UI_FONT_CPP}"
 )
 
 target_include_directories(kaibench_core PUBLIC
@@ -82,8 +95,10 @@ if(NINTENDO_SWITCH2)
     target_include_directories(kaibench_core PUBLIC "/opt/devkitpro/portlibs/switch2/include")
 
     add_executable(KaiBench
+        src/platform/ns2_fonts.cpp
         src/platform/ns2_main.cpp
         src/platform/ns2_probes.cpp
+        "${KAIBENCH_THAI_FONT_CPP}"
     )
 
     target_include_directories(KaiBench PRIVATE
@@ -117,6 +132,12 @@ if(NINTENDO_SWITCH2)
         NACP "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nacp"
     )
 else()
+    target_sources(kaibench_core PRIVATE
+        src/ui/host_fonts.cpp
+        "${KAIBENCH_LATIN_FONT_CPP}"
+        "${KAIBENCH_THAI_FONT_CPP}"
+    )
+
     if(KAIBENCH_ENABLE_SANITIZERS)
         target_compile_options(kaibench_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(kaibench_core PUBLIC -fsanitize=address,undefined)
@@ -162,5 +183,6 @@ else()
         kaibench_add_test(comparison_tests kaibench_comparison_tests tests/comparison_tests.cpp)
         kaibench_add_test(history_ui_tests kaibench_history_ui_tests tests/history_ui_tests.cpp)
         kaibench_add_test(visual_parity_tests kaibench_visual_parity_tests tests/visual_parity_tests.cpp)
+        kaibench_add_test(i18n_tests kaibench_i18n_tests tests/i18n_tests.cpp)
     endif()
 endif()

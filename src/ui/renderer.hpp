@@ -24,7 +24,7 @@ struct InfoRow {
 struct OverviewMetric {
     std::string title{};
     std::string value{"\xE2\x80\x94"};
-    std::string detail{"Not tested"};
+    std::string detail{};
     bool measured{false};
 };
 

@@ -45,7 +45,11 @@ This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintend
 
 Program ID is the current process identity reported by `svcGetInfo`, not a resolved game name or proof of a donor's resource policy. If both launches report the same ID, the app cannot distinguish those donors from this probe. Differences are observations, not proof that the host caused them. Core masks, memory budgets, clocks, performance configuration, temperature, firmware and build differences are shown when the saved probes provide them; unavailable probes remain unknown.
 
-## 4. Known Scope & Limitations (P0)
+## 4. Language
+
+KaiBench reads the console language (read-only) when it starts and shows the interface in English, Simplified or Traditional Chinese, Japanese, Korean, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Polish or Thai. Other languages show English. Change the language in System Settings and relaunch KaiBench. Units, workload names, status identifiers and the saved JSON stay in English in every language, so reports compare across consoles.
+
+## 5. Known Scope & Limitations (P0)
 
 - **No composite score yet:** Raw measurements and two-run percentage comparisons work without a universal baseline. Normalized category scores (`1000`-scale) remain deferred to P1 (`KB-013`) until a real NS2 native baseline is measured.
 - **Unsupported Capabilities:** If Vulkan (`OunceVK`) or sensors (`clkrst`, `ts`) are unavailable, KaiBench records the raw `Result`/`VkResult` and disables affected workloads without silently substituting CPU or fake values. NS1 compatibility-context behavior has not been qualified on hardware.

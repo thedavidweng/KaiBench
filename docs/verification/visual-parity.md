@@ -1,6 +1,6 @@
 # Visual Parity Review (`1280×720` & `1920×1080` Scaling)
 
-**Verification Status:** Passed on the host software renderer (`kaibench::ui::Canvas` + `render_app_frame`) with the same FreeType + bundled Noto Sans text pipeline the NRO links. Hardware console captures remain **Pending Console Access**.
+**Verification Status:** Passed on the host software renderer (`kaibench::ui::Canvas` + `render_app_frame`) with the same FreeType text pipeline the NRO links (host: embedded Noto Sans subsets; NRO: Horizon shared fonts). Hardware console captures remain **Pending Console Access**.
 
 ## Normative Reference
 
@@ -23,7 +23,7 @@ For local real-report replay, run the visual test with `KAIBENCH_REPLAY_REPORT_D
 | Primary CTA (`y=246`) | `Run Performance Benchmark` (`443×39`, Horizon button with `#40C8E8` focus frame and `#00FFCC` label) | Original geometry; updated wording limits the action to CPU/Memory/GPU | Host renderer verified; committed overview reference predates the wording change |
 | Footer (`y=323..360`) | White rule at `y=323`, `Local results only` left, Horizon circular button glyphs + hints right | Exact rule, `Ⓐ Ⓑ Ⓧ ⊕` glyphs, dynamic action hints | Pass |
 
-*Renderer note:* Text is rasterized by FreeType from the bundled Noto Sans Regular (SIL OFL-1.1) on both host and NRO, so host captures and console rendering use identical glyphs; controller hints use Horizon-style circular glyphs instead of literal `(A)` labels.
+*Renderer note:* Text is rasterized by FreeType. The NRO draws the Horizon shared fonts, while host captures use embedded Noto Sans subsets, so glyph shapes differ slightly from the console (see ADR 0001); controller hints use Horizon-style circular glyphs instead of literal `(A)` labels.
 
 ## Captured States & Findings
 
@@ -47,4 +47,5 @@ The current renderer also captures a **Before you start** screen at `1280×720` 
 | [`12_system_info.png`](screenshots/12_system_info.png) | System Info probes | Launch context, Program ID, memory budget vs usage, NRO heap vs allocator, clocks, temps. |
 | [`13_history_list.png`](screenshots/13_history_list.png) | History list (`[A]` / `[B]` selected) | Chronological JSON v1 entries with profile, context, mode, and status. |
 | [`14_history_compare.png`](screenshots/14_history_compare.png) | Comparison (`A vs B`) | Intentional cross-context classification, partial-run warning, `Back`, no cause auto-attribution. |
+| [`i18n/i18n_zh-Hans_1_overview.png`](screenshots/i18n/i18n_zh-Hans_1_overview.png), [`i18n_ja_12_confirm`](screenshots/i18n/i18n_ja_12_confirm.png), [`i18n_de_10_compare`](screenshots/i18n/i18n_de_10_compare.png), [`i18n_th_2_cpu`](screenshots/i18n/i18n_th_2_cpu.png), [`i18n_ru_11_history_clear`](screenshots/i18n/i18n_ru_11_history_clear.png) | Localized states (zh-Hans, ja, de, th, ru) | `every_language_renders_every_state_without_overflowing_the_right_margin` renders 15 states in all 14 languages (`i18n_<tag>_<n>_<state>` with `KAIBENCH_DUMP_SCREENSHOTS_DIR`). Han, Hangul and Thai captures use a host pan-CJK font from `KAIBENCH_HOST_CJK_FONT`, not the Horizon shared fonts; console glyph shapes are unverified. |
 | [`15_edge_long_clipping.png`](screenshots/15_edge_long_clipping.png) | Long string / missing telemetry clipping | Scrolled `System Info` confirms `draw_text_clipped` truncates long device/evidence strings cleanly with an ellipsis inside `kContentW`. |

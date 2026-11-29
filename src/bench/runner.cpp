@@ -344,7 +344,7 @@ bool BenchmarkRunner::start(const RunConfig& config,
         progress_ = RunnerProgress{};
         progress_.state = RunnerState::Preflight;
         progress_.profile = config.profile;
-        progress_.status_detail = "Initializing preflight...";
+        progress_.status_detail = i18n::tr(i18n::Str::RunInitPreflight);
     }
 
     running_.store(true, std::memory_order_release);
@@ -451,7 +451,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
         {
             std::lock_guard lock(mtx_);
             progress_.state = RunnerState::Persist;
-            progress_.status_detail = "Saving JSON v1 report...";
+            progress_.status_detail = i18n::tr(i18n::Str::RunSaving);
         }
         try {
             const PersistReportResult wr = hooks.persist_report(config.report_dir, rep);
@@ -483,8 +483,9 @@ void BenchmarkRunner::execute_run(RunConfig config,
         progress_.last_report_path = report_path;
         progress_.status_detail =
             (final_state == RunnerState::Cancelled)
-                ? (report_path.empty() ? "Cancelled" : "Cancelled (partial report saved)")
-                : (final_state == RunnerState::Error ? "Failed" : "Completed");
+                ? i18n::tr(report_path.empty() ? i18n::Str::StateCancelled : i18n::Str::NoticeCancelledPartial)
+                : i18n::tr(final_state == RunnerState::Error ? i18n::Str::StateFailed
+                                                              : i18n::Str::StateCompleted);
     }
 
     running_.store(false, std::memory_order_release);
@@ -574,7 +575,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             continue;
         }
 
-        set_progress(RunnerState::Preflight, &spec, completed_steps, 0U, "Preflight: " + spec.display_name);
+        set_progress(RunnerState::Preflight, &spec, completed_steps, 0U, i18n::tr_fmt(i18n::Str::RunPreflightTest, {spec.display_name}));
 
         WorkloadResult res = init_workload_result(
             spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
@@ -712,7 +713,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                          &spec,
                          completed_steps,
                          0U,
-                         "Warmup " + std::to_string(wu + 1U) + "/" + std::to_string(spec.warmup_count));
+                         i18n::tr_fmt(i18n::Str::RunWarmup, {std::to_string(wu + 1U), std::to_string(spec.warmup_count)}));
             SliceExecution wu_exec{};
             {
                 std::lock_guard presentation_lock(presentation_mutex_);
@@ -828,8 +829,8 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                          &spec,
                          completed_steps,
                          s + 1U,
-                         "Measuring sample " + std::to_string(s + 1U) + "/" +
-                             std::to_string(spec.sample_count));
+                         i18n::tr_fmt(i18n::Str::RunMeasuring,
+                                      {std::to_string(s + 1U), std::to_string(spec.sample_count)}));
 
             const std::uint32_t cpu_b =
                 (subtest_suite == "cpu" && hooks.current_processor_id) ? hooks.current_processor_id() : 0U;
@@ -910,7 +911,7 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
                 res.timing_method = exec.timing_method;
             }
             // Validate while the prepared output still belongs to this sample.
-            set_progress(RunnerState::Validate, &spec, completed_steps, s + 1U, "Validating " + spec.display_name);
+            set_progress(RunnerState::Validate, &spec, completed_steps, s + 1U, i18n::tr_fmt(i18n::Str::RunValidating, {spec.display_name}));
             res.validation = w.validate ? w.validate(*prepared, exec)
                                         : ValidationReport{true, true, "", "", "No validator"};
             if (!res.validation.passed) break;

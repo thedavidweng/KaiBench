@@ -1,0 +1,20 @@
+# ADR 0001: Console-language UI with Horizon shared fonts
+
+- **Status:** Accepted
+- **Context:** KaiBench draws its own `640x360` UI through FreeType. The UI was English only and embedded a 790 KB Noto Sans.
+
+## Decision
+
+1. **Language source.** At startup `ns2_main.cpp` reads the console language with `setGetLanguageCode` (read-only; the app never calls `setMakeLanguage*` or any `setsys` setter). Following [KaiLocale ADR 0002](https://github.com/thedavidweng/kailocale/blob/main/docs/adr/0002-bcp47-language-codes.md), the packed little-endian BCP 47 tag is matched directly (`i18n::language_from_code`), never through `SetLanguage` enum indices. Regional variants and the legacy `zh-CN` / `zh-TW` tags map onto 14 UI languages: `en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `fr`, `de`, `it`, `es`, `nl`, `pt`, `ru`, `pl`, `th`. Unknown or unreadable codes select English.
+2. **String table.** `src/i18n/string_table.def` holds one row per UI string with all 14 translations; the X-macro breaks the build when a row has the wrong column count, and `i18n_tests` checks that no cell is empty and that `{0}`-style placeholders match the English text.
+3. **What is localized.** Chrome, notices, hints, page text and the descriptive sentences in result rows. Not localized: JSON keys and values, units, workload names (`display_name`), status identifiers (`completed`, `SKIPPED_INSUFFICIENT_MEMORY`, `vk_timestamp`), `VkResult` codes and platform probe reasons. These are named measurements and appear in saved JSON, so they stay identical in every language. `platform::format_probe_result` stays English because it also feeds the JSON evidence list; the UI uses its own localized `probe_text`.
+4. **Fonts on the console.** Glyphs come from the Horizon shared fonts through `plGetSharedFontByType` (Standard, ChineseSimplified, ExtChineseSimplified, ChineseTraditional, KO). `ui::font_priority` orders those faces per language (regional face first for `zh-*` and `ko`, Standard first otherwise) and `select_font_slot` picks the first face that has each glyph. Only the Standard face is required; a missing regional face is skipped. If the Standard face cannot be loaded the app logs `fonts_failed` to `lifecycle.log` and exits instead of drawing blank text. The Thai face is a 26 KB Noto Sans Thai subset embedded in the NRO because the shared fonts are not known to cover Thai. Nintendo's fonts are loaded from the console at runtime and are never bundled.
+5. **Fonts on the host.** There are no shared fonts on the host, so `ui/host_fonts.cpp` embeds a 50 KB Noto Sans subset (Basic Latin, Latin-1, Latin Extended-A, basic Cyrillic, general punctuation used by the UI) plus the Thai subset. The 790 KB full Noto Sans is removed. The host build has no Han or Hangul font; those codepoints render as the Standard face's missing-glyph box, which still exercises layout and clipping approximately. Set `KAIBENCH_HOST_CJK_FONT=/path/to/font.ttf` to load one pan-CJK font into all four CJK slots when producing screenshots. The Latin subset is compiled only into host builds, so the NRO does not link it.
+6. **Layout.** The `640x360` two-pane layout is unchanged. Every text run is clipped with an ellipsis; the footer note gives way to the controller hints when a translation is long. `visual_parity_tests` renders all pages in all 14 languages and fails if text reaches the right margin or the footer runs past the left margin.
+
+## Consequences
+
+- The NRO shrinks by about 0.6 MB and shows the console's own typography for Latin, Cyrillic, Japanese, Chinese and Korean.
+- Real-device behavior of `plGetSharedFontByType` and of Han glyph selection is untested until a hardware run; `hardware-acceptance.md` lists it.
+- FreeType is used without a shaping engine, so Thai tone marks rely on the font's zero-advance mark glyphs and are not repositioned.
+- Adding a language means one new `Language` value, one column in `string_table.def`, a mapping in `language.cpp`, and a font priority order if its script needs a regional face.

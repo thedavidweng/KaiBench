@@ -79,6 +79,7 @@ Compute CV across the 3+ `Standard` runs separately for each supported mode:
 - [ ] **Low-Memory Contract:** Verify any subtest exceeding available memory ceiling skips cleanly with `SKIPPED_INSUFFICIENT_MEMORY` (`available_bytes` & `required_bytes` recorded) rather than shrinking working sets or render targets.
 - [ ] **Storage Hygiene:** Verify all saved files reside solely under `sdmc:/config/KaiBench/*.json` (zero `.tmp` leftovers, zero writes outside app-owned directory).
 - [ ] **Controller & Touch + Scaling:** Verify D-pad/left-stick, `(A)/(B)/(X)/(Y)/(+)`, and touch navigation work cleanly in Handheld (`1280×720`) and Docked output without text clipping.
+- [ ] **Console Language & Fonts:** For each of `zh-Hans`, `zh-Hant`, `ja`, `ko`, `th` and one European language, set the console language, launch KaiBench and confirm the UI text and Horizon shared-font glyphs match the language (no missing-glyph boxes, Han forms follow the region), nothing clips past the content edge, and `lifecycle.log` shows `language_detect: 0` and `fonts_loaded: 0`. An unsupported language (for example `sv`) must show English. Saved JSON must stay English.
 - [ ] **Screen Capture Evidence:** Attach real hardware screenshots (`Overview`, `System Info`, `GPU`, `History Compare`) alongside exported JSON v1 reports.
 
 ---

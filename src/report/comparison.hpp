@@ -41,7 +41,7 @@ struct EnvironmentDiffItem {
 struct ComparisonContextSummary {
     ComparisonExperimentClass experiment_class{ComparisonExperimentClass::Controlled};
     std::string classification_label{};
-    std::string attribution_note{"Differences observed without auto-attributing cause"};
+    std::string attribution_note{};
     bool has_partial_or_cancelled_run{false};
     std::string partial_notice{};
     std::vector<EnvironmentDiffItem> env_items{};

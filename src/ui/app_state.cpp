@@ -1,5 +1,7 @@
 #include "ui/app_state.hpp"
 
+#include "i18n/strings.hpp"
+
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -8,15 +10,12 @@ namespace kaibench::ui {
 
 namespace {
 
-constexpr std::array<const char*, kSidebarItemCount> kPageLabels = {
-    "Overview",
-    "CPU",
-    "GPU",
-    "Memory",
-    "Storage",
-    "Stress Test",
-    "History",
-    "System Info",
+using i18n::Str;
+using i18n::tr;
+
+constexpr std::array<Str, kSidebarItemCount> kPageLabels = {
+    Str::PageOverview, Str::PageCpu,        Str::PageGpu,     Str::PageMemory,
+    Str::PageStorage,  Str::PageStressTest, Str::PageHistory, Str::PageSystemInfo,
 };
 
 constexpr std::int32_t kStickDeadzone = 16384;
@@ -92,9 +91,9 @@ void toggle_overview_profile(AppState& state) {
     state.overview_profile = (state.overview_profile == bench::RunProfile::Standard)
                                  ? bench::RunProfile::Quick
                                  : bench::RunProfile::Standard;
-    state.cta_notice = (state.overview_profile == bench::RunProfile::Quick)
-                           ? "Performance profile: Quick (1w / 3s)"
-                           : "Performance profile: Standard (2w / 5s)";
+    state.cta_notice = tr(state.overview_profile == bench::RunProfile::Quick
+                              ? Str::NoticeProfileQuick
+                              : Str::NoticeProfileStandard);
 }
 
 void open_history(AppState& state) {
@@ -103,17 +102,15 @@ void open_history(AppState& state) {
 }
 
 void request_benchmark(AppState& state, const char* suite, bench::RunProfile profile,
-                        const char* label) {
+                       Str label) {
     if (std::string_view(suite) == "full" || std::string_view(suite) == "gpu") {
         state.benchmark_confirmation = BenchmarkConfirmation{suite, profile};
-        state.cta_notice = "Review the screen notice before starting";
+        state.cta_notice = tr(Str::NoticeReviewScreen);
         return;
     }
     state.pending_run_suite = suite;
     state.pending_run_request = profile;
-    state.cta_notice = std::string("Starting ") + label +
-                       (profile == bench::RunProfile::Quick ? " Quick" : " Standard") +
-                       " benchmark...";
+    state.cta_notice = i18n::tr_fmt(Str::NoticeStarting, {tr(label)});
 }
 
 void close_benchmark_confirmation(AppState& state, bool start) {
@@ -122,7 +119,7 @@ void close_benchmark_confirmation(AppState& state, bool start) {
         state.pending_run_request = state.benchmark_confirmation->profile;
     }
     state.benchmark_confirmation.reset();
-    state.cta_notice = start ? "Starting benchmark..." : "Benchmark not started";
+    state.cta_notice = tr(start ? Str::NoticeStartingBenchmark : Str::NoticeNotStarted);
 }
 
 void toggle_history_slot(AppState& state, const std::string& id) {
@@ -155,7 +152,7 @@ void try_open_comparison(AppState& state) {
         state.content_scroll = 0U;
         state.cta_notice.clear();
     } else {
-        state.cta_notice = "Select two distinct saved runs (A and B) to compare";
+        state.cta_notice = tr(Str::NoticeSelectTwoRuns);
     }
 }
 
@@ -166,14 +163,14 @@ void execute_clear_confirm(AppState& state) {
     state.selected_run_b_id.clear();
     state.history_cursor = 0U;
     state.content_scroll = 0U;
-    state.cta_notice = "Clearing app-owned KaiBench JSON reports...";
+    state.cta_notice = tr(Str::NoticeClearing);
 }
 
 
 void handle_suite_buttons(AppState& state,
                           SuiteFocusItem& focus_item,
                           const char* suite_id,
-                          const char* suite_label,
+                          Str suite_label,
                           std::uint32_t buttons_pressed) {
     if ((buttons_pressed & NavButton::B) != 0U) {
         state.focus_zone = FocusZone::Sidebar;
@@ -227,7 +224,7 @@ void handle_suite_buttons(AppState& state,
 bool handle_suite_touch(AppState& state,
                         SuiteFocusItem& focus_item,
                         const char* suite_id,
-                        const char* suite_label,
+                        Str suite_label,
                         const TouchInput& touch) {
     if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kBtnY0, kBtnLeftX1, kBtnY1)) {
         state.focus_zone = FocusZone::Content;
@@ -274,7 +271,7 @@ void handle_history_buttons(AppState& state, std::uint32_t buttons_pressed) {
             execute_clear_confirm(state);
         } else if ((buttons_pressed & NavButton::B) != 0U) {
             state.confirm_clear_history = false;
-            state.cta_notice = "Clear history cancelled";
+            state.cta_notice = tr(Str::NoticeClearCancelled);
         }
         return;
     }
@@ -336,7 +333,7 @@ void handle_history_buttons(AppState& state, std::uint32_t buttons_pressed) {
             try_open_comparison(state);
         } else if (state.history_focus == HistoryFocusItem::ClearBtn) {
             if (state.history_run_ids.empty()) {
-                state.cta_notice = "No saved KaiBench reports to clear";
+                state.cta_notice = tr(Str::NoticeNothingToClear);
             } else {
                 state.confirm_clear_history = true;
                 state.cta_notice.clear();
@@ -396,7 +393,7 @@ bool handle_history_touch(AppState& state, const TouchInput& touch) {
         }
         if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kBtnY0, kBtnRightX1, kBtnY1)) {
             state.confirm_clear_history = false;
-            state.cta_notice = "Clear history cancelled";
+            state.cta_notice = tr(Str::NoticeClearCancelled);
             return true;
         }
         return true;
@@ -412,7 +409,7 @@ bool handle_history_touch(AppState& state, const TouchInput& touch) {
         state.focus_zone = FocusZone::Content;
         state.history_focus = HistoryFocusItem::ClearBtn;
         if (state.history_run_ids.empty()) {
-            state.cta_notice = "No saved KaiBench reports to clear";
+            state.cta_notice = tr(Str::NoticeNothingToClear);
         } else {
             state.confirm_clear_history = true;
             state.cta_notice.clear();
@@ -445,9 +442,9 @@ bool handle_history_touch(AppState& state, const TouchInput& touch) {
 const char* page_label(PageId page) noexcept {
     const auto idx = static_cast<std::size_t>(page);
     if (idx >= kPageLabels.size()) {
-        return "Overview";
+        return tr(Str::PageOverview);
     }
-    return kPageLabels[idx];
+    return tr(kPageLabels[idx]);
 }
 
 std::uint32_t translate_left_stick(std::int32_t stick_x, std::int32_t stick_y) noexcept {
@@ -492,7 +489,7 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
     if (benchmark_running) {
         if ((buttons_pressed & NavButton::B) != 0U) {
             pending_cancel_request = true;
-            cta_notice = "Cancelling benchmark...";
+            cta_notice = tr(Str::NoticeCancelling);
         }
         return;
     }
@@ -541,15 +538,15 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
 
     // FocusZone::Content
     if (active_page == PageId::Cpu) {
-        handle_suite_buttons(*this, cpu_focus, "cpu", "CPU", buttons_pressed);
+        handle_suite_buttons(*this, cpu_focus, "cpu", Str::PageCpu, buttons_pressed);
         return;
     }
     if (active_page == PageId::Gpu) {
-        handle_suite_buttons(*this, gpu_focus, "gpu", "GPU", buttons_pressed);
+        handle_suite_buttons(*this, gpu_focus, "gpu", Str::PageGpu, buttons_pressed);
         return;
     }
     if (active_page == PageId::Memory) {
-        handle_suite_buttons(*this, memory_focus, "memory", "Memory", buttons_pressed);
+        handle_suite_buttons(*this, memory_focus, "memory", Str::PageMemory, buttons_pressed);
         return;
     }
     if (active_page == PageId::History) {
@@ -591,7 +588,7 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
             } else if (overview_focus == OverviewFocusItem::Compare) {
                 open_history(*this);
             } else {
-                request_benchmark(*this, "full", overview_profile, "Performance");
+                request_benchmark(*this, "full", overview_profile, Str::SuitePerformance);
             }
         }
         return;
@@ -618,7 +615,7 @@ void AppState::apply_touch(const TouchInput& touch) {
             prev_touch_active = true;
             if (in_rect(touch.x_logical, touch.y_logical, kContentX0, kCtaY0, kContentX1, kCtaY1)) {
                 pending_cancel_request = true;
-                cta_notice = "Cancelling benchmark...";
+                cta_notice = tr(Str::NoticeCancelling);
             }
         }
         return;
@@ -694,7 +691,7 @@ void AppState::apply_touch(const TouchInput& touch) {
             if (touch.x_logical > 475) return;
             focus_zone = FocusZone::Content;
             overview_focus = OverviewFocusItem::BenchmarkCta;
-            request_benchmark(*this, "full", overview_profile, "Performance");
+            request_benchmark(*this, "full", overview_profile, Str::SuitePerformance);
             return;
         }
         if (in_rect(touch.x_logical,
@@ -710,17 +707,17 @@ void AppState::apply_touch(const TouchInput& touch) {
     }
 
     if (active_page == PageId::Cpu) {
-        if (handle_suite_touch(*this, cpu_focus, "cpu", "CPU", touch)) {
+        if (handle_suite_touch(*this, cpu_focus, "cpu", Str::PageCpu, touch)) {
             return;
         }
     }
     if (active_page == PageId::Gpu) {
-        if (handle_suite_touch(*this, gpu_focus, "gpu", "GPU", touch)) {
+        if (handle_suite_touch(*this, gpu_focus, "gpu", Str::PageGpu, touch)) {
             return;
         }
     }
     if (active_page == PageId::Memory) {
-        if (handle_suite_touch(*this, memory_focus, "memory", "Memory", touch)) {
+        if (handle_suite_touch(*this, memory_focus, "memory", Str::PageMemory, touch)) {
             return;
         }
     }
@@ -734,52 +731,56 @@ void AppState::apply_touch(const TouchInput& touch) {
 std::vector<FooterHint> footer_hints(const AppState& state) {
     using K = HintKey;
     if (state.benchmark_running) {
-        return {{K::B, "Cancel Benchmark"}};
+        return {{K::B, tr(Str::HintCancelBenchmark)}};
     }
     if (state.benchmark_confirmation) {
-        return {{K::Dpad, "Choose"}, {K::A, "Select"}, {K::B, "Back"}};
+        return {{K::Dpad, tr(Str::HintChoose)}, {K::A, tr(Str::HintSelect)}, {K::B, tr(Str::HintBack)}};
     }
     if (state.focus_zone == FocusZone::Sidebar) {
         if (state.focused_nav_index != static_cast<std::size_t>(state.active_page)) {
-            return {{K::A, "Open"}, {K::B, "Back"}, {K::Plus, "Exit"}};
+            return {{K::A, tr(Str::HintOpen)}, {K::B, tr(Str::HintBack)}, {K::Plus, tr(Str::HintExit)}};
         }
         if (state.active_page != PageId::Overview) {
-            return {{K::Dpad, "Content"}, {K::B, "Overview"}, {K::Plus, "Exit"}};
+            return {{K::Dpad, tr(Str::HintContent)}, {K::B, tr(Str::PageOverview)}, {K::Plus, tr(Str::HintExit)}};
         }
-        return {{K::A, "Select"}, {K::Dpad, "Benchmark"}, {K::Plus, "Exit"}};
+        return {{K::A, tr(Str::HintSelect)}, {K::Dpad, tr(Str::HintBenchmark)}, {K::Plus, tr(Str::HintExit)}};
     }
 
-    const std::vector<FooterHint> scroll = {{K::Dpad, "Scroll"}, {K::B, "Sidebar"}, {K::Plus, "Exit"}};
+    const std::vector<FooterHint> scroll = {
+        {K::Dpad, tr(Str::HintScroll)}, {K::B, tr(Str::HintSidebar)}, {K::Plus, tr(Str::HintExit)}};
     if (state.active_page == PageId::Overview) {
         if (state.overview_focus == OverviewFocusItem::ContextStrip) {
-            return {{K::A, "System Info"}, {K::B, "Sidebar"}, {K::Plus, "Exit"}};
+            return {{K::A, tr(Str::PageSystemInfo)}, {K::B, tr(Str::HintSidebar)}, {K::Plus, tr(Str::HintExit)}};
         }
-        return {{K::A, state.overview_focus == OverviewFocusItem::Compare ? "Compare" : "Run"},
-                {K::X, "Profile"}, {K::Y, "Compare"}, {K::B, "Sidebar"}};
+        return {{K::A, tr(state.overview_focus == OverviewFocusItem::Compare ? Str::HintCompare : Str::HintRun)},
+                {K::X, tr(Str::HintProfile)}, {K::Y, tr(Str::HintCompare)}, {K::B, tr(Str::HintSidebar)}};
     }
+    const auto run_hints = [&](Str suite) -> std::vector<FooterHint> {
+        return {{K::A, i18n::tr_fmt(Str::HintRunSuite, {tr(suite)})},
+                {K::Dpad, tr(Str::HintProfile)},
+                {K::B, tr(Str::HintSidebar)}};
+    };
     if (state.active_page == PageId::Cpu) {
-        if (state.cpu_focus == CpuFocusItem::ResultsList) return scroll;
-        return {{K::A, "Run CPU"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
+        return state.cpu_focus == CpuFocusItem::ResultsList ? scroll : run_hints(Str::PageCpu);
     }
     if (state.active_page == PageId::Gpu) {
-        if (state.gpu_focus == GpuFocusItem::ResultsList) return scroll;
-        return {{K::A, "Run GPU"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
+        return state.gpu_focus == GpuFocusItem::ResultsList ? scroll : run_hints(Str::PageGpu);
     }
     if (state.active_page == PageId::Memory) {
-        if (state.memory_focus == MemoryFocusItem::ResultsList) return scroll;
-        return {{K::A, "Run Memory"}, {K::Dpad, "Profile"}, {K::B, "Sidebar"}};
+        return state.memory_focus == MemoryFocusItem::ResultsList ? scroll : run_hints(Str::PageMemory);
     }
     if (state.active_page == PageId::History) {
         if (state.history_view_mode == HistoryViewMode::Compare) {
-            return {{K::Dpad, "Scroll"}, {K::B, "Back to History"}, {K::Plus, "Exit"}};
+            return {{K::Dpad, tr(Str::HintScroll)}, {K::B, tr(Str::HintBackToHistory)}, {K::Plus, tr(Str::HintExit)}};
         }
         if (state.confirm_clear_history) {
-            return {{K::A, "Confirm Clear"}, {K::B, "Cancel"}};
+            return {{K::A, tr(Str::HintConfirmClear)}, {K::B, tr(Str::HintCancel)}};
         }
-        return {{K::A, "Select A/B"}, {K::X, "Set A"}, {K::Y, "Set B"}, {K::B, "Sidebar"}};
+        return {{K::A, tr(Str::HintSelectAB)}, {K::X, tr(Str::HintSetA)}, {K::Y, tr(Str::HintSetB)},
+                {K::B, tr(Str::HintSidebar)}};
     }
     if (state.max_content_scroll > 0U) return scroll;
-    return {{K::B, "Sidebar"}, {K::Plus, "Exit"}};
+    return {{K::B, tr(Str::HintSidebar)}, {K::Plus, tr(Str::HintExit)}};
 }
 
 }  // namespace kaibench::ui

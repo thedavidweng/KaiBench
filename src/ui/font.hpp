@@ -1,15 +1,33 @@
 #pragma once
 
 #include "ui/canvas.hpp"
+#include "ui/font_select.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
 namespace kaibench::ui {
 
-// Text is set in the embedded Noto Sans Regular face. font_size_logical is the em size in
-// logical units; logical_y is the top of the line box and the baseline sits at 0.8 em.
+struct FontBlob {
+    const void* data{nullptr};
+    std::size_t size{0};
+};
 
+using FontSet = std::array<FontBlob, kFontSlotCount>;
+
+/// Supplies the font faces for the platform: Horizon shared fonts on the console
+/// (platform/ns2_fonts.cpp), embedded subsets on the host (ui/host_fonts.cpp). The returned
+/// memory must stay valid for the life of the process. Throws std::runtime_error on failure.
+[[nodiscard]] FontSet load_platform_fonts();
+
+/// Loads the platform fonts now so a failure surfaces at startup instead of on first draw.
+void init_fonts();
+
+// Each glyph is drawn from the first face in the UI language's priority order that has it
+// (see font_select.hpp). font_size_logical is the em size in logical units; logical_y is the
+// top of the line box and the baseline sits at 0.8 em.
 void draw_text(Canvas& canvas,
                std::int32_t logical_x,
                std::int32_t logical_y,

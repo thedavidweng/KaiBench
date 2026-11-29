@@ -18,6 +18,7 @@ Single-context layout: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `
 - **Measurement integrity:** Never fabricate hardware results, never serialize `NaN`/`Infinity`, and never emit normalized scores without a real baseline. Show real measurements with named workloads and units, or `—` / `Not tested`. Never silently substitute CPU or another graphics API when Vulkan fails.
 - **Low-memory & cancellation contracts:** Skip oversized fixed datasets/render targets with `SKIPPED_INSUFFICIENT_MEMORY` (never downsize). Keep timed slices `<= 500 ms` so `(B) Cancel` unwinds within `<= 1 s` and persists partial JSON.
 - **Isolation rules:** Isolate `vk_timestamp` from `wall_clock_fence` comparability groups; store `inferences` separately from raw `results`; pause UI redraw/telemetry during timed slices; keep the `640×360` Horizon-styled two-pane layout faithful to `design/overview.png`.
+- **Localization:** The UI language comes from the read-only `setGetLanguageCode`; never call `setMakeLanguage*` or any `setsys` setter. Translate UI text only: JSON keys and values, units, workload names, status identifiers and `VkResult` codes stay English. UI strings live in `src/i18n/string_table.def` with all 14 languages per row. Never bundle Nintendo fonts; console text uses `plGetSharedFontByType` (ADR 0001).
 - **Licensing:** Do not statically link GPL-2.0 (`libkaihen.a`) or LGPL-2.1 (`vkmark`) sources into `KaiBench.nro`.
 
 ## Build, Test & CI Commands

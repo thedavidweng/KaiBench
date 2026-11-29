@@ -1,9 +1,12 @@
 #include "ui/font.hpp"
 
+#include "i18n/language.hpp"
+
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -11,9 +14,6 @@
 #include <vector>
 
 namespace kaibench::ui {
-
-extern const unsigned char kEmbeddedUiFont[];
-extern const std::size_t kEmbeddedUiFontSize;
 
 namespace {
 
@@ -34,44 +34,63 @@ public:
         if (FT_Init_FreeType(&library_) != 0) {
             throw std::runtime_error("FreeType initialization failed");
         }
-        if (FT_New_Memory_Face(library_,
-                               kEmbeddedUiFont,
-                               static_cast<FT_Long>(kEmbeddedUiFontSize),
-                               0,
-                               &face_) != 0) {
-            FT_Done_FreeType(library_);
-            throw std::runtime_error("Embedded UI font failed to load");
+        try {
+            const FontSet set = load_platform_fonts();
+            for (std::size_t i = 0; i < kFontSlotCount; ++i) {
+                if (set[i].data == nullptr) {
+                    continue;
+                }
+                if (FT_New_Memory_Face(library_, static_cast<const FT_Byte*>(set[i].data),
+                                       static_cast<FT_Long>(set[i].size), 0, &faces_[i]) != 0) {
+                    throw std::runtime_error("UI font face " + std::to_string(i) + " failed to load");
+                }
+            }
+            if (faces_[static_cast<std::size_t>(FontSlot::Standard)] == nullptr) {
+                throw std::runtime_error("Standard UI font is missing");
+            }
+        } catch (...) {
+            release();
+            throw;
         }
     }
 
-    ~GlyphCache() {
-        FT_Done_Face(face_);
-        FT_Done_FreeType(library_);
-    }
+    ~GlyphCache() { release(); }
 
     GlyphCache(const GlyphCache&) = delete;
     GlyphCache& operator=(const GlyphCache&) = delete;
 
     const Glyph& get(std::uint32_t codepoint, std::int32_t size_px) {
-        const std::uint64_t key = (static_cast<std::uint64_t>(size_px) << 32U) | codepoint;
+        const i18n::Language lang = i18n::current_language();
+        const std::uint64_t key = (static_cast<std::uint64_t>(size_px) << 32U) |
+                                  (static_cast<std::uint64_t>(lang) << 24U) | codepoint;
         if (const auto it = glyphs_.find(key); it != glyphs_.end()) {
             return it->second;
         }
-        if (size_px != face_size_px_) {
-            if (FT_Set_Pixel_Sizes(face_, 0, static_cast<FT_UInt>(size_px)) != 0) {
+        // A codepoint no face covers renders the Standard face's missing-glyph box.
+        const FontSlot slot =
+            select_font_slot(codepoint, lang,
+                             [this](FontSlot s, std::uint32_t cp) {
+                                 FT_Face face = faces_[static_cast<std::size_t>(s)];
+                                 return face != nullptr && FT_Get_Char_Index(face, cp) != 0;
+                             })
+                .value_or(FontSlot::Standard);
+        const auto slot_index = static_cast<std::size_t>(slot);
+        FT_Face face = faces_[slot_index];
+        if (size_px != face_size_px_[slot_index]) {
+            if (FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(size_px)) != 0) {
                 throw std::runtime_error("FreeType rejected UI font size");
             }
-            face_size_px_ = size_px;
+            face_size_px_[slot_index] = size_px;
         }
-        if (FT_Load_Char(face_, codepoint, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) {
+        if (FT_Load_Char(face, codepoint, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) {
             throw std::runtime_error("FreeType failed to render UI glyph");
         }
-        const FT_GlyphSlot slot = face_->glyph;
-        const FT_Bitmap& bmp = slot->bitmap;
+        const FT_GlyphSlot glyph_slot = face->glyph;
+        const FT_Bitmap& bmp = glyph_slot->bitmap;
         Glyph g{};
-        g.left = slot->bitmap_left;
-        g.top = slot->bitmap_top;
-        g.advance = static_cast<std::int32_t>((slot->advance.x + 32) >> 6);
+        g.left = glyph_slot->bitmap_left;
+        g.top = glyph_slot->bitmap_top;
+        g.advance = static_cast<std::int32_t>((glyph_slot->advance.x + 32) >> 6);
         g.width = static_cast<std::int32_t>(bmp.width);
         g.rows = static_cast<std::int32_t>(bmp.rows);
         g.coverage.resize(static_cast<std::size_t>(g.width) * static_cast<std::size_t>(g.rows));
@@ -83,9 +102,20 @@ public:
     }
 
 private:
+    void release() {
+        for (FT_Face& face : faces_) {
+            if (face != nullptr) {
+                FT_Done_Face(face);
+                face = nullptr;
+            }
+        }
+        FT_Done_FreeType(library_);
+        library_ = nullptr;
+    }
+
     FT_Library library_{nullptr};
-    FT_Face face_{nullptr};
-    std::int32_t face_size_px_{0};
+    std::array<FT_Face, kFontSlotCount> faces_{};
+    std::array<std::int32_t, kFontSlotCount> face_size_px_{};
     std::unordered_map<std::uint64_t, Glyph> glyphs_{};
 };
 
@@ -93,7 +123,6 @@ GlyphCache& glyph_cache() {
     static GlyphCache cache;
     return cache;
 }
-
 std::uint32_t next_utf8(std::string_view text, std::size_t& pos) noexcept {
     const auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(text[i])); };
     const std::uint32_t c0 = byte(pos);
@@ -179,6 +208,10 @@ std::string fit_px(std::string_view text, std::int32_t size_px, std::int32_t max
 }
 
 }  // namespace
+
+void init_fonts() {
+    (void)glyph_cache();
+}
 
 std::int32_t measure_text_width(std::string_view text, std::int32_t font_size_logical) {
     if (text.empty() || font_size_logical <= 0) {

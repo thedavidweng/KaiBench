@@ -1,5 +1,6 @@
 #pragma once
 
+#include "i18n/strings.hpp"
 #include "platform/system_probes.hpp"
 
 #include <cstdint>
@@ -221,28 +222,29 @@ struct BenchmarkReport {
     return "quick";
 }
 
-[[nodiscard]] constexpr const char* runner_state_label(RunnerState s) noexcept {
+[[nodiscard]] inline const char* runner_state_label(RunnerState s) noexcept {
+    using i18n::Str;
     switch (s) {
         case RunnerState::Idle:
-            return "Idle";
+            return i18n::tr(Str::StateIdle);
         case RunnerState::Preflight:
-            return "Preflight";
+            return i18n::tr(Str::StatePreflight);
         case RunnerState::Warmup:
-            return "Warmup";
+            return i18n::tr(Str::StateWarmup);
         case RunnerState::Measure:
-            return "Measure";
+            return i18n::tr(Str::StateMeasure);
         case RunnerState::Validate:
-            return "Validate";
+            return i18n::tr(Str::StateValidate);
         case RunnerState::Persist:
-            return "Persist";
+            return i18n::tr(Str::StatePersist);
         case RunnerState::Completed:
-            return "Completed";
+            return i18n::tr(Str::StateCompleted);
         case RunnerState::Cancelled:
-            return "Cancelled";
+            return i18n::tr(Str::StateCancelled);
         case RunnerState::Error:
-            return "Error";
+            return i18n::tr(Str::StateError);
     }
-    return "Idle";
+    return i18n::tr(Str::StateIdle);
 }
 
 [[nodiscard]] constexpr const char* run_status_id(RunStatus s) noexcept {

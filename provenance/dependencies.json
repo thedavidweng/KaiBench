@@ -69,16 +69,39 @@
       "license": "FTL",
       "phase": "P0",
       "status": "active_static_lib",
-      "reuse_decision": "Rasterize the bundled Noto Sans UI font on host and NS2; host builds use the system FreeType via pkg-config."
+      "reuse_decision": "Rasterize UI glyphs on host and NS2 from the Horizon shared fonts (NS2) or the embedded Noto Sans subsets (host); host builds use the system FreeType via pkg-config."
     },
     {
-      "name": "noto-sans-font",
+      "name": "noto-sans-latin-subset",
       "upstream": "https://github.com/notofonts/latin-greek-cyrillic",
       "pinned_commit": "d14cc173a70dc57962ed2d4ad278fc9df83bf9f3",
+      "source_sha256": "97eaf07030b89da4eceace86b12f4d7debb3cb212082c3938803eac7111221c9",
+      "subset_sha256": "0a0a0d512913e94276e6a4fdcd1df8c01dc4d06dce95b5a8e25b793573e10fa1",
+      "subset_command": "pyftsubset NotoSans-Regular.ttf --unicodes=U+0020-007E,U+00A0-017F,U+0400-045F,U+2013-2026,U+2212 --layout-features= --name-IDs=* --notdef-outline",
       "license": "OFL-1.1",
       "phase": "P0",
       "status": "active_bundled_asset",
-      "reuse_decision": "Embed assets/fonts/NotoSans-Regular.ttf into KaiBench.nro so host captures and console rendering use identical glyphs."
+      "reuse_decision": "Embed assets/fonts/NotoSans-Latin-Subset.ttf in host builds and tests only, where no Horizon shared fonts exist. It is not linked into KaiBench.nro."
+    },
+    {
+      "name": "noto-sans-thai-subset",
+      "upstream": "https://github.com/notofonts/thai",
+      "pinned_commit": "d14cc173a70dc57962ed2d4ad278fc9df83bf9f3",
+      "source_sha256": "7f890179ceabb5f34a17702271c83c015c807fc78deaf52de859f6ec8847c1cf",
+      "subset_sha256": "7832b42c39a5d510eb22ff316b6a0525f15d260a53347c3a51e0957df1370cee",
+      "subset_command": "pyftsubset NotoSansThai-Regular.ttf --unicodes=U+0020,U+00A0,U+0E01-0E3A,U+0E3F-0E5B,U+25CC --layout-features= --name-IDs=* --notdef-outline",
+      "license": "OFL-1.1",
+      "phase": "P0",
+      "status": "active_bundled_asset",
+      "reuse_decision": "Embed assets/fonts/NotoSansThai-Subset.ttf in host builds and KaiBench.nro for Thai text; the Horizon shared fonts are not known to cover Thai."
+    },
+    {
+      "name": "horizon-shared-fonts",
+      "upstream": "plGetSharedFontByType (libounce pl service)",
+      "license": "Nintendo system font, loaded from the console at runtime",
+      "phase": "P0",
+      "status": "runtime_system_api",
+      "reuse_decision": "Load Standard, ChineseSimplified, ExtChineseSimplified, ChineseTraditional and KO shared fonts from the console for UI text. Never bundled or redistributed."
     },
     {
       "name": "harfbuzz-libpng-zlib-bzip2",

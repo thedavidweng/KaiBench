@@ -1,5 +1,7 @@
 #include "platform/system_probes.hpp"
 
+#include "i18n/strings.hpp"
+
 #include <cstdio>
 
 namespace kaibench::platform {
@@ -104,13 +106,13 @@ unsigned popcount64(std::uint64_t mask) noexcept {
 const char* launch_context_label(LaunchContextKind kind) noexcept {
     switch (kind) {
         case LaunchContextKind::Ns2Native:
-            return "Launch context: Switch 2 native title";
+            return i18n::tr(i18n::Str::LaunchNs2Native);
         case LaunchContextKind::Ns1Compat:
-            return "Launch context: Switch 1 compatibility title";
+            return i18n::tr(i18n::Str::LaunchNs1Compat);
         case LaunchContextKind::Unknown:
-            return "Launch context: Unknown (unverified policy)";
+            return i18n::tr(i18n::Str::LaunchUnknown);
     }
-    return "Launch context: Unknown (unverified policy)";
+    return i18n::tr(i18n::Str::LaunchUnknown);
 }
 
 const char* launch_context_short_id(LaunchContextKind kind) noexcept {
@@ -128,25 +130,25 @@ const char* launch_context_short_id(LaunchContextKind kind) noexcept {
 const char* operation_mode_label(OperationMode mode) noexcept {
     switch (mode) {
         case OperationMode::Handheld:
-            return "Handheld";
+            return i18n::tr(i18n::Str::ModeHandheld);
         case OperationMode::Docked:
-            return "Docked";
+            return i18n::tr(i18n::Str::ModeDocked);
         case OperationMode::Unknown:
-            return "Unknown mode";
+            return i18n::tr(i18n::Str::ModeUnknown);
     }
-    return "Unknown mode";
+    return i18n::tr(i18n::Str::ModeUnknown);
 }
 
 const char* performance_mode_label(PerformanceMode mode) noexcept {
     switch (mode) {
         case PerformanceMode::Normal:
-            return "Normal";
+            return i18n::tr(i18n::Str::PerfNormal);
         case PerformanceMode::Boost:
-            return "Boost";
+            return i18n::tr(i18n::Str::PerfBoost);
         case PerformanceMode::Unknown:
-            return "Unknown";
+            return i18n::tr(i18n::Str::ValUnknown);
     }
-    return "Unknown";
+    return i18n::tr(i18n::Str::ValUnknown);
 }
 
 LaunchContext classify_launch_context(const SystemProbeSnapshot& snap) {
