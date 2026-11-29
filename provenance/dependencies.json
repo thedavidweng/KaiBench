@@ -266,6 +266,18 @@
       "phase": "P1",
       "status": "reference_selective",
       "reuse_decision": "Adapted SD sequential/random 4K/small-file matrix and write-sweep block steps in KB-014 with statvfs+512MiB reserve preflight, RAII temp cleanup under sdmc:/config/KaiBench/tmp/, and read-back digest validation."
+    },
+    {
+      "name": "chromium-nx",
+      "upstream": "https://github.com/shodowlo/chromium-nx",
+      "pinned_commit": "b76cc0ac638311e4b73c84c3e06bef0f3fac0eed",
+      "pinned_path": "gx/host_nx.c",
+      "source_sha256": "4035244f704460ea02861ed8422d2e8fb5f04e3e01d715cc2ea3333eebcb84df",
+      "license": "GPL-2.0-only",
+      "phase": "P0",
+      "status": "reference_only",
+      "linked_into_kaibench": false,
+      "reuse_decision": "Declarative requirement profile only. KaiBench records pinned source constants from gx/host_nx.c and GX_PAGE from gx/gx.h at the same commit. It does not vendor, compile, or statically link this GPL-2.0-only tree."
     }
   ]
 }

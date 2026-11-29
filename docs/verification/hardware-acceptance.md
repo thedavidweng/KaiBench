@@ -107,3 +107,25 @@ NS1 compatibility-context qualification and cross-context comparisons are deferr
 | NS2 native 3× Standard Runs + Validated Vulkan | **PENDING CONSOLE ACCESS** | JSON reports + offscreen Vulkan evidence |
 | Handheld/Docked Repeats + CV Investigation Gates | **PENDING CONSOLE ACCESS** | Signed summary + capture screenshots |
 | NS1 compatibility-context qualification | **ROADMAP, NOT A RELEASE GATE** | Requires a supported NS1 CFW test environment |
+
+---
+
+## 8. Host Profile and Chromium-NX logs
+
+This procedure collects observations. It does not decide whether Chromium-NX runs, and it does not mark KaiBench hardware-verified. Leave issue `#1` open. Do not copy numbers from `docs/verification/fixtures/chromium_nx/`; those fixtures are synthetic, `is_real_hardware` is false, and their program IDs are not real title IDs.
+
+Use the same `KaiBench.nro` under each title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
+
+Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,524,667 bytes, SHA-256 `954c41306aa4743b1536c06e239a32dae9ea0a8266af238a62715dfc3255f740`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `64973b18a8ced8821d5269bc27b50cde9b7b1b9017942310e3e9691139b2055d`. `hardware_verified` stays false.
+
+1. Boot the title (Brotato, then It Takes Two, or the reverse). From hbmenu, launch KaiBench.
+2. Open **Host Profile** and run the read-only scan. Leave the opt-in Map Test alone unless you mean to allocate. The read-only scan does not call `memalign` or `svcMapPhysicalMemory`.
+3. Copy the new JSON from `sdmc:/config/KaiBench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
+4. Record the Chromium-NX launch yourself as `launched`, `failed`, or `untested`. KaiBench does not infer that outcome from a profile.
+5. The pinned Chromium-NX source opens `sdmc:/switch/chromium-nx/chromium-nx.log` (`GX_DIR "/chromium-nx.log"`). A file header comment also names `sdmc:/gx/gx.log`; that comment is not the `fopen` path in commit `b76cc0ac638311e4b73c84c3e06bef0f3fac0eed`. Copy the log the process actually wrote, if you have one. Keep it next to the JSON. Do not treat the log text as a root cause. An attachment stores only the basename, byte size, and SHA-256.
+6. On a computer, compare the two Host Profile JSON files with `python3 scripts/kaibench_compare.py`. Same-generation numeric rows can differ. That comparison is not an application compatibility result. `host_profile.chromium_nx.overall_compatibility` stays `not_claimed`.
+
+- [ ] Host Profile JSON copied from Brotato. `run_id`: `______________________________`
+- [ ] Host Profile JSON copied from It Takes Two. `run_id`: `______________________________`
+- [ ] Launch outcome recorded by hand for each title (`launched`, `failed`, or `untested`): `______________________________`
+- [ ] Chromium-NX log copied, or explicitly absent: `______________________________`

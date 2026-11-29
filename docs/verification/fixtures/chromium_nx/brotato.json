@@ -1,0 +1,33 @@
+{
+  "note": "Synthetic Host Profile inputs for the Chromium-NX acceptance check. is_real_hardware is false. This is not a console measurement and 0x0400000000010000 is not a real title ID.",
+  "is_real_hardware": false,
+  "console_generation": "ns2",
+  "program_id": "0x0400000000010000",
+  "title_name": "Brotato",
+  "title_identity_status": "ok",
+  "physical_total_bytes": 4294967296,
+  "physical_total_status": "OK",
+  "physical_used_bytes": 1073741824,
+  "physical_used_status": "OK",
+  "allocator_free_bytes": 536870912,
+  "allocator_free_status": "OK",
+  "address_space_status": "OK",
+  "largest_unmapped_bytes": 67108864,
+  "allocation_status": "not_tested",
+  "expected": {
+    "launch_outcome": "untested",
+    "overall_compatibility": "not_claimed",
+    "statuses": {
+      "physical_total_exceeds_host_heap": "satisfied",
+      "physical_remaining_above_physical_low": "satisfied",
+      "allocator_free_covers_image_pool_minimum": "satisfied",
+      "image_pool_memalign": "not_tested",
+      "opt_in_allocation_api": "not_tested",
+      "alias_region_contiguous_run": "not_satisfied",
+      "stack_region_image_window": "not_satisfied",
+      "guest_svc_map_physical_memory": "not_tested",
+      "egl_zink_window_surface": "not_tested",
+      "thread_stack_allocation": "not_tested"
+    }
+  }
+}

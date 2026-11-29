@@ -43,3 +43,18 @@ Every run follows the deterministic runner state machine:
 - **CV Investigation Gates:** Across 3+ `Standard` runs in controlled conditions, target coefficient of variation is **`<= 3%`** for single-core CPU and **`<= 5%`** for multi-core CPU and GPU workloads.
 - **Comparability Keys:** Two subtests are comparable only when `test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count` all match. When both runs use `max_permitted_cores`, differing thread counts are allowed and shown in the comparison. Mismatches are marked `INCOMPARABLE` with explicit reasons.
 - **Normalization Direction:** Latency (`ns`) uses lower-is-better ratios (`B / A`); throughput (`MiB/s`, `GFLOP/s`, `GOPS`, `MTris/s`, `MPix/s`, `MTex/s`, `FPS`, `KDraws/s`) uses higher-is-better ratios (`A / B`).
+
+## 6. Host Profile and the Chromium-NX requirement profile
+
+Host Profile is a read-only scan. It does not run the CPU, memory, GPU, storage, or stress workloads. The startup snapshot is taken before GPU initialization and worker-pool creation. The post-init snapshot is the one the requirement profile reads.
+
+Four capacities stay separate:
+
+- **Physical memory** is `svcGetInfo` total and used bytes. `HOST_HEAP` in the pinned Chromium-NX source is a heap-override size, so a larger physical total is not a guest mapping.
+- **Allocator capacity** is the free-byte observation, plus an opt-in `aligned_alloc` or `mmap` attempt capped at 16 MiB. That attempt is not `memalign(GX_PAGE, IMAGE_POOL)` and not `svcMapPhysicalMemory`.
+- **Virtual address space** is one whole-space `svcQueryMemory` walk. `largest_free` in Chromium-NX is per region (stack or alias). A whole-space span can show that a 4 GiB alias run or an 896 MiB stack image window cannot fit. It cannot show that the run sits in that region, so those two prerequisites are never `satisfied` from this walk.
+- **API mapping** (`svcMapPhysicalMemory`, the image-pool `memalign`, the EGL/Zink window surface, and guest thread stacks) is `not_tested`. KaiBench does not call those APIs, and an `IsSvcPermitted` observation is not treated as permission to map.
+
+The requirement profile is declarative and versioned. Constants are the pinned `gx/host_nx.c` source at commit `b76cc0ac638311e4b73c84c3e06bef0f3fac0eed`, not measured console limits and not official Nintendo limits. They are applied only when `console_generation` is `ns2`. `KERNEL_BLOCKS_MAX` (8500) is recorded and not probed, so it has no status. A manual launch outcome (`launched`, `failed`, or `untested`) and an optional log attachment (basename, byte size, SHA-256) do not change prerequisite statuses and are not a root-cause finding. `overall_compatibility` remains `not_claimed`.
+
+Same-generation Host Profile reports can be compared, including two different titles, without a compatibility score. Comparison does not add Chromium-NX rows. The synthetic Brotato and It Takes Two fixtures under `docs/verification/fixtures/chromium_nx/` set `is_real_hardware` to false and use program IDs that are not real title IDs.

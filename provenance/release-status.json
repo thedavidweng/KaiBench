@@ -8,10 +8,16 @@
   "writable_data_dir": "sdmc:/config/KaiBench/",
   "overall_status": "pending_console_access",
   "hardware_verified": false,
+  "host_cross_build": {
+    "nro_path": "build-ns2/KaiBench.nro",
+    "nro_bytes": 13524667,
+    "nro_sha256": "954c41306aa4743b1536c06e239a32dae9ea0a8266af238a62715dfc3255f740",
+    "note": "Host cross-build only. Not a console measurement and not hardware qualification. The install-archive SHA-256 is the dist file written by scripts/package-release.sh; it is not stored here because this file is inside the archive."
+  },
   "verification_gates": {
     "host_unit_tests": {
       "status": "passed",
-      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, and UI rendering"
+      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, UI rendering, and the Chromium-NX requirement profile"
     },
     "host_sanitizers_asan_ubsan": {
       "status": "passed",
@@ -19,7 +25,7 @@
     },
     "json_v1_schema_and_fixtures": {
       "status": "passed",
-      "scope": "JSON Schema v1.0 round-trip tests and synthetic fixture validation"
+      "scope": "JSON Schema v1.0 round-trip tests, synthetic fixture validation, and Chromium-NX requirement evaluation"
     },
     "spirv_offline_check": {
       "status": "passed",
@@ -74,6 +80,16 @@
       "path": "docs/verification/fixtures/sample_ns2_storage_standard.fixture.json",
       "is_real_hardware": false,
       "context": "ns2_native"
+    },
+    {
+      "path": "docs/verification/fixtures/chromium_nx/brotato.json",
+      "is_real_hardware": false,
+      "context": "synthetic_host_profile"
+    },
+    {
+      "path": "docs/verification/fixtures/chromium_nx/takes_two.json",
+      "is_real_hardware": false,
+      "context": "synthetic_host_profile"
     }
   ]
 }

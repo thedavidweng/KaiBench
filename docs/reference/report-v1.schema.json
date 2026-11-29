@@ -1254,6 +1254,94 @@
         "raw_result": { "type": "integer", "minimum": 0 }
       }
     },
+    "ChromiumNxPrerequisite": {
+      "description": "One pinned source requirement. satisfied, not_satisfied, unknown, and not_tested are the only statuses. A satisfied row is not an application compatibility claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "capacity", "status", "detail"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "physical_total_exceeds_host_heap",
+            "physical_remaining_above_physical_low",
+            "allocator_free_covers_image_pool_minimum",
+            "image_pool_memalign",
+            "opt_in_allocation_api",
+            "alias_region_contiguous_run",
+            "stack_region_image_window",
+            "guest_svc_map_physical_memory",
+            "egl_zink_window_surface",
+            "thread_stack_allocation"
+          ]
+        },
+        "capacity": {
+          "type": "string",
+          "enum": ["physical_memory", "allocator", "virtual_address_space", "api_mapping"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["satisfied", "not_satisfied", "unknown", "not_tested"]
+        },
+        "source_symbol": { "type": "string", "minLength": 1 },
+        "source_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "observed_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "detail": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ChromiumNxDiagnosticLog": {
+      "description": "Optional attachment. SHA-256, byte size, and basename only. The log body is not stored and is not parsed into a status.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "byte_size", "filename"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "byte_size": { "type": "integer", "minimum": 0 },
+        "filename": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" }
+      }
+    },
+    "ChromiumNxEvaluation": {
+      "description": "Pinned declarative chromium-nx requirement profile for console_generation ns2. overall_compatibility is always not_claimed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_version",
+        "upstream_repository",
+        "upstream_path",
+        "upstream_commit",
+        "source_sha256",
+        "applies_to",
+        "overall_compatibility",
+        "launch_outcome",
+        "prerequisites",
+        "diagnostic_log"
+      ],
+      "properties": {
+        "profile_version": { "const": "1" },
+        "upstream_repository": { "const": "https://github.com/shodowlo/chromium-nx" },
+        "upstream_path": { "const": "gx/host_nx.c" },
+        "upstream_commit": { "const": "b76cc0ac638311e4b73c84c3e06bef0f3fac0eed" },
+        "source_sha256": { "const": "4035244f704460ea02861ed8422d2e8fb5f04e3e01d715cc2ea3333eebcb84df" },
+        "applies_to": { "const": "ns2" },
+        "overall_compatibility": { "const": "not_claimed" },
+        "launch_outcome": {
+          "type": "string",
+          "enum": ["launched", "failed", "untested"]
+        },
+        "prerequisites": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/ChromiumNxPrerequisite" }
+        },
+        "diagnostic_log": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/ChromiumNxDiagnosticLog" }
+          ]
+        }
+      }
+    },
     "HostProfile": {
       "type": "object",
       "additionalProperties": false,
@@ -1298,6 +1386,13 @@
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/HostAllocationCapability" }
+          ]
+        },
+        "chromium_nx": {
+          "description": "Optional pinned chromium-nx requirement evaluation. Omitted when the profile was not evaluated. overall_compatibility remains not_claimed.",
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/ChromiumNxEvaluation" }
           ]
         }
       }
