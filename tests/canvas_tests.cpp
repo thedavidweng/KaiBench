@@ -39,6 +39,30 @@ KB_TEST(canvas_handles_zero_dimensions_or_null_buffer_without_crashing) {
     KB_EXPECT_EQ(Color::from_rgb(0x10, 0x11, 0x14).to_abgr8888(), 0xFF141110U);
 }
 
+KB_TEST(canvas_distinguishes_native_720p_native_1080p_and_upscaled_720p) {
+    using kaibench::ui::FramebufferScalingKind;
+    std::vector<std::uint32_t> px_720(1280U * 720U, 0U);
+    Canvas c720_native(px_720.data(), 1280, 720, 1280);
+    c720_native.set_display_dimensions_px(1280, 720);
+    KB_EXPECT_TRUE(c720_native.is_integer_scale());
+    KB_EXPECT_EQ(c720_native.integer_scale_factor(), 2);
+    KB_EXPECT_EQ(c720_native.scaling_kind(), FramebufferScalingKind::Native720p);
+    KB_EXPECT_TRUE(c720_native.scaling_label().find("Native 720p") != std::string::npos);
+
+    Canvas c720_upscaled(px_720.data(), 1280, 720, 1280);
+    c720_upscaled.set_display_dimensions_px(1920, 1080);
+    KB_EXPECT_EQ(c720_upscaled.scaling_kind(), FramebufferScalingKind::Upscaled720pTo1080p);
+    KB_EXPECT_TRUE(c720_upscaled.scaling_label().find("720p upscaled") != std::string::npos);
+
+    std::vector<std::uint32_t> px_1080(1920U * 1080U, 0U);
+    Canvas c1080_native(px_1080.data(), 1920, 1080, 1920);
+    c1080_native.set_display_dimensions_px(1920, 1080);
+    KB_EXPECT_TRUE(c1080_native.is_integer_scale());
+    KB_EXPECT_EQ(c1080_native.integer_scale_factor(), 3);
+    KB_EXPECT_EQ(c1080_native.scaling_kind(), FramebufferScalingKind::Native1080p);
+    KB_EXPECT_TRUE(c1080_native.scaling_label().find("Native 1080p") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {

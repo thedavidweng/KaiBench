@@ -29,6 +29,10 @@ struct RunnerProgress {
     bool in_timed_slice{false};
     std::string last_report_path{};
     std::string status_detail{};
+    bool persist_attempted{false};
+    bool persist_succeeded{false};
+    bool persist_failed{false};
+    std::string persist_error_reason{};
 };
 
 struct PinResult {
@@ -49,8 +53,9 @@ struct PlatformHooks {
     std::function<std::uint64_t()> tick_freq_hz{};
     std::string timing_method{};
     std::function<PinResult(std::int32_t core_id)> pin_current_thread{};
-    std::function<std::uint32_t()> current_processor_id{};
+    std::function<std::optional<std::uint32_t>()> current_processor_id{};
     std::function<platform::SystemProbeSnapshot()> refresh_probes{};
+    std::function<platform::SystemProbeSnapshot()> poll_mode_state{};
     std::function<std::vector<CpuWorkloadOps>(RunProfile, const std::vector<std::int32_t>&)> build_suite{};
     std::function<PersistReportResult(const std::string& report_dir, const BenchmarkReport& report)> persist_report{};
     std::shared_ptr<gpu::IGpuBackend> gpu_backend{};
@@ -74,13 +79,19 @@ struct RunConfig {
 /// Returns default live PlatformHooks for the active target (NS2 SVCs/armGetSystemTick vs host steady_clock).
 [[nodiscard]] PlatformHooks default_platform_hooks();
 
-/// Extracts permitted core IDs from SystemProbeSnapshot::allowed_core_mask (or host concurrency fallback when unavailable).
+/// Extracts permitted core IDs from SystemProbeSnapshot::allowed_core_mask (returns empty when unavailable).
 [[nodiscard]] std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSnapshot& snap);
 
-/// Returns allocatable memory: allocator free space when available, else system total minus used.
-/// Returns nullopt when neither probe is available.
+/// Computes conservative safe available memory bytes before allocation (nullopt if no memory probe is ok).
+/// Distinguishes process remaining, allocator free, largest free block, and heap override fallback.
 [[nodiscard]] std::optional<std::uint64_t> compute_available_memory_bytes(
     const platform::SystemProbeSnapshot& snap);
+
+/// Suite-aware available memory ceiling: CPU/Memory use CPU heap allocator headroom when available
+/// (because libounce pre-maps heap override into UsedMemorySize), while GPU uses unmapped process headroom.
+[[nodiscard]] std::optional<std::uint64_t> compute_available_memory_bytes_for_suite(
+    const platform::SystemProbeSnapshot& snap,
+    std::string_view suite);
 
 /// UI-independent asynchronous benchmark runner with atomic cancellation and slice-freeze isolation.
 class BenchmarkRunner {

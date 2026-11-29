@@ -282,6 +282,89 @@ void draw_header_icon(Canvas& canvas) {
     }
 }
 
+template <typename Snap>
+concept HasDisplayScaling = requires(const Snap& s) {
+    s.display_scaling.display_width_px;
+    s.display_scaling.display_height_px;
+    s.display_scaling.framebuffer_width_px;
+    s.display_scaling.framebuffer_height_px;
+    s.display_scaling.display_resolution_available;
+    s.display_scaling.mode;
+};
+
+template <typename Prog>
+concept HasPersistFailure = requires(const Prog& p) {
+    p.persist_failed;
+    p.persist_error_reason;
+};
+
+template <typename Snap>
+std::string format_display_scaling_row(const Canvas& canvas,
+                                       const Snap& snap,
+                                       bool& out_is_ok,
+                                       bool& out_is_warn) {
+    out_is_ok = false;
+    out_is_warn = false;
+    if constexpr (HasDisplayScaling<Snap>) {
+        const auto& ds = snap.display_scaling;
+        if (ds.framebuffer_width_px > 0U && ds.framebuffer_height_px > 0U) {
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                out_is_warn = true;
+                return "720p upscaled (1280x720 FB -> 1920x1080 Disp)";
+            }
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1920U && ds.framebuffer_height_px == 1080U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                out_is_ok = true;
+                return "Native 1080p (3x) \xC2\xB7 1920x1080 FB / 1920x1080 Disp";
+            }
+            if (ds.display_resolution_available &&
+                ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1280U && ds.display_height_px == 720U) {
+                out_is_ok = true;
+                return "Native 720p (2x) \xC2\xB7 1280x720 FB / 1280x720 Disp";
+            }
+        }
+    }
+    const auto kind = canvas.scaling_kind();
+    if (kind == FramebufferScalingKind::Upscaled720pTo1080p) {
+        out_is_warn = true;
+    } else if (kind == FramebufferScalingKind::Native1080p ||
+               (kind == FramebufferScalingKind::Native720p && canvas.display_width_px() > 0)) {
+        out_is_ok = true;
+    }
+    return canvas.scaling_label();
+}
+
+template <typename Snap>
+std::string overview_scaling_suffix(const Canvas& canvas,
+                                    const Snap& snap) {
+    if constexpr (HasDisplayScaling<Snap>) {
+        const auto& ds = snap.display_scaling;
+        if (ds.display_resolution_available) {
+            if (ds.framebuffer_width_px == 1280U && ds.framebuffer_height_px == 720U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                return " \xC2\xB7 720p upscaled";
+            }
+            if (ds.framebuffer_width_px == 1920U && ds.framebuffer_height_px == 1080U &&
+                ds.display_width_px == 1920U && ds.display_height_px == 1080U) {
+                return " \xC2\xB7 Native 1080p";
+            }
+            return {};
+        }
+    }
+    const auto kind = canvas.scaling_kind();
+    if (kind == FramebufferScalingKind::Upscaled720pTo1080p) {
+        return " \xC2\xB7 720p upscaled";
+    }
+    if (kind == FramebufferScalingKind::Native1080p) {
+        return " \xC2\xB7 Native 1080p";
+    }
+    return {};
+}
+
 void draw_shell(Canvas& canvas,
                 const AppState& state,
                 const platform::SystemProbeSnapshot& snap) {
@@ -436,7 +519,10 @@ void draw_overview_page(Canvas& canvas,
     const std::string host = snap.program_id.ok()
                                  ? platform::format_hex64(*snap.program_id.value)
                                  : tr(Str::HostUnknown);
-    draw_page_title(canvas, tr(Str::OverviewTitle), tr_fmt(Str::OverviewHostLine, {host, mode_str}));
+    draw_page_title(canvas,
+                    tr(Str::OverviewTitle),
+                    tr_fmt(Str::OverviewHostLine, {host, mode_str}) +
+                        overview_scaling_suffix(canvas, snap));
 
     const bool known_context = (snap.launch_context.kind != platform::LaunchContextKind::Unknown);
     draw_status_row(canvas,
@@ -689,7 +775,13 @@ void draw_storage_page(Canvas& canvas,
 void draw_system_info_page(Canvas& canvas,
                            AppState& state,
                            const platform::SystemProbeSnapshot& snap) {
-    const std::vector<InfoRow> rows = build_system_info_rows(snap);
+    std::vector<InfoRow> rows = build_system_info_rows(snap);
+    bool disp_ok = false;
+    bool disp_warn = false;
+    const std::string disp_str = format_display_scaling_row(canvas, snap, disp_ok, disp_warn);
+    const std::size_t insert_pos = std::min<std::size_t>(3U, rows.size());
+    rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(insert_pos),
+                InfoRow{tr(Str::RowDisplayScaling), disp_str, disp_warn, disp_ok});
     state.max_content_scroll =
         rows.size() > kMaxVisibleInfoRows ? (rows.size() - kMaxVisibleInfoRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);

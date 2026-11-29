@@ -134,6 +134,41 @@ KB_TEST(failed_telemetry_probes_never_report_zero_as_valid_value) {
     KB_EXPECT_TRUE(text.find("0x00004A01") != std::string::npos);
 }
 
+KB_TEST(program_id_classification_is_separate_from_runtime_policy_and_hen_build_identity) {
+    SystemProbeSnapshot snap = make_valid_ns2_snapshot();
+    snap.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(
+        3840ULL * 1024ULL * 1024ULL, "derived: TotalMemorySize - UsedMemorySize");
+    snap.kaihen_status = ProbeValue<kaibench::platform::KaihenHenInfo>::ok(
+        kaibench::platform::KaihenHenInfo{0x1234ULL, 7U, 0U, std::nullopt, false},
+        "henGetStatus");
+
+    const auto ctx = classify_launch_context(snap);
+    KB_EXPECT_EQ(ctx.kind, LaunchContextKind::Ns2Native);
+    KB_EXPECT_EQ(ctx.program_id_classification, "ns2_app_range");
+    KB_EXPECT_FALSE(ctx.hardware_limits_inferred_from_program_id);
+    KB_EXPECT_EQ(ctx.runtime_policy.permitted_core_count, 6U);
+    KB_EXPECT_EQ(ctx.runtime_policy.process_memory_limit_bytes,
+                 std::optional<std::uint64_t>(4ULL * 1024ULL * 1024ULL * 1024ULL));
+    KB_EXPECT_EQ(ctx.runtime_policy.process_memory_remaining_bytes,
+                 std::optional<std::uint64_t>(3840ULL * 1024ULL * 1024ULL));
+    KB_EXPECT_EQ(ctx.runtime_policy.heap_override_bytes,
+                 std::optional<std::uint64_t>(512ULL * 1024ULL * 1024ULL));
+    KB_EXPECT_TRUE(ctx.runtime_policy.vulkan_available);
+
+    bool saw_hen_proto_note = false;
+    bool saw_policy_ev = false;
+    for (const auto& ev : ctx.evidence) {
+        if (ev.find("protocol_does_not_identify_build") != std::string::npos) {
+            saw_hen_proto_note = true;
+        }
+        if (ev.find("observed_runtime_policy:") != std::string::npos) {
+            saw_policy_ev = true;
+        }
+    }
+    KB_EXPECT_TRUE(saw_hen_proto_note);
+    KB_EXPECT_TRUE(saw_policy_ev);
+}
+
 }  // namespace
 
 int main() {

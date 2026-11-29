@@ -61,4 +61,21 @@ struct ClearHistoryResult {
 /// Preserves non-KaiBench JSON files, unrelated user files, and subdirectories.
 [[nodiscard]] ClearHistoryResult clear_app_owned_reports(const std::string& directory);
 
+namespace detail {
+
+struct AtomicWriteOps {
+    int (*open_excl)(const char* path){nullptr};
+    long (*write_fd)(int fd, const void* buf, std::size_t count){nullptr};
+    int (*fsync_fd)(int fd){nullptr};
+    int (*close_fd)(int fd){nullptr};
+    int (*rename_excl)(const char* from, const char* to){nullptr};
+    int (*remove_path)(const char* path){nullptr};
+};
+
+[[nodiscard]] WriteReportResult write_report_atomic_with_ops(const std::string& directory,
+                                                             const bench::BenchmarkReport& report,
+                                                             const AtomicWriteOps& ops);
+
+}  // namespace detail
+
 }  // namespace kaibench::report

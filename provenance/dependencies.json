@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "project_license": "MIT",
   "audit_date": "2026-11-28",
   "toolchain": {
     "container_image": "kaibench-ns2:latest",
@@ -151,10 +152,10 @@
       "name": "kaihen",
       "upstream": "https://github.com/ouncebrew/kaihen",
       "pinned_commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
-      "license": "GPL-2.0",
+      "license": "GPL-2.0-only (bootstrap/, common/, hen/, ro/) AND ISC (libkaihen/, release/Makefile)",
       "phase": "P0",
-      "status": "reference_only_unlinked",
-      "reuse_decision": "Do not statically link libkaihen.a unless KaiBench adopts GPL-2.0; classify launch context via libounce SVC/env probes first."
+      "status": "partial_isc_headers_only",
+      "reuse_decision": "libkaihen/ is licensed under ISC (libkaihen/LICENSE, kaihen-ISC.txt), whereas bootstrap/, common/, hen/, and ro/ are GPL-2.0-only (with 0BSD exemption for Nintendo-authored code). KaiBench includes only the ISC inline client headers (kaihen.h, kaihen/protocol.h) and never links or bundles GPL-2.0 code."
     },
     {
       "name": "okaihen",

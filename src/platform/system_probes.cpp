@@ -154,27 +154,91 @@ const char* performance_mode_label(PerformanceMode mode) noexcept {
     return i18n::tr(i18n::Str::ValUnknown);
 }
 
+const char* classify_program_id_range(std::uint64_t program_id) noexcept {
+    if (program_id >= kNs2AppIdMin && program_id <= kNs2AppIdMax) {
+        return "ns2_app_range";
+    }
+    if (program_id >= kNs1AppIdMin && program_id <= kNs1AppIdMax) {
+        return "ns1_app_range";
+    }
+    return "outside_app_range";
+}
+
+RuntimePolicyObservation observe_runtime_policy(const SystemProbeSnapshot& snap) {
+    RuntimePolicyObservation pol{};
+    if (snap.is_application.ok()) {
+        pol.is_application = *snap.is_application.value;
+    }
+    if (snap.allowed_core_mask.ok()) {
+        pol.allowed_core_mask = *snap.allowed_core_mask.value;
+        pol.permitted_core_count = static_cast<std::uint32_t>(popcount64(*snap.allowed_core_mask.value));
+    }
+    if (snap.total_memory_bytes.ok()) {
+        pol.process_memory_limit_bytes = *snap.total_memory_bytes.value;
+    }
+    if (snap.used_memory_bytes.ok()) {
+        pol.process_memory_used_bytes = *snap.used_memory_bytes.value;
+    }
+    if (snap.remaining_memory_bytes.ok()) {
+        pol.process_memory_remaining_bytes = *snap.remaining_memory_bytes.value;
+    } else if (snap.total_memory_bytes.ok() && snap.used_memory_bytes.ok()) {
+        const std::uint64_t tot = *snap.total_memory_bytes.value;
+        const std::uint64_t used = *snap.used_memory_bytes.value;
+        pol.process_memory_remaining_bytes = (tot > used) ? (tot - used) : 0ULL;
+    }
+    if (snap.heap_override_size_bytes.ok()) {
+        pol.heap_override_bytes = *snap.heap_override_size_bytes.value;
+    }
+    pol.vulkan_available = snap.vulkan_available;
+    pol.vk_init_result = snap.vk_init_result;
+
+    std::string s;
+    if (pol.allowed_core_mask.has_value()) {
+        s += "cores=" + std::to_string(pol.permitted_core_count) + " (" + format_hex64(*pol.allowed_core_mask) + ")";
+    } else {
+        s += "cores=unavailable";
+    }
+    if (pol.process_memory_limit_bytes.has_value()) {
+        s += ", mem_limit=" + format_bytes_mib(*pol.process_memory_limit_bytes);
+    } else {
+        s += ", mem_limit=unavailable";
+    }
+    if (pol.process_memory_remaining_bytes.has_value()) {
+        s += ", mem_rem=" + format_bytes_mib(*pol.process_memory_remaining_bytes);
+    }
+    if (pol.heap_override_bytes.has_value()) {
+        s += ", heap_override=" + format_bytes_mib(*pol.heap_override_bytes);
+    }
+    s += pol.vulkan_available ? ", vulkan=ok" : (", vulkan=unavailable(" + std::to_string(pol.vk_init_result) + ")");
+    pol.summary = std::move(s);
+    return pol;
+}
+
 LaunchContext classify_launch_context(const SystemProbeSnapshot& snap) {
     LaunchContext ctx{};
+    ctx.hardware_limits_inferred_from_program_id = false;
+    ctx.runtime_policy = observe_runtime_policy(snap);
     bool has_conflict = false;
 
-    // Signal 1: Program ID
+    // Signal 1: Program ID classification ONLY (never infer hardware limits from Program ID)
     LaunchContextKind pid_candidate = LaunchContextKind::Unknown;
     if (!snap.program_id.ok()) {
+        ctx.program_id_classification = "unavailable";
         ctx.evidence.push_back("program_id=" + format_probe_result(snap.program_id));
+        ctx.evidence.push_back("program_id_classification=unavailable (limits_inferred=false)");
         has_conflict = true;
     } else {
         const std::uint64_t pid = *snap.program_id.value;
-        if (pid >= kNs2AppIdMin && pid <= kNs2AppIdMax) {
+        ctx.program_id_classification = classify_program_id_range(pid);
+        if (ctx.program_id_classification == "ns2_app_range") {
             pid_candidate = LaunchContextKind::Ns2Native;
-            ctx.evidence.push_back("program_id=" + format_hex64(pid) + " (ns2_app_range)");
-        } else if (pid >= kNs1AppIdMin && pid <= kNs1AppIdMax) {
+        } else if (ctx.program_id_classification == "ns1_app_range") {
             pid_candidate = LaunchContextKind::Ns1Compat;
-            ctx.evidence.push_back("program_id=" + format_hex64(pid) + " (ns1_app_range)");
         } else {
-            ctx.evidence.push_back("program_id=" + format_hex64(pid) + " (outside_app_range)");
             has_conflict = true;
         }
+        ctx.evidence.push_back("program_id=" + format_hex64(pid) + " (" +
+                               ctx.program_id_classification + ", limits_inferred=false)");
     }
 
     // Signal 2: Loader / HEN / HOS runtime evidence
@@ -185,15 +249,25 @@ LaunchContext classify_launch_context(const SystemProbeSnapshot& snap) {
         hos_ev += "unavailable";
     }
     hos_ev += snap.hos_is_kaihen ? " kaihen=true" : " kaihen=false";
+    if (snap.hos_is_atmosphere) {
+        hos_ev += " atmosphere=true";
+    }
     if (!snap.loader_info.empty()) {
         hos_ev += " loader=" + snap.loader_info;
     }
     ctx.evidence.push_back(hos_ev);
 
     if (snap.kaihen_status.ok()) {
-        ctx.evidence.push_back("kaihen_hen=proto_v" +
-                               std::to_string(snap.kaihen_status.value->protocol_version) +
-                               " init_rc=" + format_hex32(snap.kaihen_status.value->initialization_result));
+        std::string hen_ev = "kaihen_hen=proto_v" +
+                             std::to_string(snap.kaihen_status.value->protocol_version) +
+                             " init_rc=" + format_hex32(snap.kaihen_status.value->initialization_result);
+        if (snap.kaihen_status.value->build_identity.has_value() &&
+            !snap.kaihen_status.value->build_identity->empty()) {
+            hen_ev += " build=" + *snap.kaihen_status.value->build_identity;
+        } else {
+            hen_ev += " build=unavailable (protocol_does_not_identify_build)";
+        }
+        ctx.evidence.push_back(std::move(hen_ev));
     } else if (snap.kaihen_status.raw_result != 0U) {
         ctx.evidence.push_back("kaihen_hen=" + format_probe_result(snap.kaihen_status));
     }
@@ -221,7 +295,9 @@ LaunchContext classify_launch_context(const SystemProbeSnapshot& snap) {
         }
     }
 
-    // Signal 3: Corroborating resource probes (memory budget, core mask, observed processor, Vulkan)
+    // Signal 3: Corroborating runtime policy & resource probes (observed, never inferred from Program ID)
+    ctx.evidence.push_back("observed_runtime_policy: " + ctx.runtime_policy.summary);
+
     if (!snap.total_memory_bytes.ok() || *snap.total_memory_bytes.value == 0ULL) {
         ctx.evidence.push_back("total_memory=" + format_probe_result(snap.total_memory_bytes));
         has_conflict = true;

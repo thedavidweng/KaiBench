@@ -93,8 +93,28 @@ target_compile_options(kaibench_core PRIVATE
 )
 
 if(NINTENDO_SWITCH2)
-    target_compile_definitions(kaibench_core PUBLIC KAIBENCH_TARGET_NS2=1)
-    target_include_directories(kaibench_core PUBLIC "/opt/devkitpro/portlibs/switch2/include")
+    target_compile_definitions(kaibench_core PUBLIC KAIBENCH_TARGET_NS2=1 KAIBENCH_HAS_FREETYPE=1)
+    target_include_directories(kaibench_core PUBLIC
+        "/opt/devkitpro/portlibs/switch2/include"
+        "/opt/devkitpro/portlibs/switch/include/freetype2"
+        "/opt/devkitpro/portlibs/switch/include"
+    )
+
+    find_library(KAIBENCH_FREETYPE_LIBRARY NAMES freetype HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_HARFBUZZ_LIBRARY NAMES harfbuzz HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_PNG16_LIBRARY NAMES png16 HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_BZ2_LIBRARY NAMES bz2 HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+    find_library(KAIBENCH_Z_LIBRARY NAMES z HINTS /opt/devkitpro/portlibs/switch/lib REQUIRED)
+
+    target_link_libraries(kaibench_core PUBLIC
+        -Wl,--start-group
+        "${KAIBENCH_FREETYPE_LIBRARY}"
+        "${KAIBENCH_HARFBUZZ_LIBRARY}"
+        -Wl,--end-group
+        "${KAIBENCH_PNG16_LIBRARY}"
+        "${KAIBENCH_BZ2_LIBRARY}"
+        "${KAIBENCH_Z_LIBRARY}"
+    )
 
     add_executable(KaiBench
         src/platform/ns2_fonts.cpp
@@ -183,6 +203,10 @@ else()
         kaibench_add_test(history_store_tests kaibench_history_store_tests tests/history_store_tests.cpp)
         kaibench_add_test(full_benchmark_tests kaibench_full_benchmark_tests tests/full_benchmark_tests.cpp)
         kaibench_add_test(comparison_tests kaibench_comparison_tests tests/comparison_tests.cpp)
+        kaibench_add_test(comparison_parity_tests kaibench_comparison_parity_tests tests/comparison_parity_tests.cpp)
+        target_compile_definitions(kaibench_comparison_parity_tests PRIVATE
+            KAIBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        )
         kaibench_add_test(history_ui_tests kaibench_history_ui_tests tests/history_ui_tests.cpp)
         kaibench_add_test(visual_parity_tests kaibench_visual_parity_tests tests/visual_parity_tests.cpp)
         kaibench_add_test(i18n_tests kaibench_i18n_tests tests/i18n_tests.cpp)

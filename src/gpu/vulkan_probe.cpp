@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #if defined(KAIBENCH_TARGET_NS2)
 #include <vulkan/vulkan.h>
@@ -455,6 +456,44 @@ const char* vulkan_device_type_label(VulkanDeviceType type) noexcept {
     return "Unknown";
 }
 
+bool queue_family_supports_timestamps(const VulkanQueueFamilyInfo& queue_family,
+                                      float timestamp_period_ns) noexcept {
+    const bool valid_bits =
+        queue_family.timestamp_valid_bits > 0U && queue_family.timestamp_valid_bits <= 64U;
+    const bool valid_period =
+        std::isfinite(timestamp_period_ns) && timestamp_period_ns > 0.0f;
+    return queue_family.queue_count > 0U && valid_bits && valid_period;
+}
+
+std::optional<std::uint64_t> compute_vulkan_timestamp_delta_ns(
+    std::uint64_t raw_start,
+    std::uint64_t raw_end,
+    std::uint32_t timestamp_valid_bits,
+    float timestamp_period_ns) noexcept {
+    if (timestamp_valid_bits == 0U || timestamp_valid_bits > 64U) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(timestamp_period_ns) || timestamp_period_ns <= 0.0f) {
+        return std::nullopt;
+    }
+    const std::uint64_t mask =
+        (timestamp_valid_bits == 64U)
+            ? std::numeric_limits<std::uint64_t>::max()
+            : ((1ULL << timestamp_valid_bits) - 1ULL);
+    const std::uint64_t t0 = raw_start & mask;
+    const std::uint64_t t1 = raw_end & mask;
+    const std::uint64_t delta_ticks = (t1 - t0) & mask;
+    if (delta_ticks == 0ULL) {
+        return std::nullopt;
+    }
+    const double ns =
+        static_cast<double>(delta_ticks) * static_cast<double>(timestamp_period_ns);
+    if (!std::isfinite(ns) || ns < 1.0 || ns > 9e18) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(std::llround(ns));
+}
+
 VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
                                                  bool retain_instance) {
     VulkanCapabilityReport rep{};
@@ -540,7 +579,7 @@ VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
             if (!q.supports_graphics) {
                 score += 1;  // dedicated compute/async queue
             }
-            if (q.timestamp_valid_bits > 0U) {
+            if (q.timestamp_valid_bits > 0U && q.timestamp_valid_bits <= 64U) {
                 score += 2;
             }
             if (score > best_score) {
@@ -569,7 +608,7 @@ VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
             if (q.supports_transfer) {
                 score += 1;
             }
-            if (q.timestamp_valid_bits > 0U) {
+            if (q.timestamp_valid_bits > 0U && q.timestamp_valid_bits <= 64U) {
                 score += 2;
             }
             if (score > best_gfx_score) {
@@ -591,11 +630,13 @@ VulkanCapabilityReport probe_vulkan_capabilities(IVulkanProbeDriver& driver,
     const bool valid_period =
         std::isfinite(rep.timestamp_period_ns) && rep.timestamp_period_ns > 0.0f;
     rep.timestamps_supported =
-        rep.selected_compute_queue_family.has_value() && rep.timestamp_valid_bits > 0U && valid_period;
+        rep.selected_compute_queue_family.has_value() &&
+        rep.timestamp_valid_bits > 0U && rep.timestamp_valid_bits <= 64U && valid_period;
     rep.recommended_timing_method = rep.timestamps_supported ? "vk_timestamp" : "wall_clock_fence";
 
     rep.graphics_timestamps_supported = rep.selected_graphics_queue_family.has_value() &&
-                                        rep.graphics_timestamp_valid_bits > 0U && valid_period;
+                                        rep.graphics_timestamp_valid_bits > 0U &&
+                                        rep.graphics_timestamp_valid_bits <= 64U && valid_period;
     rep.graphics_recommended_timing_method =
         rep.graphics_timestamps_supported ? "vk_timestamp" : "wall_clock_fence";
 

@@ -2,6 +2,7 @@
 #include "bench/cpu_workloads.hpp"
 #include "bench/gpu_workloads.hpp"
 #include "bench/memory_workloads.hpp"
+#include "bench/runner.hpp"
 #include "gpu/vulkan_backend.hpp"
 #include "report/json_v1.hpp"
 #include "report/report_store.hpp"
@@ -9,9 +10,11 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -23,9 +26,11 @@ BenchmarkReport make_sample_report() {
     BenchmarkReport rep{};
     rep.schema_version = "1.0";
     rep.run_id = "kb-20261127-0001";
-    rep.suite = "cpu";
+    rep.suite = "full";
     rep.profile = RunProfile::Standard;
     rep.status = RunStatus::Cancelled;
+    rep.created_at_utc = "2026-11-27T00:00:00Z";
+    rep.created_at_epoch_s = 1795737600ULL;
     rep.started_at_ns = 1000000000ULL;
     rep.finished_at_ns = 2500000000ULL;
 
@@ -34,13 +39,22 @@ BenchmarkReport make_sample_report() {
     rep.build_info.isa_flags = "-mcpu=cortex-a78c+crypto";
     rep.build_info.optimization_flags = "-O2";
     rep.build_info.zstd_version = "1.5.7";
+    rep.build_info.libounce_version = "libounce-test";
+    rep.build_info.ouncevk_version = "ouncevk-test";
 
     rep.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000010000ULL, "svcGetInfo");
     rep.probes.hos_version_raw = (20U << 16U);
     rep.probes.hos_is_kaihen = true;
+    rep.probes.kaihen_status = ProbeValue<KaihenHenInfo>::ok(
+        KaihenHenInfo{123ULL, 1U, 0U, std::string("kaiHEN-1.0"), true}, "kaihen");
     rep.probes.firmware_version = ProbeValue<std::string>::ok("20.0.0", "setsysGetFirmwareVersion");
     rep.probes.total_memory_bytes = ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
     rep.probes.used_memory_bytes = ProbeValue<std::uint64_t>::ok(256ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(3840ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    rep.probes.allocator_used_bytes = ProbeValue<std::uint64_t>::ok(64ULL * 1024ULL * 1024ULL, "mallinfo");
+    rep.probes.allocator_largest_free_block_bytes = ProbeValue<std::uint64_t>::ok(512ULL * 1024ULL * 1024ULL, "mallinfo");
+    rep.probes.display_scaling = DisplayScalingInfo{1920U, 1080U, 1280U, 720U, true,
+                                                    DisplayScalingMode::Upscaled720pTo1080p, "appletGetDisplayResolution"};
     rep.probes.allowed_core_mask = ProbeValue<std::uint64_t>::ok(0x3FULL, "svcGetInfo");
     rep.probes.observed_processor_id = ProbeValue<std::uint32_t>::ok(0U, "svcGetCurrentProcessorNumber");
     rep.probes.tick_freq_hz = ProbeValue<std::uint64_t>::ok(31250000ULL, "armGetSystemTickFreq");
@@ -50,9 +64,13 @@ BenchmarkReport make_sample_report() {
     rep.probes.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Handheld, "appletGetOperationMode");
     rep.probes.performance_mode = ProbeValue<PerformanceMode>::ok(PerformanceMode::Normal, "apmGetPerformanceMode");
     rep.probes.launch_context = classify_launch_context(rep.probes);
+    rep.probes.launch_context.program_id_classification = "retail_app";
+    rep.probes.launch_context.runtime_policy.permitted_core_count = 6U;
+    rep.probes.launch_context.runtime_policy.summary = "6 cores permitted";
 
     rep.environment.operation_mode = OperationMode::Handheld;
     rep.environment.performance_mode = PerformanceMode::Normal;
+    rep.environment.performance_config = 0x00020001U;
     rep.environment.hos_version = "20.0.0";
     rep.environment.firmware_version = "20.0.0";
     rep.environment.allowed_core_mask = "0x000000000000003F";
@@ -159,20 +177,29 @@ BenchmarkReport make_sample_report() {
     mem_lat.required_bytes = 64ULL * 1024ULL;
     mem_lat.metrics.unit = "ns";
     mem_lat.metrics.median_value = 1.25;
+    mem_lat.metrics.warmup_count = 2U;
+    mem_lat.metrics.sample_count = 1U;
     mem_lat.raw_samples = {{2500000ULL, 1.25, 0, 0, 2600000ULL, 100000ULL}};
-    mem_lat.memory_meta = MemoryWorkloadMeta{
-        64ULL * 1024ULL,
-        64U,
-        "dependent_random_chase",
-        "sweep_point",
-        0ULL,
-        0ULL,
-        2000000ULL,
-        100000ULL,
-        2600000ULL,
-        2500000ULL,
-        32ULL,
-    };
+    mem_lat.validation = ValidationReport{true, true, "0", "0", "verified"};
+    MemoryWorkloadMeta mm{};
+    mm.working_set_bytes = 64ULL * 1024ULL;
+    mm.alignment_bytes = 64U;
+    mm.access_pattern = "dependent_random_chase";
+    mm.regime_hint = "sweep_point";
+    mm.payload_bytes_per_sample = 0ULL;
+    mm.bus_traffic_bytes_per_sample = 0ULL;
+    mm.logical_rw_bytes_per_sample = 128ULL;
+    mm.traffic_accounting_model = "logical_payload_only";
+    mm.steps_per_sample = 2000000ULL;
+    mm.control_loop_ns = 100000ULL;
+    mm.raw_median_batch_ns = 2600000ULL;
+    mm.net_median_batch_ns = 2500000ULL;
+    mm.min_timer_resolution_ns = 32ULL;
+    mem_lat.memory_meta = mm;
+    mem_lat.affinity.pin_supported = true;
+    mem_lat.affinity.verified = true;
+    mem_lat.affinity.worker_observations.push_back(WorkerAffinityObservation{
+        0U, 0, 0U, 0U, true, true, true, false, std::nullopt});
     rep.results.push_back(mem_lat);
 
     rep.inferences.push_back(CacheTransitionInference{
@@ -236,7 +263,16 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.profile, orig.profile);
     KB_EXPECT_EQ(parsed.status, RunStatus::Cancelled);
     KB_EXPECT_EQ(parsed.build_info.zstd_version, "1.5.7");
+    KB_EXPECT_EQ(parsed.build_info.libounce_version, "libounce-test");
+    KB_EXPECT_EQ(parsed.build_info.ouncevk_version, "ouncevk-test");
+    KB_EXPECT_EQ(parsed.environment.performance_config, std::optional<std::uint32_t>(0x00020001U));
     KB_EXPECT_EQ(parsed.probes.launch_context.kind, LaunchContextKind::Ns2Native);
+    KB_EXPECT_EQ(parsed.probes.launch_context.program_id_classification, "retail_app");
+    KB_EXPECT_EQ(parsed.probes.launch_context.runtime_policy.permitted_core_count, 6U);
+    KB_EXPECT_TRUE(parsed.probes.kaihen_status.ok());
+    KB_EXPECT_EQ(parsed.probes.kaihen_status.value->build_identity, std::optional<std::string>("kaiHEN-1.0"));
+    KB_EXPECT_TRUE(parsed.probes.remaining_memory_bytes.ok());
+    KB_EXPECT_EQ(parsed.probes.display_scaling.mode, DisplayScalingMode::Upscaled720pTo1080p);
     KB_EXPECT_FALSE(parsed.probes.soc_temp_mc.ok());
     KB_EXPECT_EQ(parsed.probes.soc_temp_mc.raw_result, 0x4A01U);
     KB_EXPECT_EQ(parsed.results.size(), 4U);
@@ -251,6 +287,11 @@ KB_TEST(json_v1_round_trips_report_and_atomic_writer_leaves_no_tmp_files) {
     KB_EXPECT_EQ(parsed.results[3].suite, "memory");
     KB_EXPECT_TRUE(parsed.results[3].memory_meta.has_value());
     KB_EXPECT_EQ(parsed.results[3].memory_meta->working_set_bytes, 64ULL * 1024ULL);
+    KB_EXPECT_EQ(parsed.results[3].memory_meta->logical_rw_bytes_per_sample, std::optional<std::uint64_t>(128ULL));
+    KB_EXPECT_EQ(parsed.results[3].memory_meta->traffic_accounting_model, "logical_payload_only");
+    KB_EXPECT_TRUE(parsed.results[3].affinity.pin_supported);
+    KB_EXPECT_TRUE(parsed.results[3].affinity.verified);
+    KB_EXPECT_EQ(parsed.results[3].affinity.worker_observations.size(), 1U);
     KB_EXPECT_EQ(*parsed.results[3].memory_meta->control_loop_ns, 100000ULL);
     KB_EXPECT_EQ(*parsed.results[3].raw_samples[0].control_loop_ns, 100000ULL);
     KB_EXPECT_EQ(parsed.inferences.size(), 1U);
@@ -300,6 +341,16 @@ KB_TEST(committed_sample_fixtures_parse_and_round_trip_cleanly) {
         KB_EXPECT_EQ(round_tripped.run_id, parsed.run_id);
         KB_EXPECT_EQ(round_tripped.status, parsed.status);
         KB_EXPECT_EQ(round_tripped.results.size(), parsed.results.size());
+
+        ReportValidationOptions fixture_opts{};
+        fixture_opts.require_real_run_provenance = false;
+        fixture_opts.allow_abbreviated_fixture_samples = true;
+        KB_EXPECT_TRUE(validate_report_semantics(round_tripped, err, fixture_opts));
+
+        // Synthetic fixtures must be rejected when real-run provenance is required
+        ReportValidationOptions real_opts{};
+        real_opts.require_real_run_provenance = true;
+        KB_EXPECT_FALSE(validate_report_semantics(round_tripped, err, real_opts));
     }
     KB_EXPECT_TRUE(count >= 2U);
 }
@@ -353,8 +404,165 @@ KB_TEST(json_checks_required_fields_number_grammar_and_unicode) {
     KB_EXPECT_FALSE(deserialize_report_json_v1(std::string(65, '[') + std::string(65, ']'), parsed, error));
 }
 
+SystemProbeSnapshot make_real_test_probes() {
+    SystemProbeSnapshot snap{};
+    snap.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000010000ULL, "svcGetInfo");
+    snap.is_application = ProbeValue<bool>::ok(true, "svcGetInfo");
+    snap.hos_version_raw = (20U << 16U);
+    snap.hos_is_kaihen = true;
+    snap.total_memory_bytes = ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    snap.used_memory_bytes = ProbeValue<std::uint64_t>::ok(256ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    snap.allowed_core_mask = ProbeValue<std::uint64_t>::ok(0x0FULL, "svcGetInfo");
+    snap.observed_processor_id = ProbeValue<std::uint32_t>::ok(0U, "svcGetCurrentProcessorNumber");
+    snap.tick_freq_hz = ProbeValue<std::uint64_t>::ok(31250000ULL, "armGetSystemTickFreq");
+    snap.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Handheld, "appletGetOperationMode");
+    snap.performance_mode = ProbeValue<PerformanceMode>::ok(PerformanceMode::Normal, "apmGetPerformanceMode");
+    snap.vulkan_available = false;
+    snap.vk_init_result = -3;
+    snap.launch_context = classify_launch_context(snap);
+    return snap;
+}
+
+std::string run_real_cpu_report_json() {
+    BenchmarkRunner runner;
+    PlatformHooks hooks = default_platform_hooks();
+    RunConfig cfg{RunProfile::Quick, "cpu", "", "", false};
+    const auto snap = make_real_test_probes();
+    if (!runner.start(cfg, snap, hooks)) {
+        throw std::runtime_error("Failed to start real CPU runner");
+    }
+    runner.wait();
+    return serialize_report_json_v1(runner.latest_report());
+}
+
+KB_TEST(real_serialized_runner_reports_pass_schema_and_semantic_validation) {
+    const std::string json = run_real_cpu_report_json();
+    BenchmarkReport parsed{};
+    std::string err;
+    KB_EXPECT_TRUE(deserialize_report_json_v1(json, parsed, err));
+
+    ReportValidationOptions real_opts{};
+    real_opts.require_real_run_provenance = true;
+    real_opts.require_profile_sample_floors = true;
+    real_opts.require_nonempty_results = true;
+    real_opts.allow_abbreviated_fixture_samples = false;
+    KB_EXPECT_TRUE(validate_report_semantics(parsed, err, real_opts));
+    KB_EXPECT_EQ(parsed.status, RunStatus::Completed);
+    KB_EXPECT_FALSE(parsed.results.empty());
+    for (const auto& r : parsed.results) {
+        KB_EXPECT_EQ(r.raw_samples.size(), r.metrics.sample_count);
+    }
+}
+
+KB_TEST(json_v1_rejects_malformed_truncated_duplicate_ids_and_semantic_violations) {
+    BenchmarkReport parsed{};
+    std::string err;
+
+    // 1. Truncated & malformed JSON
+    KB_EXPECT_FALSE(deserialize_report_json_v1("", parsed, err));
+    KB_EXPECT_FALSE(deserialize_report_json_v1("{\"schema_version\":\"1.0\"", parsed, err));
+    KB_EXPECT_FALSE(deserialize_report_json_v1("[]", parsed, err));
+
+    // 2. Duplicate object key rejected
+    KB_EXPECT_FALSE(deserialize_report_json_v1(
+        R"({"schema_version":"1.0","schema_version":"1.0"})", parsed, err));
+
+    // 3. Duplicate test_id in results[] rejected
+    {
+        BenchmarkReport rep = make_sample_report();
+        rep.results.push_back(rep.results.front());
+        const std::string dup_json = serialize_report_json_v1(rep);
+        KB_EXPECT_FALSE(deserialize_report_json_v1(dup_json, parsed, err));
+    }
+
+    // 4. Semantic violations rejected by validate_report_semantics
+    const auto base = [&]() {
+        BenchmarkReport r = make_sample_report();
+        r.status = RunStatus::Partial;
+        r.results[0].metrics.warmup_count = 2U;
+        r.results[0].metrics.sample_count = 3U;
+        r.results[3].metrics.warmup_count = 2U;
+        r.results[3].metrics.sample_count = 1U;
+        BenchmarkReport round_tripped{};
+        std::string rt_err;
+        KB_EXPECT_TRUE(deserialize_report_json_v1(serialize_report_json_v1(r), round_tripped, rt_err));
+        return round_tripped;
+    };
+    {
+        auto ok_rep = base();
+        ReportValidationOptions opts{};
+        opts.require_profile_sample_floors = false;
+        KB_EXPECT_TRUE(validate_report_semantics(ok_rep, err, opts));
+    }
+
+    // 4a. OK probe with null value
+    {
+        auto bad = base();
+        bad.probes.cpu_clock_hz.status = ProbeStatus::Ok;
+        bad.probes.cpu_clock_hz.value.reset();
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4b. Failed probe with non-null value
+    {
+        auto bad = base();
+        bad.probes.soc_temp_mc.status = ProbeStatus::Failed;
+        bad.probes.soc_temp_mc.value = 0;
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4c. COMPLETED subtest with null median_value
+    {
+        auto bad = base();
+        bad.results[0].metrics.median_value.reset();
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4d. COMPLETED subtest with mismatched raw_samples.size()
+    {
+        auto bad = base();
+        bad.results[0].raw_samples.pop_back();
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4e. Non-COMPLETED subtest marked comparable=true
+    {
+        auto bad = base();
+        bad.results[1].comparable = true;
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4f. environment_changed=true with comparable=true result
+    {
+        auto bad = base();
+        bad.environment.environment_changed = true;
+        bad.environment.environment_change_notes.push_back("Docked mid-run");
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4g. Unknown launch context violation: missing program_id yet kind != Unknown
+    {
+        auto bad = base();
+        bad.probes.program_id = ProbeValue<std::uint64_t>::failed(
+            ProbeStatus::Failed, 0xF001U, "svcGetInfo", "Denied");
+        bad.probes.launch_context.kind = LaunchContextKind::Ns2Native;
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+    // 4h. GPU subtest claiming CPU fallback backend
+    {
+        auto bad = base();
+        bad.results[0].suite = "gpu";
+        bad.results[0].backend = "scalar";
+        KB_EXPECT_FALSE(validate_report_semantics(bad, err));
+    }
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--dump-real-report") {
+        const std::string json = run_real_cpu_report_json();
+        std::ofstream ofs(argv[2], std::ios::binary);
+        if (!ofs.is_open()) {
+            std::fprintf(stderr, "Failed to open output path: %s\n", argv[2]);
+            return 2;
+        }
+        ofs << json;
+        return ofs.good() ? 0 : 2;
+    }
     return kaibench::test::run_all();
 }

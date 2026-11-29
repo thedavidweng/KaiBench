@@ -1,0 +1,8 @@
+host_identity_match host_match_a.json host_match_b.json controlled 0 0 0 cpu.fma=comparable
+host_identity_mismatch host_mismatch_a.json host_mismatch_b.json intentional_cross_context 0 1 1 cpu.fma=comparable
+unknown_program_id unknown_probe_a.json unknown_probe_b.json cross_context_with_uncontrolled_diffs 0 1 0 cpu.fma=comparable
+timing_method_mismatch timing_a.json timing_b.json controlled 0 0 0 gpu.compute.fp32=incomparable
+storage_config_mismatch storage_a.json storage_b.json controlled 0 0 0 storage.seq.read=incomparable
+stress_duration_mismatch stress_a.json stress_b.json controlled 0 0 0 stress.cpu=incomparable
+invalid_affinity affinity_a.json affinity_b.json controlled 0 0 0 cpu.fma=incomparable
+partial_report partial_a.json partial_b.json controlled 1 0 0 cpu.fma=comparable,cpu.large=incomparable

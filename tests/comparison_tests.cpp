@@ -323,6 +323,55 @@ KB_TEST(comparison_classifies_build_flag_differences_as_uncontrolled) {
     KB_EXPECT_TRUE(build_diff);
 }
 
+KB_TEST(ns1_comparisons_are_title_specific_and_shader_or_fps_basis_mismatches_are_incomparable) {
+    // Two distinct NS1 titles must NOT be classified as a Controlled comparison
+    auto ns1_title_a = make_base_report(
+        "run-ns1-a", LaunchContextKind::Ns1Compat, OperationMode::Handheld, PerformanceMode::Normal, RunStatus::Completed);
+    ns1_title_a.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0100000000010000ULL, "svcGetInfo");
+    ns1_title_a.probes.launch_context.program_id_classification = "ns1_app_range";
+
+    auto ns1_title_b = make_base_report(
+        "run-ns1-b", LaunchContextKind::Ns1Compat, OperationMode::Handheld, PerformanceMode::Normal, RunStatus::Completed);
+    ns1_title_b.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0100000000020000ULL, "svcGetInfo");
+    ns1_title_b.probes.launch_context.program_id_classification = "ns1_app_range";
+
+    auto gfx_a = make_subtest("gpu.graphics.pbr", "gpu", "FPS", "frames", 60.0, "vk_timestamp", "offscreen_graphics");
+    gfx_a.resolution = "1920x1080";
+    gfx_a.graphics_meta = GraphicsWorkloadMeta{};
+    gfx_a.graphics_meta->width = 1920U;
+    gfx_a.graphics_meta->height = 1080U;
+    gfx_a.graphics_meta->vertex_shader_sha256 = "vert_sha_1";
+    gfx_a.graphics_meta->fragment_shader_sha256 = "frag_sha_1";
+    gfx_a.graphics_meta->fps_basis = "offscreen_gpu_execution";
+
+    auto gfx_b = gfx_a;
+    gfx_b.graphics_meta->fragment_shader_sha256 = "frag_sha_2";  // shader digest mismatch
+
+    auto draw_a = make_subtest("gpu.graphics.draw", "gpu", "KDraws/s", "draws", 120.0, "cpu_submission", "offscreen_graphics");
+    draw_a.graphics_meta = GraphicsWorkloadMeta{};
+    draw_a.graphics_meta->fps_basis = "not_applicable";
+    auto draw_b = draw_a;
+    draw_b.graphics_meta->fps_basis = "offscreen_gpu_execution";  // fps_basis mismatch
+
+    ns1_title_a.results.push_back(gfx_a);
+    ns1_title_b.results.push_back(gfx_b);
+    ns1_title_a.results.push_back(draw_a);
+    ns1_title_b.results.push_back(draw_b);
+
+    const ReportComparison cmp = compare_reports(ns1_title_a, ns1_title_b);
+    KB_EXPECT_EQ(cmp.context.experiment_class, ComparisonExperimentClass::IntentionalCrossContext);
+    KB_EXPECT_FALSE(cmp.context.title_scope_note.empty());
+    bool saw_pid_diff = false;
+    for (const auto& item : cmp.context.env_items) {
+        if (item.label == "Title / Program ID") {
+            saw_pid_diff = item.differs && item.intentional_axis;
+        }
+    }
+    KB_EXPECT_TRUE(saw_pid_diff);
+    KB_EXPECT_EQ(cmp.comparable_count, 0U);
+    KB_EXPECT_EQ(cmp.incomparable_count, 2U);
+}
+
 }  // namespace
 
 int main() {

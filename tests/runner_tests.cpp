@@ -746,6 +746,207 @@ KB_TEST(runner_persists_completed_results_after_execution_throws) {
     }
 }
 
+KB_TEST(runner_missing_core_mask_fails_cpu_without_fabricating_core_zero_and_skips_unverified_scaling) {
+    // 1. Unavailable core mask -> extract_permitted_cores returns empty, CPU subtests fail cleanly (no core 0)
+    {
+        SystemProbeSnapshot snap = make_ns2_probe_snapshot(0ULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        snap.allowed_core_mask = ProbeValue<std::uint64_t>::failed(
+            ProbeStatus::Failed, 0xE401U, "svcGetInfo", "CoreMask unavailable");
+        KB_EXPECT_TRUE(extract_permitted_cores(snap).empty());
+
+        BenchmarkRunner runner;
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(4096ULL, 4096ULL, false, 0);
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "no-core-mask", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.status, RunStatus::Failed);
+        KB_EXPECT_TRUE(rep.environment.permitted_cores.empty());
+        KB_EXPECT_EQ(rep.results.size(), 2U);
+        for (const auto& r : rep.results) {
+            KB_EXPECT_EQ(r.status, SubtestStatus::Failed);
+            KB_EXPECT_FALSE(r.comparable);
+            KB_EXPECT_FALSE(r.target_core.has_value());
+            KB_EXPECT_TRUE(r.affinity.target_cores.empty());
+            KB_EXPECT_FALSE(r.affinity.verified);
+            KB_EXPECT_EQ(r.error->code, "0x0000E401");
+        }
+    }
+
+    // 2. Host default hooks never fabricate core 0 in observed_cores / sample records
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(4096ULL, 4096ULL, false, 0);
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "host-no-fake-core", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_TRUE(rep.results[0].affinity.observed_cores.empty());
+        KB_EXPECT_FALSE(rep.results[0].raw_samples[0].observed_core_before.has_value());
+        KB_EXPECT_FALSE(rep.results[0].raw_samples[0].observed_core_after.has_value());
+    }
+
+    // 3. Affinity failure / migration marks subtests non-comparable and blocks scaling_ratio
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        std::atomic<std::uint64_t> fake_ns{1000000ULL};
+        std::atomic<std::uint32_t> cpu_seq{0U};
+        hooks.now_ns = [&]() { return fake_ns.fetch_add(10000000ULL); };
+        hooks.pin_current_thread = [](std::int32_t) {
+            return PinResult{true, false, 0xF001U, "svcSetThreadCoreMask denied"};
+        };
+        hooks.current_processor_id = [&]() -> std::optional<std::uint32_t> {
+            return cpu_seq.fetch_add(1U) % 4U;
+        };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            auto suite = make_fake_suite(4096ULL, 4096ULL, false, 0);
+            suite[0].spec.scaling_group = "fake.scale";
+            suite[0].spec.thread_count = 1U;
+            suite[1].spec.scaling_group = "fake.scale";
+            suite[1].spec.thread_count = 4U;
+            return suite;
+        };
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "unverified-scaling", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.results.size(), 2U);
+        KB_EXPECT_FALSE(rep.results[0].affinity.verified);
+        KB_EXPECT_FALSE(rep.results[0].comparable);
+        KB_EXPECT_FALSE(rep.results[0].scaling_ratio.has_value());
+        KB_EXPECT_FALSE(rep.results[1].scaling_ratio.has_value());
+    }
+}
+
+KB_TEST(runner_refreshes_memory_budget_per_workload_tracks_transient_mode_revert_and_save_failure) {
+    // 1. Refresh memory budget before EACH allocation-heavy workload + suite-aware libounce heap distinction
+    {
+        SystemProbeSnapshot libounce_snap =
+            make_ns2_probe_snapshot(0x0FULL, 600ULL * 1024ULL * 1024ULL, 550ULL * 1024ULL * 1024ULL);
+        libounce_snap.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(
+            50ULL * 1024ULL * 1024ULL, "derived: TotalMemorySize - UsedMemorySize");
+        libounce_snap.heap_override_size_bytes = ProbeValue<std::uint64_t>::ok(
+            512ULL * 1024ULL * 1024ULL, "envGetHeapOverrideSize");
+        libounce_snap.allocator_total_bytes = ProbeValue<std::uint64_t>::ok(
+            512ULL * 1024ULL * 1024ULL, "heapGetTotalSize");
+        libounce_snap.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(
+            480ULL * 1024ULL * 1024ULL, "heapGetFreeSize");
+        KB_EXPECT_EQ(compute_available_memory_bytes_for_suite(libounce_snap, "memory"),
+                     std::optional<std::uint64_t>(480ULL * 1024ULL * 1024ULL));
+        KB_EXPECT_EQ(compute_available_memory_bytes_for_suite(libounce_snap, "gpu"),
+                     std::optional<std::uint64_t>(50ULL * 1024ULL * 1024ULL));
+
+        BenchmarkRunner runner;
+        auto snap_init = make_ns2_probe_snapshot(0x0FULL, 200ULL * 1024ULL * 1024ULL, 50ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.safety_margin_bytes = 32ULL * 1024ULL * 1024ULL;
+        std::atomic<int> refresh_calls{0};
+        hooks.refresh_probes = [&]() {
+            const int c = refresh_calls.fetch_add(1);
+            // Before workload 1: 150 MiB remaining (passes 16 MiB req); before workload 2: 40 MiB remaining -> safe 8 MiB (skips 16 MiB req)
+            return make_ns2_probe_snapshot(
+                0x0FULL,
+                200ULL * 1024ULL * 1024ULL,
+                (c == 0 ? 50ULL : 160ULL) * 1024ULL * 1024ULL);
+        };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(16ULL * 1024ULL * 1024ULL, 16ULL * 1024ULL * 1024ULL, false, 0);
+        };
+
+        RunConfig cfg{RunProfile::Quick, "memory", "", "refresh-mem-per-workload", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap_init, hooks));
+        runner.wait();
+
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.status, RunStatus::Partial);
+        KB_EXPECT_EQ(rep.results[0].status, SubtestStatus::Completed);
+        KB_EXPECT_EQ(rep.results[0].available_bytes, std::optional<std::uint64_t>(150ULL * 1024ULL * 1024ULL));
+        KB_EXPECT_EQ(rep.results[1].status, SubtestStatus::SkippedInsufficientMemory);
+        KB_EXPECT_EQ(rep.results[1].available_bytes, std::optional<std::uint64_t>(40ULL * 1024ULL * 1024ULL));
+    }
+
+    // 2. Transient mode switch that reverts mid-run (Handheld -> Docked -> Handheld) outside timed slices
+    {
+        BenchmarkRunner runner;
+        auto snap_init = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        std::atomic<int> poll_idx{0};
+        std::atomic<bool> saw_poll_inside_timed_slice{false};
+        hooks.poll_mode_state = [&]() {
+            if (runner.in_timed_slice()) {
+                saw_poll_inside_timed_slice.store(true, std::memory_order_relaxed);
+            }
+            const int idx = poll_idx.fetch_add(1);
+            SystemProbeSnapshot s = snap_init;
+            // Subtest 0 runs cleanly under Handheld; Subtest 1 sees transient Docked then reverts to Handheld
+            if (idx == 6) {
+                s.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Docked, "applet");
+            } else {
+                s.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Handheld, "applet");
+            }
+            return s;
+        };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(4096ULL, 4096ULL, false, 0);
+        };
+
+        RunConfig cfg{RunProfile::Quick, "cpu", "", "transient-mode-revert", false};
+        KB_EXPECT_TRUE(runner.start(cfg, snap_init, hooks));
+        runner.wait();
+
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_FALSE(saw_poll_inside_timed_slice.load());
+        KB_EXPECT_TRUE(rep.environment.environment_changed);
+        KB_EXPECT_TRUE(rep.environment.environment_change_notes.size() >= 2U);
+        KB_EXPECT_TRUE(rep.results[0].comparable);
+        KB_EXPECT_FALSE(rep.results[1].comparable);
+    }
+
+    // 3. Report save failure is explicitly communicated in RunnerProgress and rep.errors
+    {
+        BenchmarkRunner runner;
+        auto snap = make_ns2_probe_snapshot(0x0FULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);
+        PlatformHooks hooks = default_platform_hooks();
+        hooks.persist_report = [](const std::string& dir, const BenchmarkReport&) {
+            return PersistReportResult{
+                false,
+                "",
+                StructuredError{"storage", "EIO", "SD card write protected", dir},
+            };
+        };
+        hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+            return make_fake_suite(4096ULL, 4096ULL, false, 0);
+        };
+
+        RunConfig cfg{RunProfile::Quick, "cpu", "/bad/sdmc", "save-fail-run", true};
+        KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+        runner.wait();
+
+        const RunnerProgress prog = runner.snapshot_progress();
+        KB_EXPECT_TRUE(prog.persist_attempted);
+        KB_EXPECT_FALSE(prog.persist_succeeded);
+        KB_EXPECT_TRUE(prog.persist_failed);
+        KB_EXPECT_TRUE(prog.last_report_path.empty());
+        KB_EXPECT_EQ(prog.persist_error_reason, "SD card write protected");
+        KB_EXPECT_TRUE(prog.status_detail.find("report save failed") != std::string::npos);
+
+        const BenchmarkReport rep = runner.latest_report();
+        KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+        KB_EXPECT_FALSE(rep.errors.empty());
+        KB_EXPECT_EQ(rep.errors.back().code, "EIO");
+    }
+}
+
 }  // namespace
 
 int main() {

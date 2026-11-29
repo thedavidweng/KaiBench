@@ -12,6 +12,9 @@
 
 namespace kaibench::gpu {
 
+using VkHandle = std::uint64_t;
+inline constexpr VkHandle kNullVkHandle = 0ULL;
+
 enum class GpuKernelKind {
     Fp32Fma,
     Fp16Fma,
@@ -46,6 +49,9 @@ struct GpuDispatchResult {
     bool insufficient_memory{false};
     std::uint64_t required_bytes{0ULL};
     std::optional<std::uint64_t> available_bytes{};
+    bool cancelled{false};
+    std::uint64_t device_allocated_bytes{0ULL};
+    std::uint64_t host_visible_allocated_bytes{0ULL};
 };
 
 enum class GpuGraphicsWorkloadKind {
@@ -90,6 +96,222 @@ struct GpuGraphicsResult {
     std::uint64_t total_gpu_ns{0ULL};
     std::uint64_t total_cpu_submit_ns{0ULL};
     std::optional<VulkanErrorRecord> error{};
+    bool cancelled{false};
+    std::uint32_t sample_count_msaa{1U};
+    std::vector<std::uint64_t> frame_cpu_record_ns{};
+    std::vector<std::uint64_t> frame_cpu_queue_submit_ns{};
+    std::uint64_t total_cpu_record_ns{0ULL};
+    std::uint64_t total_cpu_queue_submit_ns{0ULL};
+    std::uint64_t device_allocated_bytes{0ULL};
+    std::uint64_t host_visible_allocated_bytes{0ULL};
+};
+
+enum class VulkanDepthFormat {
+    D32Sfloat,
+    D24UnormS8Uint,
+    D16Unorm,
+};
+
+enum class VulkanBufferKind {
+    DeviceStorage,
+    ComputeStaging,
+    UploadStaging,
+    VertexBuffer,
+    IndexBuffer,
+    ReadbackStaging,
+};
+
+enum class VulkanImageKind {
+    ColorTarget,
+    DepthTarget,
+    SampledTexture,
+};
+
+/// Narrow seam abstracting Vulkan device/resource/submission calls for OunceVK and host fault injection.
+class IVulkanDeviceOps {
+public:
+    virtual ~IVulkanDeviceOps() = default;
+
+    [[nodiscard]] virtual std::uint64_t monotonic_now_ns() noexcept = 0;
+
+    virtual std::int32_t create_instance(std::uint32_t& out_api_version, VkHandle& out_instance) = 0;
+    virtual void destroy_instance(VkHandle instance) = 0;
+    virtual std::int32_t enumerate_first_physical_device(VkHandle instance, VkHandle& out_phys_device) = 0;
+    virtual std::int32_t create_device(VkHandle phys_device,
+                                       const std::vector<std::uint32_t>& queue_families,
+                                       bool enable_fp16,
+                                       std::uint32_t device_api_version,
+                                       VkHandle& out_device) = 0;
+    virtual void destroy_device(VkHandle device) = 0;
+    virtual void get_device_queue(VkHandle device, std::uint32_t queue_family_index, VkHandle& out_queue) = 0;
+    virtual std::int32_t device_wait_idle(VkHandle device) = 0;
+    virtual std::int32_t queue_wait_idle(VkHandle queue) = 0;
+
+    virtual std::int32_t query_device_memory_budget(VkHandle phys_device,
+                                                    bool budget_ext_supported,
+                                                    std::vector<VulkanMemoryHeapInfo>& out_heaps) = 0;
+    virtual VulkanDepthFormat select_depth_format(VkHandle phys_device) = 0;
+
+    virtual std::int32_t create_command_pool(VkHandle device,
+                                             std::uint32_t queue_family_index,
+                                             VkHandle& out_pool) = 0;
+    virtual void destroy_command_pool(VkHandle device, VkHandle pool) = 0;
+    virtual std::int32_t allocate_command_buffer(VkHandle device, VkHandle pool, VkHandle& out_cmd) = 0;
+    virtual std::int32_t reset_command_buffer(VkHandle cmd) = 0;
+
+    virtual std::int32_t create_fence(VkHandle device, VkHandle& out_fence) = 0;
+    virtual void destroy_fence(VkHandle device, VkHandle fence) = 0;
+    virtual std::int32_t reset_fence(VkHandle device, VkHandle fence) = 0;
+    virtual std::int32_t get_fence_status(VkHandle device, VkHandle fence) = 0;
+    virtual std::int32_t wait_for_fence(VkHandle device, VkHandle fence, std::uint64_t timeout_ns) = 0;
+
+    virtual std::int32_t create_timestamp_query_pool(VkHandle device,
+                                                     std::uint32_t query_count,
+                                                     VkHandle& out_pool) = 0;
+    virtual void destroy_query_pool(VkHandle device, VkHandle pool) = 0;
+    virtual std::int32_t get_timestamp_query_results(VkHandle device,
+                                                     VkHandle pool,
+                                                     std::uint64_t& out_start,
+                                                     std::uint64_t& out_end) = 0;
+
+    virtual std::int32_t create_allocated_buffer(VkHandle device,
+                                                 VkHandle phys_device,
+                                                 std::uint64_t size,
+                                                 VulkanBufferKind kind,
+                                                 VkHandle& out_buf,
+                                                 VkHandle& out_mem,
+                                                 std::uint64_t& out_alloc_size,
+                                                 std::string& out_failed_op) = 0;
+    virtual void destroy_buffer(VkHandle device, VkHandle buf) = 0;
+    virtual void free_memory(VkHandle device, VkHandle mem) = 0;
+    virtual std::int32_t write_mapped_memory(VkHandle device,
+                                             VkHandle mem,
+                                             const void* data,
+                                             std::size_t size) = 0;
+    virtual std::int32_t read_mapped_memory(VkHandle device,
+                                            VkHandle mem,
+                                            void* out_data,
+                                            std::size_t size) = 0;
+
+    virtual std::int32_t create_compute_descriptor_set_layout(VkHandle device, VkHandle& out_layout) = 0;
+    virtual void destroy_descriptor_set_layout(VkHandle device, VkHandle layout) = 0;
+    virtual std::int32_t create_compute_pipeline_layout(VkHandle device,
+                                                        VkHandle desc_layout,
+                                                        std::uint32_t push_constant_size,
+                                                        VkHandle& out_layout) = 0;
+    virtual void destroy_pipeline_layout(VkHandle device, VkHandle layout) = 0;
+    virtual std::int32_t create_compute_descriptor_pool_and_sets(VkHandle device,
+                                                                 VkHandle desc_layout,
+                                                                 VkHandle& out_pool,
+                                                                 VkHandle& out_set_ab,
+                                                                 VkHandle& out_set_ba) = 0;
+    virtual void destroy_descriptor_pool(VkHandle device, VkHandle pool) = 0;
+    virtual void update_compute_descriptor_sets(VkHandle device,
+                                                VkHandle set_ab,
+                                                VkHandle set_ba,
+                                                VkHandle buf_a,
+                                                VkHandle buf_b,
+                                                std::uint64_t size) = 0;
+
+    virtual std::int32_t create_shader_module(VkHandle device,
+                                              const std::uint32_t* words,
+                                              std::size_t word_count,
+                                              VkHandle& out_mod) = 0;
+    virtual void destroy_shader_module(VkHandle device, VkHandle mod) = 0;
+    virtual std::int32_t create_compute_pipeline(VkHandle device,
+                                                 VkHandle layout,
+                                                 VkHandle mod,
+                                                 VkHandle& out_pipe) = 0;
+    virtual void destroy_pipeline(VkHandle device, VkHandle pipe) = 0;
+
+    virtual std::int32_t record_buffer_copy(VkHandle cmd_buf,
+                                            VkHandle src,
+                                            VkHandle dst,
+                                            std::uint64_t size,
+                                            bool make_host_visible) = 0;
+    virtual std::int32_t record_compute_dispatch(VkHandle cmd_buf,
+                                                 VkHandle query_pool,
+                                                 bool use_ts,
+                                                 VkHandle pipeline,
+                                                 VkHandle pipeline_layout,
+                                                 VkHandle desc_set_ab,
+                                                 VkHandle desc_set_ba,
+                                                 const GpuDispatchParams& params) = 0;
+    virtual std::int32_t queue_submit(VkHandle queue, VkHandle cmd_buf, VkHandle fence) = 0;
+
+    virtual std::int32_t create_texture_descriptor_set_layout(VkHandle device, VkHandle& out_layout) = 0;
+    virtual std::int32_t create_graphics_pipeline_layout(VkHandle device,
+                                                         VkHandle optional_desc_layout,
+                                                         std::uint32_t push_constant_size,
+                                                         VkHandle& out_layout) = 0;
+    virtual std::int32_t create_texture_descriptor_pool_and_set(VkHandle device,
+                                                                VkHandle desc_layout,
+                                                                VkHandle& out_pool,
+                                                                VkHandle& out_set) = 0;
+    virtual std::int32_t create_render_pass(VkHandle device,
+                                            VulkanDepthFormat depth_format,
+                                            VkHandle& out_render_pass) = 0;
+    virtual void destroy_render_pass(VkHandle device, VkHandle render_pass) = 0;
+
+    virtual std::int32_t create_allocated_image_2d(VkHandle device,
+                                                   VkHandle phys_device,
+                                                   std::uint32_t width,
+                                                   std::uint32_t height,
+                                                   VulkanImageKind kind,
+                                                   VulkanDepthFormat depth_format,
+                                                   VkHandle& out_img,
+                                                   VkHandle& out_mem,
+                                                   VkHandle& out_view,
+                                                   std::uint64_t& out_alloc_size,
+                                                   std::string& out_failed_op) = 0;
+    virtual void destroy_image_view(VkHandle device, VkHandle view) = 0;
+    virtual void destroy_image(VkHandle device, VkHandle img) = 0;
+    virtual std::int32_t create_framebuffer(VkHandle device,
+                                            VkHandle render_pass,
+                                            VkHandle color_view,
+                                            VkHandle depth_view,
+                                            std::uint32_t width,
+                                            std::uint32_t height,
+                                            VkHandle& out_fb) = 0;
+    virtual void destroy_framebuffer(VkHandle device, VkHandle fb) = 0;
+    virtual std::int32_t create_sampler(VkHandle device, VkHandle& out_sampler) = 0;
+    virtual void destroy_sampler(VkHandle device, VkHandle sampler) = 0;
+    virtual void update_texture_descriptor_set(VkHandle device,
+                                               VkHandle desc_set,
+                                               VkHandle sampler,
+                                               VkHandle image_view) = 0;
+
+    virtual std::int32_t record_texture_upload(VkHandle cmd_buf,
+                                               VkHandle staging_buf,
+                                               VkHandle tex_image,
+                                               std::uint32_t width,
+                                               std::uint32_t height) = 0;
+    virtual std::int32_t record_color_readback(VkHandle cmd_buf,
+                                               VkHandle color_image,
+                                               VkHandle staging_buf,
+                                               std::uint32_t width,
+                                               std::uint32_t height) = 0;
+    virtual std::int32_t create_graphics_pipeline(VkHandle device,
+                                                  VkHandle vert_mod,
+                                                  VkHandle frag_mod,
+                                                  VkHandle layout,
+                                                  VkHandle render_pass,
+                                                  GpuGraphicsWorkloadKind kind,
+                                                  VkHandle& out_pipe) = 0;
+    virtual std::int32_t record_graphics_frame(VkHandle cmd_buf,
+                                               VkHandle query_pool,
+                                               bool use_ts,
+                                               VkHandle render_pass,
+                                               VkHandle framebuffer,
+                                               VkHandle pipeline,
+                                               VkHandle pipe_layout_plain,
+                                               VkHandle pipe_layout_tex,
+                                               VkHandle tex_desc_set,
+                                               VkHandle vbo,
+                                               VkHandle ibo,
+                                               std::uint32_t index_count,
+                                               const GpuGraphicsParams& params,
+                                               std::uint32_t frame_idx) = 0;
 };
 
 /// Shared capability/device-loss base for Vulkan compute and graphics backend seams.
@@ -135,6 +357,11 @@ public:
 /// Creates and initializes the platform GPU backend. The UI framebuffer must be closed first.
 [[nodiscard]] std::shared_ptr<IGpuBackend> create_default_gpu_backend(
     const VulkanCapabilityReport& caps);
+
+/// Creates a Vulkan GPU backend backed by the supplied IVulkanDeviceOps seam (used by OunceVK and host fault-injection tests).
+[[nodiscard]] std::shared_ptr<IGpuBackend> create_vulkan_backend_with_ops(
+    const VulkanCapabilityReport& caps,
+    std::shared_ptr<IVulkanDeviceOps> ops);
 
 /// Probes and initializes Vulkan while the UI framebuffer is closed.
 [[nodiscard]] std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(

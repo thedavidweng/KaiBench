@@ -10,7 +10,7 @@ This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintend
    ```text
    sdmc:/switch/KaiBench/KaiBench.nro
    ```
-   (If using a release archive `KaiBench-v*-ns2.tar.gz`, extract `sdmc/` onto the root of your SD card.)
+   (If using a release archive `KaiBench-v*-ns2.tar.gz`, verify `sha256sum -c SHA256SUMS` and extract `sdmc/` onto the root of your SD card. The archive also includes `LICENSE` (MIT), `THIRD_PARTY_LICENSES.md`, and `provenance/licenses/` notices.)
 2. Launch `KaiBench` from `hbmenu` inside your Switch 2 native title homebrew context. NS1 compatibility-context qualification remains on the roadmap.
 3. KaiBench writes saved JSON v1 reports **only** under:
    ```text

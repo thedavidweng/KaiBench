@@ -25,9 +25,92 @@
 
 namespace {
 
-constexpr std::uint32_t kFbWidth = 1280;
-constexpr std::uint32_t kFbHeight = 720;
+constexpr std::uint32_t kDefaultFbWidth = 1280U;
+constexpr std::uint32_t kDefaultFbHeight = 720U;
+constexpr std::uint32_t kNative1080Width = 1920U;
+constexpr std::uint32_t kNative1080Height = 1080U;
 constexpr std::uint32_t kProbeRefreshIntervalFrames = 60U;
+
+kaibench::platform::DisplayScalingInfo query_display_scaling(std::uint32_t fb_w,
+                                                             std::uint32_t fb_h) {
+    kaibench::platform::DisplayScalingInfo info{};
+    info.framebuffer_width_px = fb_w;
+    info.framebuffer_height_px = fb_h;
+    s32 dw = 0;
+    s32 dh = 0;
+    const Result rc = appletGetDefaultDisplayResolution(&dw, &dh);
+    if (R_SUCCEEDED(rc) && dw > 0 && dh > 0) {
+        info.display_resolution_available = true;
+        info.display_width_px = static_cast<std::uint32_t>(dw);
+        info.display_height_px = static_cast<std::uint32_t>(dh);
+        info.source = "appletGetDefaultDisplayResolution";
+        if (fb_w == kNative1080Width && fb_h == kNative1080Height &&
+            info.display_width_px == kNative1080Width &&
+            info.display_height_px == kNative1080Height) {
+            info.mode = kaibench::platform::DisplayScalingMode::Native1080p;
+        } else if (fb_w == kDefaultFbWidth && fb_h == kDefaultFbHeight &&
+                   info.display_width_px == kDefaultFbWidth &&
+                   info.display_height_px == kDefaultFbHeight) {
+            info.mode = kaibench::platform::DisplayScalingMode::Native720p;
+        } else if (fb_w == kDefaultFbWidth && fb_h == kDefaultFbHeight &&
+                   info.display_width_px == kNative1080Width &&
+                   info.display_height_px == kNative1080Height) {
+            info.mode = kaibench::platform::DisplayScalingMode::Upscaled720pTo1080p;
+        } else {
+            info.mode = kaibench::platform::DisplayScalingMode::Custom;
+        }
+    } else {
+        info.display_resolution_available = false;
+        info.mode = kaibench::platform::DisplayScalingMode::Unknown;
+        info.source = "appletGetDefaultDisplayResolution";
+    }
+    return info;
+}
+
+void choose_framebuffer_dimensions(std::uint32_t& out_w, std::uint32_t& out_h) {
+    s32 dw = 0;
+    s32 dh = 0;
+    if (R_SUCCEEDED(appletGetDefaultDisplayResolution(&dw, &dh)) &&
+        dw == static_cast<s32>(kNative1080Width) &&
+        dh == static_cast<s32>(kNative1080Height)) {
+        out_w = kNative1080Width;
+        out_h = kNative1080Height;
+        return;
+    }
+    out_w = kDefaultFbWidth;
+    out_h = kDefaultFbHeight;
+}
+
+kaibench::platform::SystemProbeSnapshot poll_mode_state_fast() {
+    kaibench::platform::SystemProbeSnapshot snap{};
+    const AppletOperationMode op = appletGetOperationMode();
+    if (op == AppletOperationMode_Handheld) {
+        snap.operation_mode = kaibench::platform::ProbeValue<kaibench::platform::OperationMode>::ok(
+            kaibench::platform::OperationMode::Handheld, "appletGetOperationMode");
+    } else if (op == AppletOperationMode_Console) {
+        snap.operation_mode = kaibench::platform::ProbeValue<kaibench::platform::OperationMode>::ok(
+            kaibench::platform::OperationMode::Docked, "appletGetOperationMode");
+    }
+    if (R_SUCCEEDED(apmInitialize())) {
+        ApmPerformanceMode pm = ApmPerformanceMode_Invalid;
+        if (R_SUCCEEDED(apmGetPerformanceMode(&pm))) {
+            if (pm == ApmPerformanceMode_Normal) {
+                snap.performance_mode = kaibench::platform::ProbeValue<kaibench::platform::PerformanceMode>::ok(
+                    kaibench::platform::PerformanceMode::Normal, "apmGetPerformanceMode");
+            } else if (pm == ApmPerformanceMode_Boost) {
+                snap.performance_mode = kaibench::platform::ProbeValue<kaibench::platform::PerformanceMode>::ok(
+                    kaibench::platform::PerformanceMode::Boost, "apmGetPerformanceMode");
+            }
+            u32 cfg = 0;
+            if (R_SUCCEEDED(apmGetPerformanceConfiguration(pm, &cfg))) {
+                snap.performance_config = kaibench::platform::ProbeValue<std::uint32_t>::ok(
+                    static_cast<std::uint32_t>(cfg), "apmGetPerformanceConfiguration");
+            }
+        }
+        apmExit();
+    }
+    return snap;
+}
 
 std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
                                      const HidAnalogStickState& left_stick,
@@ -70,7 +153,9 @@ std::uint32_t map_hid_buttons_to_nav(std::uint64_t hid_buttons,
 }
 
 kaibench::platform::SystemProbeSnapshot refresh_probes(
-    const kaibench::gpu::VulkanCapabilityReport& gpu_caps) {
+    const kaibench::gpu::VulkanCapabilityReport& gpu_caps,
+    std::uint32_t fb_w,
+    std::uint32_t fb_h) {
     auto snap = kaibench::platform::collect_system_probes(
         gpu_caps.available,
         gpu_caps.init_result,
@@ -79,6 +164,7 @@ kaibench::platform::SystemProbeSnapshot refresh_probes(
         gpu_caps.driver_version,
         gpu_caps.device_name);
     snap.gpu_capabilities = gpu_caps;
+    snap.display_scaling = query_display_scaling(fb_w, fb_h);
     return snap;
 }
 
@@ -142,12 +228,18 @@ int main(int argc, char* argv[]) {
         kaibench::bench::default_platform_hooks().now_ns);
     NWindow* win = nwindowGetDefault();
 
+    std::uint32_t fb_width = kDefaultFbWidth;
+    std::uint32_t fb_height = kDefaultFbHeight;
+    choose_framebuffer_dimensions(fb_width, fb_height);
+
     Framebuffer fb{};
     bool fb_open = false;
-    auto open_framebuffer = [&]() {
-        if (win == nullptr) return false;
+    auto create_framebuffer = [&](std::uint32_t w, std::uint32_t h) -> bool {
+        if (win == nullptr) {
+            return false;
+        }
         record_stage("framebuffer_create_begin", 0);
-        Result rc = framebufferCreate(&fb, win, kFbWidth, kFbHeight, PIXEL_FORMAT_RGBA_8888, 2);
+        Result rc = framebufferCreate(&fb, win, w, h, PIXEL_FORMAT_RGBA_8888, 2);
         record_stage("framebuffer_create", rc);
         if (R_SUCCEEDED(rc)) {
             rc = framebufferMakeLinear(&fb);
@@ -157,7 +249,20 @@ int main(int argc, char* argv[]) {
             framebufferClose(&fb);
             return false;
         }
+        fb_width = w;
+        fb_height = h;
         fb_open = true;
+        return true;
+    };
+    auto open_ui_framebuffer = [&](std::uint32_t w, std::uint32_t h) -> bool {
+        if (!create_framebuffer(w, h)) {
+            return false;
+        }
+        if (coord.acquire_ui_framebuffer() != kaibench::ui::CoexistenceStatus::Ok) {
+            framebufferClose(&fb);
+            fb_open = false;
+            return false;
+        }
         return true;
     };
     auto release_layer = [&]() {
@@ -174,7 +279,7 @@ int main(int argc, char* argv[]) {
                 record_stage("vulkan_destroyed", 0);
             },
             release_layer,
-            open_framebuffer);
+            [&]() { return create_framebuffer(fb_width, fb_height); });
         gpu_session_active = false;
         record_stage("ui_restored", static_cast<std::int32_t>(status));
         return status == kaibench::ui::CoexistenceStatus::Ok;
@@ -203,13 +308,21 @@ int main(int argc, char* argv[]) {
         record_stage("gpu_handoff_failed", static_cast<std::int32_t>(status));
         return false;
     };
-    if (!open_framebuffer() ||
-        coord.acquire_ui_framebuffer() != kaibench::ui::CoexistenceStatus::Ok) {
+
+    fb_open = open_ui_framebuffer(fb_width, fb_height);
+    if (!fb_open && (fb_width != kDefaultFbWidth || fb_height != kDefaultFbHeight)) {
+        fb_open = open_ui_framebuffer(kDefaultFbWidth, kDefaultFbHeight);
+    }
+    if (!fb_open) {
         return 1;
     }
 
+    Event res_change_event{};
+    const bool has_res_change_event =
+        R_SUCCEEDED(appletGetDefaultDisplayResolutionChangeEvent(&res_change_event));
+
     record_stage("ui_ready", 0);
-    kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
+    kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps, fb_width, fb_height);
     kaibench::ui::AppState app_state{};
     app_state.thermal_sensor_available = kaibench::bench::is_thermal_sensor_valid(probes);
 
@@ -289,10 +402,13 @@ int main(int argc, char* argv[]) {
             gpu_handoff.reset();
             app_state.gpu_handoff_notice.reset();
             app_state.pending_gpu_handoff_start_now = false;
-            probes = refresh_probes(gpu_caps);
+            probes = refresh_probes(gpu_caps, fb_width, fb_height);
 
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
-            hooks.refresh_probes = [&gpu_caps]() { return refresh_probes(gpu_caps); };
+            hooks.refresh_probes = [&gpu_caps, &fb_width, &fb_height]() {
+                return refresh_probes(gpu_caps, fb_width, fb_height);
+            };
+            hooks.poll_mode_state = []() { return poll_mode_state_fast(); };
             hooks.prepare_gpu_phase = [&gpu_handoff](const std::atomic<bool>& cancel_flag) {
                 return gpu_handoff.wait_for_gpu_phase(cancel_flag);
             };
@@ -346,10 +462,21 @@ int main(int argc, char* argv[]) {
             recent.remember(last_report);
             was_running = false;
             app_state.benchmark_running = false;
-            probes = refresh_probes(gpu_caps);
+            probes = refresh_probes(gpu_caps, fb_width, fb_height);
             reload_history(history_entries);
             const auto prog_done = runner.snapshot_progress();
-            if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
+            if (prog_done.persist_failed) {
+                const std::string err_msg = prog_done.persist_error_reason.empty()
+                                                ? "Unknown save error"
+                                                : prog_done.persist_error_reason;
+                if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
+                    app_state.cta_notice =
+                        kaibench::i18n::tr_fmt(kaibench::i18n::Str::NoticeCancelledSaveFailed, {err_msg});
+                } else {
+                    app_state.cta_notice =
+                        kaibench::i18n::tr_fmt(kaibench::i18n::Str::NoticeSaveFailed, {err_msg});
+                }
+            } else if (last_report->status == kaibench::bench::RunStatus::Cancelled) {
                 app_state.cta_notice = kaibench::i18n::tr(prog_done.last_report_path.empty()
                                                               ? kaibench::i18n::Str::StateCancelled
                                                               : kaibench::i18n::Str::NoticeCancelledPartial);
@@ -365,10 +492,25 @@ int main(int argc, char* argv[]) {
             break;
         }
 
+        if (!is_running_now && has_res_change_event && R_SUCCEEDED(eventWait(&res_change_event, 0))) {
+            std::uint32_t new_w = kDefaultFbWidth;
+            std::uint32_t new_h = kDefaultFbHeight;
+            choose_framebuffer_dimensions(new_w, new_h);
+            if ((new_w != fb_width || new_h != fb_height) && fb_open) {
+                framebufferClose(&fb);
+                coord.release_ui_framebuffer();
+                fb_open = open_ui_framebuffer(new_w, new_h);
+                if (!fb_open && (new_w != kDefaultFbWidth || new_h != kDefaultFbHeight)) {
+                    fb_open = open_ui_framebuffer(kDefaultFbWidth, kDefaultFbHeight);
+                }
+            }
+            probes = refresh_probes(gpu_caps, fb_width, fb_height);
+        }
+
         if (!is_running_now) {
             ++frame_counter;
             if ((frame_counter % kProbeRefreshIntervalFrames) == 0U) {
-                probes = refresh_probes(gpu_caps);
+                probes = refresh_probes(gpu_caps, fb_width, fb_height);
             }
         }
 
@@ -393,13 +535,18 @@ int main(int argc, char* argv[]) {
         if (should_present) {
             u32 stride_bytes = 0;
             void* fb_ptr = framebufferBegin(&fb, &stride_bytes);
-            if (fb_ptr != nullptr && stride_bytes >= kFbWidth * sizeof(std::uint32_t)) {
+            if (fb_ptr != nullptr && stride_bytes >= fb_width * sizeof(std::uint32_t)) {
                 const auto stride_pixels =
                     static_cast<std::int32_t>(stride_bytes / sizeof(std::uint32_t));
                 kaibench::ui::Canvas canvas(static_cast<std::uint32_t*>(fb_ptr),
-                                            static_cast<std::int32_t>(kFbWidth),
-                                            static_cast<std::int32_t>(kFbHeight),
+                                            static_cast<std::int32_t>(fb_width),
+                                            static_cast<std::int32_t>(fb_height),
                                             stride_pixels);
+                if (probes.display_scaling.display_resolution_available) {
+                    canvas.set_display_dimensions_px(
+                        static_cast<std::int32_t>(probes.display_scaling.display_width_px),
+                        static_cast<std::int32_t>(probes.display_scaling.display_height_px));
+                }
                 kaibench::ui::render_app_frame(
                     canvas,
                     app_state,
@@ -422,6 +569,9 @@ int main(int argc, char* argv[]) {
     runner.wait();
 
     gpu_handoff.reset();
+    if (has_res_change_event) {
+        eventClose(&res_change_event);
+    }
     gpu_backend.reset();
     if (gpu_session_active) {
         coord.shutdown_vulkan();

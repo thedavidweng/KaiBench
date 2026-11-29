@@ -408,6 +408,9 @@ def _collect_mismatch_reasons(
             "color_format",
             "depth_format",
             "presentation_mode",
+            "fps_basis",
+            "vertex_shader_sha256",
+            "fragment_shader_sha256",
         ):
             if gmb.get(gf) != gmc.get(gf):
                 reasons.append("graphics target definition")
@@ -438,6 +441,17 @@ def _collect_mismatch_reasons(
             stmc.get("thermal_sensor_monitored", False)
         ):
             reasons.append("stress thermal sensor monitoring")
+
+    def _invalid_affinity(result: dict[str, Any]) -> bool:
+        affinity = result.get("affinity")
+        if not isinstance(affinity, dict):
+            return False
+        if affinity.get("error"):
+            return True
+        return bool(affinity.get("pin_requested")) and not bool(affinity.get("pin_succeeded"))
+
+    if _invalid_affinity(rb) or _invalid_affinity(rc):
+        reasons.append("invalid affinity")
 
     return reasons
 

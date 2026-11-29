@@ -25,7 +25,7 @@ Every run follows the deterministic runner state machine:
 
 ## 3. Memory Suite (`KB-006`)
 
-- **Bandwidth (`MiB/s`):** 64-byte aligned Sequential Read, Write, and Copy (`32 MiB`) explicitly distinguish **payload bytes** from **bus traffic bytes** (e.g., copy = 1× payload read + 1× payload write = 2× bus traffic) and validate output checksums outside timed windows.
+- **Bandwidth (`MiB/s`):** 64-byte aligned Sequential Read, Write, and Copy (`32 MiB`) explicitly distinguish **payload bytes** from **logical R/W bytes** (`logical_rw_bytes`: e.g., copy = 1× payload read + 1× payload write = 2× logical R/W traffic, distinct from unmeasured physical DRAM write-allocate RFO traffic) and validate output checksums outside timed windows.
 - **Pointer-Chase Latency (`ns`):** Working-set sweep (`16 KiB` to `64 MiB`) uses a single-cycle Sattolo permutation with odd step counts coprime to power-of-2 node counts so hardware prefetchers cannot predict dependent loads.
 - **Control-Loop Overhead Calibration:** Batched pointer-chase loops run enough steps to exceed `armGetSystemTick` resolution by >= 100×, and a calibrated median empty control-loop slice (`control_loop_ns`) is subtracted from `raw_duration_ns`.
 - **Observations vs. Inferences:** Cache regime jumps detected across the working-set sweep are emitted in `inferences[]` separately from raw `results[]` observations.

@@ -75,6 +75,10 @@ ProbeValue<std::int32_t> probe_ts_temp(TsDeviceCode dev_code,
             return ProbeValue<std::int32_t>::failed(
                 ProbeStatus::Failed, static_cast<std::uint32_t>(rc), "tsSessionGetTemperature", label);
         }
+        if (!std::isfinite(temp_c)) {
+            return ProbeValue<std::int32_t>::failed(
+                ProbeStatus::Failed, 0U, "tsSessionGetTemperature", "Non-finite temperature reading");
+        }
         return ProbeValue<std::int32_t>::ok(static_cast<std::int32_t>(std::lround(temp_c * 1000.0f)),
                                             "tsSessionGetTemperature");
     }
@@ -139,6 +143,16 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
         probe_svc_u64(InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0, "InfoType_TotalMemorySize");
     snap.used_memory_bytes =
         probe_svc_u64(InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0, "InfoType_UsedMemorySize");
+    if (snap.total_memory_bytes.ok() && snap.used_memory_bytes.ok()) {
+        const std::uint64_t tot = *snap.total_memory_bytes.value;
+        const std::uint64_t used = *snap.used_memory_bytes.value;
+        snap.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(
+            (tot > used) ? (tot - used) : 0ULL, "derived: TotalMemorySize - UsedMemorySize");
+    } else if (!snap.total_memory_bytes.ok()) {
+        snap.remaining_memory_bytes = snap.total_memory_bytes;
+    } else {
+        snap.remaining_memory_bytes = snap.used_memory_bytes;
+    }
     snap.total_non_system_memory_bytes = probe_svc_u64(
         InfoType_TotalNonSystemMemorySize, CUR_PROCESS_HANDLE, 0, "InfoType_TotalNonSystemMemorySize");
     snap.used_non_system_memory_bytes = probe_svc_u64(
@@ -148,7 +162,7 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
     snap.heap_region_size_bytes =
         probe_svc_u64(InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0, "InfoType_HeapRegionSize");
 
-    // NRO heap override vs allocator capacity
+    // NRO heap override vs allocator capacity (libounce mimalloc)
     if (envHasHeapOverride()) {
         snap.heap_override_size_bytes = ProbeValue<std::uint64_t>::ok(
             static_cast<std::uint64_t>(envGetHeapOverrideSize()), "envGetHeapOverrideSize");
@@ -158,15 +172,29 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
     }
 
 #if defined(__SWITCH2__)
-    snap.allocator_total_bytes = ProbeValue<std::uint64_t>::ok(
-        static_cast<std::uint64_t>(heapGetTotalSize()), "heapGetTotalSize");
-    snap.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(
-        static_cast<std::uint64_t>(heapGetFreeSize()), "heapGetFreeSize");
+    {
+        const std::uint64_t alloc_tot = static_cast<std::uint64_t>(heapGetTotalSize());
+        const std::uint64_t alloc_free = static_cast<std::uint64_t>(heapGetFreeSize());
+        snap.allocator_total_bytes = ProbeValue<std::uint64_t>::ok(alloc_tot, "heapGetTotalSize");
+        snap.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(alloc_free, "heapGetFreeSize");
+        snap.allocator_used_bytes = ProbeValue<std::uint64_t>::ok(
+            (alloc_tot > alloc_free) ? (alloc_tot - alloc_free) : 0ULL,
+            "derived: heapGetTotalSize - heapGetFreeSize");
+        snap.allocator_largest_free_block_bytes = ProbeValue<std::uint64_t>::failed(
+            ProbeStatus::Unsupported,
+            0U,
+            "libounce_mimalloc",
+            "libounce mimalloc does not expose largest contiguous free block");
+    }
 #else
     snap.allocator_total_bytes = ProbeValue<std::uint64_t>::failed(
         ProbeStatus::Unsupported, 0U, "heapGetTotalSize", "Not a Switch 2 build");
+    snap.allocator_used_bytes = ProbeValue<std::uint64_t>::failed(
+        ProbeStatus::Unsupported, 0U, "heapGetTotalSize", "Not a Switch 2 build");
     snap.allocator_free_bytes = ProbeValue<std::uint64_t>::failed(
         ProbeStatus::Unsupported, 0U, "heapGetFreeSize", "Not a Switch 2 build");
+    snap.allocator_largest_free_block_bytes = ProbeValue<std::uint64_t>::failed(
+        ProbeStatus::Unsupported, 0U, "libounce_mimalloc", "Not a Switch 2 build");
 #endif
 
     // Resource limit (only call privileged SVC 0x30 when hinted)
@@ -249,6 +277,8 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
                             static_cast<std::uint64_t>(st.process_id),
                             static_cast<std::uint32_t>(st.protocol_version),
                             static_cast<std::uint32_t>(st.initialization_result),
+                            std::nullopt,
+                            false,
                         },
                         "henGetStatus");
                 }
