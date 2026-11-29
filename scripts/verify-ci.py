@@ -34,6 +34,7 @@ VALID_SUBTEST_STATUSES = {
     "COMPLETED",
     "SKIPPED_INSUFFICIENT_MEMORY",
     "SKIPPED_INSUFFICIENT_STORAGE",
+    "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
     "UNSUPPORTED",
     "FAILED",
     "CANCELLED",
@@ -291,6 +292,30 @@ def verify_compare_cli() -> None:
             raise ValueError("mem.latency.16m latency increase must trigger regression")
         if lat_items["gpu.graphics.pbr"]["status"] != "incomparable":
             raise ValueError("vk_timestamp vs wall_clock_fence must be incomparable")
+
+        # Stress preset mismatch & SKIPPED_THERMAL_SENSOR_UNAVAILABLE comparability check
+        st_base = json.loads(f_ns2.read_text(encoding="utf-8"))
+        st_cand = json.loads(f_ns2.read_text(encoding="utf-8"))
+        st_base["suite"] = "stress"
+        st_cand["suite"] = "stress"
+        st_cand["run_id"] = "fixture-synth-ns2-stress-0002"
+        st_base["results"][0]["stress_meta"] = {"preset_seconds": 300, "thermal_sensor_monitored": True}
+        st_cand["results"][0]["stress_meta"] = {"preset_seconds": 600, "thermal_sensor_monitored": True}
+        st_cand["results"][2]["status"] = "SKIPPED_THERMAL_SENSOR_UNAVAILABLE"
+        st_cand["results"][2]["comparable"] = False
+        st_cand["results"][2]["metrics"]["median_value"] = None
+        p_sb = tmp_dir / "stress_base.json"
+        p_sc = tmp_dir / "stress_cand.json"
+        p_sb.write_text(json.dumps(st_base), encoding="utf-8")
+        p_sc.write_text(json.dumps(st_cand), encoding="utf-8")
+        st_proc = run_cli(str(p_sb), str(p_sc), "--format", "json")
+        if st_proc.returncode != 0:
+            raise ValueError(f"Expected exit code 0 on stress comparison, got {st_proc.returncode}")
+        st_items = {item["test_id"]: item for item in json.loads(st_proc.stdout)["items"]}
+        if st_items["cpu.neon.single"]["status"] != "incomparable":
+            raise ValueError("Mismatched stress_meta.preset_seconds must be incomparable")
+        if st_items["gpu.graphics.pbr"]["status"] != "incomparable":
+            raise ValueError("SKIPPED_THERMAL_SENSOR_UNAVAILABLE must be incomparable")
 
         # 3. Malformed / NaN / bad schema_version must exit with code 2
         bad_nan = tmp_dir / "bad_nan.json"

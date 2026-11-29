@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bench/stress_workloads.hpp"
 #include "bench/types.hpp"
 
 #include <cstddef>
@@ -48,6 +49,13 @@ enum class StorageFocusItem {
     RunQuick = 0,
     RunStandard = 1,
     RunSweep = 2,
+    ResultsList = 3,
+};
+
+enum class StressFocusItem {
+    Preset = 0,
+    RunCpu = 1,
+    RunGpu = 2,
     ResultsList = 3,
 };
 
@@ -100,6 +108,9 @@ struct AppState {
     GpuFocusItem gpu_focus{GpuFocusItem::RunQuick};
     MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
     StorageFocusItem storage_focus{StorageFocusItem::RunQuick};
+    StressFocusItem stress_focus{StressFocusItem::RunCpu};
+    bench::StressPreset stress_preset{bench::StressPreset::Min5};
+    bool thermal_sensor_available{false};
     std::size_t content_scroll{0U};
     std::size_t max_content_scroll{0U};
     std::string cta_notice{};

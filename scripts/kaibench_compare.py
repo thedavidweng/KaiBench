@@ -38,6 +38,7 @@ VALID_SUBTEST_STATUSES = {
     "COMPLETED",
     "SKIPPED_INSUFFICIENT_MEMORY",
     "SKIPPED_INSUFFICIENT_STORAGE",
+    "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
     "UNSUPPORTED",
     "FAILED",
     "CANCELLED",
@@ -426,6 +427,17 @@ def _collect_mismatch_reasons(
             "dataset_bytes"
         ) != smc.get("dataset_bytes"):
             reasons.append("storage block_size/dataset_bytes")
+
+    stmb, stmc = rb.get("stress_meta"), rc.get("stress_meta")
+    if isinstance(stmb, dict) != isinstance(stmc, dict):
+        reasons.append("stress_meta presence")
+    elif isinstance(stmb, dict) and isinstance(stmc, dict):
+        if stmb.get("preset_seconds") != stmc.get("preset_seconds"):
+            reasons.append("stress preset duration")
+        if bool(stmb.get("thermal_sensor_monitored", False)) != bool(
+            stmc.get("thermal_sensor_monitored", False)
+        ):
+            reasons.append("stress thermal sensor monitoring")
 
     return reasons
 

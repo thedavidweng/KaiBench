@@ -1,5 +1,6 @@
 #include "ui/renderer.hpp"
 #include "bench/storage_workloads.hpp"
+#include "bench/stress_workloads.hpp"
 #include "i18n/strings.hpp"
 #include "ui/font.hpp"
 
@@ -367,6 +368,8 @@ void draw_progress_view(Canvas& canvas,
         suite_name = Str::PageStorage;
     } else if (state.active_run_suite == "storage_sweep") {
         suite_name = Str::SuiteStorageSweep;
+    } else if (bench::is_stress_suite_id(state.active_run_suite)) {
+        suite_name = Str::PageStressTest;
     } else if (state.active_run_suite == "full") {
         suite_name = Str::SuitePerformance;
     }
@@ -699,16 +702,59 @@ void draw_system_info_page(Canvas& canvas,
     draw_info_rows(canvas, 110, rows, state.content_scroll, kMaxVisibleInfoRows);
 }
 
-void draw_subsystem_placeholder_page(Canvas& canvas,
-                                     AppState& state,
-                                     const char* heading,
-                                     const char* subtitle,
-                                     const std::vector<InfoRow>& rows,
-                                     const char* status_note) {
-    state.max_content_scroll = 0U;
-    draw_page_title(canvas, heading, subtitle);
-    draw_status_row(canvas, status_note, palette::kWarning, false);
-    draw_info_rows(canvas, 158, rows, 0U, 6U);
+void draw_stress_page(Canvas& canvas,
+                      AppState& state,
+                      const platform::SystemProbeSnapshot& snap,
+                      const bench::BenchmarkReport* latest_report) {
+    using namespace palette;
+    const bool sensor_ok = bench::is_thermal_sensor_valid(snap);
+    state.thermal_sensor_available = sensor_ok;
+
+    const std::vector<InfoRow> rows = build_stress_result_rows(snap, latest_report);
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    const std::string sub = state.cta_notice.empty() ? std::string(tr(Str::StressSubtitle))
+                                                     : state.cta_notice;
+    draw_page_title(canvas, tr(Str::PageStressTest), sub);
+
+    const bool p_foc = state.focus_zone == FocusZone::Content &&
+                       state.stress_focus == StressFocusItem::Preset;
+    const bool c_foc = state.focus_zone == FocusZone::Content &&
+                       state.stress_focus == StressFocusItem::RunCpu;
+    const bool g_foc = state.focus_zone == FocusZone::Content &&
+                       state.stress_focus == StressFocusItem::RunGpu;
+
+    const std::uint32_t preset_mins = bench::stress_preset_seconds(state.stress_preset) / 60U;
+    draw_button(canvas,
+                175,
+                112,
+                141,
+                34,
+                tr_fmt(Str::StressBtnPreset, {std::to_string(preset_mins)}),
+                p_foc,
+                p_foc ? kAccent : kTextPrimary,
+                10);
+    draw_button(canvas,
+                326,
+                112,
+                141,
+                34,
+                tr(Str::StressBtnCpu),
+                c_foc,
+                c_foc ? kAccent : kTextPrimary,
+                10);
+    draw_button(canvas,
+                477,
+                112,
+                141,
+                34,
+                tr(sensor_ok ? Str::StressBtnGpu : Str::StressBtnGpuGated),
+                g_foc,
+                sensor_ok ? (g_foc ? kAccent : kTextPrimary) : kWarning,
+                10);
+    draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
 
 const report::SavedReportEntry* find_saved_entry(
@@ -858,7 +904,8 @@ const bench::BenchmarkReport* find_current_host_report(
             snap.launch_context.kind != report.probes.launch_context.kind) return false;
         if (snap.operation_mode.ok() && *snap.operation_mode.value != report.environment.operation_mode) return false;
         if (snap.performance_mode.ok() && *snap.performance_mode.value != report.environment.performance_mode) return false;
-        return report.suite == suite || report.suite == "full" ||
+        const bool in_full = (suite == "cpu" || suite == "memory" || suite == "gpu");
+        return report.suite == suite || (in_full && report.suite == "full") ||
                std::any_of(report.results.begin(), report.results.end(),
                            [&](const bench::WorkloadResult& row) { return row.suite == suite; });
     };
@@ -1571,23 +1618,145 @@ std::vector<InfoRow> build_storage_result_rows(const platform::SystemProbeSnapsh
     return rows;
 }
 
-std::vector<InfoRow> build_stress_test_placeholder_rows(
-    const platform::SystemProbeSnapshot& snap) {
-    return {
-        {tr(Str::RowSustainedLoad), tr(Str::ValNotImplemented), false, false},
-        {tr(Str::RowSocTemp),
-         snap.soc_temp_mc.ok() ? platform::format_temp_mc(*snap.soc_temp_mc.value)
-                               : probe_text(snap.soc_temp_mc),
-         !snap.soc_temp_mc.ok(),
-         false},
-        {tr(Str::RowPcbTemp),
-         snap.pcb_temp_mc.ok() ? platform::format_temp_mc(*snap.pcb_temp_mc.value)
-                               : probe_text(snap.pcb_temp_mc),
-         !snap.pcb_temp_mc.ok(),
-         false},
-        {tr(Str::RowSafetyPolicy), tr(Str::ValSafetyPolicy), false, false},
-        {tr(Str::RowSystemLimits), tr(Str::ValSystemLimits), false, false},
+std::vector<InfoRow> build_stress_result_rows(const platform::SystemProbeSnapshot& snap,
+                                              const bench::BenchmarkReport* report) {
+    std::vector<InfoRow> rows;
+    const bool sensor_ok = bench::is_thermal_sensor_valid(snap);
+
+    bool has_stress_results = false;
+    if (report != nullptr) {
+        for (const auto& r : report->results) {
+            if (r.suite == "stress") {
+                has_stress_results = true;
+                break;
+            }
+        }
+    }
+
+    const auto push_live_sensor_rows = [&]() {
+        rows.push_back(InfoRow{
+            tr(Str::RowThermalGate),
+            tr(sensor_ok ? Str::ValThermalMonitored : Str::ValThermalUnmonitored),
+            !sensor_ok,
+            sensor_ok,
+        });
+        rows.push_back(InfoRow{
+            tr(Str::RowSocTemp),
+            snap.soc_temp_mc.ok() ? platform::format_temp_mc(*snap.soc_temp_mc.value)
+                                  : probe_text(snap.soc_temp_mc),
+            !snap.soc_temp_mc.ok(),
+            snap.soc_temp_mc.ok(),
+        });
+        rows.push_back(InfoRow{
+            tr(Str::RowPcbTemp),
+            snap.pcb_temp_mc.ok() ? platform::format_temp_mc(*snap.pcb_temp_mc.value)
+                                  : probe_text(snap.pcb_temp_mc),
+            !snap.pcb_temp_mc.ok(),
+            snap.pcb_temp_mc.ok(),
+        });
+        rows.push_back(InfoRow{tr(Str::RowSafetyPolicy), tr(Str::ValSafetyPolicy), false, false});
+        rows.push_back(InfoRow{tr(Str::RowSystemLimits), tr(Str::ValSystemLimits), false, false});
     };
+
+    if (!has_stress_results) {
+        rows.push_back(InfoRow{tr(Str::RowStatus), tr(Str::ValNotTestedSelect), false, false});
+        push_live_sensor_rows();
+        return rows;
+    }
+
+    rows.push_back(InfoRow{
+        tr(Str::RowLastRun),
+        report->suite + " \xC2\xB7 " + bench::run_status_id(report->status) + " (" +
+            report->run_id + ")",
+        report->status != bench::RunStatus::Completed,
+        report->status == bench::RunStatus::Completed,
+    });
+
+    for (const auto& r : report->results) {
+        if (r.suite != "stress") {
+            continue;
+        }
+        if ((r.status == bench::SubtestStatus::Completed ||
+             r.status == bench::SubtestStatus::Cancelled) &&
+            r.metrics.median_value.has_value()) {
+            std::string val = format_double_2(*r.metrics.median_value) + " " + r.metrics.unit;
+            if (r.metrics.min_value.has_value() && r.metrics.max_value.has_value()) {
+                val += " (min " + format_double_2(*r.metrics.min_value) + " / max " +
+                       format_double_2(*r.metrics.max_value) + ")";
+            }
+            if (r.status == bench::SubtestStatus::Cancelled) {
+                val += " [CANCELLED]";
+            }
+            rows.push_back(InfoRow{r.display_name,
+                                   val,
+                                   r.status != bench::SubtestStatus::Completed,
+                                   r.status == bench::SubtestStatus::Completed});
+
+            if (r.stress_meta.has_value()) {
+                const auto& sm = *r.stress_meta;
+                if (sm.initial_throughput.has_value() && sm.final_throughput.has_value()) {
+                    std::string s_val = format_double_2(*sm.final_throughput) + " / " +
+                                        format_double_2(*sm.initial_throughput) + " " +
+                                        r.metrics.unit;
+                    if (sm.sustained_ratio.has_value()) {
+                        s_val += " (" + format_double_1(*sm.sustained_ratio * 100.0) + "%)";
+                    }
+                    if (!sm.thermal_sensor_monitored) {
+                        s_val += " [unmonitored]";
+                    }
+                    rows.push_back(InfoRow{tr(Str::RowSustainedRatio),
+                                           s_val,
+                                           !sm.thermal_sensor_monitored,
+                                           sm.thermal_sensor_monitored});
+                }
+
+                std::string pk_val =
+                    "SoC " +
+                    (sm.peak_soc_temp_mc.has_value()
+                         ? platform::format_temp_mc(*sm.peak_soc_temp_mc)
+                         : std::string("N/A")) +
+                    " / PCB " +
+                    (sm.peak_pcb_temp_mc.has_value()
+                         ? platform::format_temp_mc(*sm.peak_pcb_temp_mc)
+                         : std::string("N/A"));
+                if (sm.min_gpu_clock_hz.has_value() && sm.max_gpu_clock_hz.has_value()) {
+                    pk_val += " \xC2\xB7 GPU " + platform::format_hz_mhz(*sm.min_gpu_clock_hz) +
+                              ".." + platform::format_hz_mhz(*sm.max_gpu_clock_hz);
+                } else if (sm.min_cpu_clock_hz.has_value() && sm.max_cpu_clock_hz.has_value()) {
+                    pk_val += " \xC2\xB7 CPU " + platform::format_hz_mhz(*sm.min_cpu_clock_hz) +
+                              ".." + platform::format_hz_mhz(*sm.max_cpu_clock_hz);
+                }
+                rows.push_back(InfoRow{tr(Str::RowPeakThermals),
+                                       pk_val,
+                                       !sm.peak_soc_temp_mc.has_value(),
+                                       sm.peak_soc_temp_mc.has_value()});
+
+                for (const auto& pt : sm.time_series) {
+                    const std::string t_lbl =
+                        "t=" + std::to_string(pt.elapsed_ms / 1000ULL) + "s";
+                    std::string t_val =
+                        format_double_2(pt.throughput_value) + " " + r.metrics.unit + " \xC2\xB7 SoC " +
+                        (pt.soc_temp_mc.has_value() ? platform::format_temp_mc(*pt.soc_temp_mc)
+                                                    : std::string("N/A"));
+                    if (pt.gpu_clock_hz.has_value() && r.backend == "vulkan_ouncevk") {
+                        t_val += " \xC2\xB7 GPU " + platform::format_hz_mhz(*pt.gpu_clock_hz);
+                    } else if (pt.cpu_clock_hz.has_value()) {
+                        t_val += " \xC2\xB7 CPU " + platform::format_hz_mhz(*pt.cpu_clock_hz);
+                    }
+                    rows.push_back(InfoRow{t_lbl, t_val, false, false});
+                }
+            }
+        } else {
+            std::string val = std::string(bench::subtest_status_id(r.status));
+            if (r.error.has_value() && !r.error->reason.empty()) {
+                val += ": " + r.error->reason;
+            }
+            rows.push_back(InfoRow{r.display_name, val, true, false});
+        }
+    }
+
+    push_live_sensor_rows();
+    return rows;
 }
 
 void RecentSuiteReports::remember(const std::shared_ptr<const bench::BenchmarkReport>& report) {
@@ -1595,6 +1764,7 @@ void RecentSuiteReports::remember(const std::shared_ptr<const bench::BenchmarkRe
     if (report->suite == "full" || report->suite == "gpu") gpu = report;
     if (report->suite == "full" || report->suite == "memory") memory = report;
     if (report->suite == "storage" || report->suite == "storage_sweep") storage = report;
+    if (report->suite == "stress") stress = report;
 }
 
 void render_app_frame(Canvas& canvas,
@@ -1604,12 +1774,59 @@ void render_app_frame(Canvas& canvas,
                       const bench::BenchmarkReport* latest_report,
                       const std::vector<report::SavedReportEntry>* history_entries,
                       const RecentSuiteReports* recent) {
+    state.thermal_sensor_available = bench::is_thermal_sensor_valid(snap);
     draw_shell(canvas, state, snap);
 
     if (state.benchmark_confirmation) {
         using namespace palette;
         state.max_content_scroll = 0U;
         const auto& confirmation = *state.benchmark_confirmation;
+        if (bench::is_stress_suite_id(confirmation.suite)) {
+            const bool is_gpu = bench::is_gpu_stress_suite_id(confirmation.suite);
+            const std::uint32_t mins =
+                bench::stress_suite_preset_seconds(confirmation.suite) / 60U;
+            const bool sensor_ok = bench::is_thermal_sensor_valid(snap);
+            draw_page_title(
+                canvas,
+                tr(Str::ConfirmTitle),
+                tr(is_gpu ? Str::ConfirmSubStressGpu : Str::ConfirmSubStressCpu));
+            draw_text_clipped(canvas,
+                              kContentX,
+                              122,
+                              kContentW,
+                              tr_fmt(Str::ConfirmStressPresetLine, {std::to_string(mins)}),
+                              12,
+                              kAccent);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              154,
+                              kContentW,
+                              tr(Str::ConfirmStressReadOnly),
+                              10,
+                              kTextPrimary);
+            const Str sensor_line = is_gpu ? Str::ConfirmStressGpuBlank
+                                           : (sensor_ok ? Str::ConfirmStressCpuMonitored
+                                                        : Str::ConfirmStressCpuUnmonitored);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              177,
+                              kContentW,
+                              tr(sensor_line),
+                              10,
+                              (!is_gpu && !sensor_ok) ? kWarning : kTextPrimary);
+            draw_text_clipped(canvas,
+                              kContentX,
+                              208,
+                              kContentW,
+                              tr(Str::ConfirmStressStopNote),
+                              10,
+                              kTextSecondary);
+            draw_button(
+                canvas, 175, 266, 216, 34, tr(Str::HintBack), !confirmation.start_focused, kTextPrimary);
+            draw_button(
+                canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
+            return;
+        }
         if (confirmation.suite == "storage" || confirmation.suite == "storage_sweep") {
             const std::uint64_t est_bytes =
                 bench::estimate_storage_write_bytes(confirmation.suite, confirmation.profile);
@@ -1678,6 +1895,8 @@ void render_app_frame(Canvas& canvas,
         Str suite_name = Str::PageGpu;
         if (state.active_run_suite == "full") {
             suite_name = Str::SuitePerformance;
+        } else if (bench::is_stress_suite_id(state.active_run_suite)) {
+            suite_name = Str::PageStressTest;
         }
         draw_page_title(canvas,
                         tr(Str::GpuHandoffTitle),
@@ -1745,16 +1964,16 @@ void render_app_frame(Canvas& canvas,
                                                        recent ? recent->storage.get() : nullptr,
                                                        history_entries));
             break;
-        case PageId::StressTest: {
-            const auto rows = build_stress_test_placeholder_rows(snap);
-            draw_subsystem_placeholder_page(canvas,
-                                            state,
-                                            tr(Str::PageStressTest),
-                                            tr(Str::StressSubtitle),
-                                            rows,
-                                            tr(Str::PlannedStatus));
+        case PageId::StressTest:
+            draw_stress_page(canvas,
+                             state,
+                             snap,
+                             find_current_host_report("stress",
+                                                      snap,
+                                                      latest_report,
+                                                      recent ? recent->stress.get() : nullptr,
+                                                      history_entries));
             break;
-        }
         case PageId::History:
             draw_history_page(canvas, state, history_entries);
             break;

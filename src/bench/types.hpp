@@ -38,6 +38,7 @@ enum class SubtestStatus {
     Completed,
     SkippedInsufficientMemory,
     SkippedInsufficientStorage,
+    SkippedThermalSensorUnavailable,
     Unsupported,
     Failed,
     Cancelled,
@@ -105,6 +106,32 @@ struct StorageWorkloadMeta {
     std::uint64_t required_storage_bytes{0};
     std::optional<std::uint64_t> available_storage_bytes{};
     std::optional<double> throughput_mib_s{};
+};
+
+struct StressTelemetryPoint {
+    std::uint64_t elapsed_ms{0};
+    double throughput_value{0.0};
+    std::optional<std::int32_t> soc_temp_mc{};
+    std::optional<std::int32_t> pcb_temp_mc{};
+    std::optional<std::uint32_t> cpu_clock_hz{};
+    std::optional<std::uint32_t> gpu_clock_hz{};
+    std::optional<std::uint32_t> emc_clock_hz{};
+};
+
+struct StressWorkloadMeta {
+    std::uint32_t preset_seconds{300};
+    std::uint32_t sample_interval_ms{10000};
+    bool thermal_sensor_monitored{false};
+    std::optional<double> initial_throughput{};
+    std::optional<double> final_throughput{};
+    std::optional<double> sustained_ratio{};
+    std::optional<std::int32_t> peak_soc_temp_mc{};
+    std::optional<std::int32_t> peak_pcb_temp_mc{};
+    std::optional<std::uint32_t> min_cpu_clock_hz{};
+    std::optional<std::uint32_t> max_cpu_clock_hz{};
+    std::optional<std::uint32_t> min_gpu_clock_hz{};
+    std::optional<std::uint32_t> max_gpu_clock_hz{};
+    std::vector<StressTelemetryPoint> time_series{};
 };
 
 struct CacheTransitionInference {
@@ -177,6 +204,7 @@ struct WorkloadResult {
     std::optional<MemoryWorkloadMeta> memory_meta{};
     std::optional<GraphicsWorkloadMeta> graphics_meta{};
     std::optional<StorageWorkloadMeta> storage_meta{};
+    std::optional<StressWorkloadMeta> stress_meta{};
 };
 
 struct BuildInfo {
@@ -282,6 +310,8 @@ struct BenchmarkReport {
             return "SKIPPED_INSUFFICIENT_MEMORY";
         case SubtestStatus::SkippedInsufficientStorage:
             return "SKIPPED_INSUFFICIENT_STORAGE";
+        case SubtestStatus::SkippedThermalSensorUnavailable:
+            return "SKIPPED_THERMAL_SENSOR_UNAVAILABLE";
         case SubtestStatus::Unsupported:
             return "UNSUPPORTED";
         case SubtestStatus::Failed:

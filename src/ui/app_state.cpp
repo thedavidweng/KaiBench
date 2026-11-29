@@ -104,7 +104,8 @@ void open_history(AppState& state) {
 void request_benchmark(AppState& state, const char* suite, bench::RunProfile profile,
                        Str label) {
     const std::string_view sv(suite);
-    if (sv == "full" || sv == "gpu" || sv == "storage" || sv == "storage_sweep") {
+    if (sv == "full" || sv == "gpu" || sv == "storage" || sv == "storage_sweep" ||
+        bench::is_stress_suite_id(sv)) {
         state.benchmark_confirmation = BenchmarkConfirmation{suite, profile};
         state.cta_notice = tr(Str::NoticeReviewScreen);
         return;
@@ -322,6 +323,103 @@ bool handle_storage_touch(AppState& state, const TouchInput& touch) {
         state.focus_zone = FocusZone::Content;
         state.storage_focus = StorageFocusItem::RunSweep;
         request_benchmark(state, "storage_sweep", bench::RunProfile::Standard, Str::SuiteStorageSweep);
+        return true;
+    }
+    return false;
+}
+
+void cycle_stress_preset_ui(AppState& state) {
+    state.stress_preset = bench::next_stress_preset(state.stress_preset);
+    const std::uint32_t mins = bench::stress_preset_seconds(state.stress_preset) / 60U;
+    state.cta_notice = i18n::tr_fmt(Str::NoticeStressPreset, {std::to_string(mins)});
+}
+
+void trigger_stress_target(AppState& state, bench::StressTarget target) {
+    if (target == bench::StressTarget::Gpu && !state.thermal_sensor_available) {
+        state.cta_notice = tr(Str::NoticeStressGpuBlockedNoSensor);
+        return;
+    }
+    const char* suite_id = bench::make_stress_suite_id(target, state.stress_preset);
+    request_benchmark(state, suite_id, bench::RunProfile::Standard, Str::PageStressTest);
+}
+
+void handle_stress_buttons(AppState& state, std::uint32_t buttons_pressed) {
+    if ((buttons_pressed & NavButton::B) != 0U) {
+        state.focus_zone = FocusZone::Sidebar;
+        state.focused_nav_index = static_cast<std::size_t>(PageId::StressTest);
+        return;
+    }
+    if ((buttons_pressed & NavButton::X) != 0U) {
+        cycle_stress_preset_ui(state);
+        return;
+    }
+    if ((buttons_pressed & NavButton::Left) != 0U) {
+        if (state.stress_focus == StressFocusItem::RunGpu) {
+            state.stress_focus = StressFocusItem::RunCpu;
+        } else if (state.stress_focus == StressFocusItem::RunCpu) {
+            state.stress_focus = StressFocusItem::Preset;
+        } else {
+            state.focus_zone = FocusZone::Sidebar;
+            state.focused_nav_index = static_cast<std::size_t>(PageId::StressTest);
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Right) != 0U) {
+        if (state.stress_focus == StressFocusItem::Preset) {
+            state.stress_focus = StressFocusItem::RunCpu;
+        } else if (state.stress_focus == StressFocusItem::RunCpu) {
+            state.stress_focus = StressFocusItem::RunGpu;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Down) != 0U) {
+        if (state.stress_focus != StressFocusItem::ResultsList) {
+            if (state.max_content_scroll > 0U) {
+                state.stress_focus = StressFocusItem::ResultsList;
+            }
+        } else if (state.content_scroll < state.max_content_scroll) {
+            ++state.content_scroll;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Up) != 0U) {
+        if (state.stress_focus == StressFocusItem::ResultsList) {
+            if (state.content_scroll > 0U) {
+                --state.content_scroll;
+            } else {
+                state.stress_focus = StressFocusItem::RunCpu;
+            }
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::A) != 0U) {
+        if (state.stress_focus == StressFocusItem::Preset) {
+            cycle_stress_preset_ui(state);
+        } else if (state.stress_focus == StressFocusItem::RunCpu) {
+            trigger_stress_target(state, bench::StressTarget::Cpu);
+        } else if (state.stress_focus == StressFocusItem::RunGpu) {
+            trigger_stress_target(state, bench::StressTarget::Gpu);
+        }
+    }
+}
+
+bool handle_stress_touch(AppState& state, const TouchInput& touch) {
+    if (in_rect(touch.x_logical, touch.y_logical, 175, kBtnY0, 316, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.stress_focus = StressFocusItem::Preset;
+        cycle_stress_preset_ui(state);
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, 326, kBtnY0, 467, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.stress_focus = StressFocusItem::RunCpu;
+        trigger_stress_target(state, bench::StressTarget::Cpu);
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, 477, kBtnY0, 618, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.stress_focus = StressFocusItem::RunGpu;
+        trigger_stress_target(state, bench::StressTarget::Gpu);
         return true;
     }
     return false;
@@ -649,6 +747,10 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         handle_storage_buttons(*this, buttons_pressed);
         return;
     }
+    if (active_page == PageId::StressTest) {
+        handle_stress_buttons(*this, buttons_pressed);
+        return;
+    }
     if (active_page == PageId::History) {
         handle_history_buttons(*this, buttons_pressed);
         return;
@@ -838,6 +940,11 @@ void AppState::apply_touch(const TouchInput& touch) {
             return;
         }
     }
+    if (active_page == PageId::StressTest) {
+        if (handle_stress_touch(*this, touch)) {
+            return;
+        }
+    }
     if (active_page == PageId::History) {
         if (handle_history_touch(*this, touch)) {
             return;
@@ -891,6 +998,14 @@ std::vector<FooterHint> footer_hints(const AppState& state) {
     }
     if (state.active_page == PageId::Storage) {
         return state.storage_focus == StorageFocusItem::ResultsList ? scroll : run_hints(Str::PageStorage);
+    }
+    if (state.active_page == PageId::StressTest) {
+        if (state.stress_focus == StressFocusItem::ResultsList) {
+            return scroll;
+        }
+        return {{K::A, tr(Str::HintSelect)},
+                {K::X, tr(Str::StressHintPreset)},
+                {K::B, tr(Str::HintSidebar)}};
     }
     if (state.active_page == PageId::History) {
         if (state.history_view_mode == HistoryViewMode::Compare) {

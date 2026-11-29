@@ -372,13 +372,15 @@ KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fa
         KB_EXPECT_TRUE(r.value.find("MiB/s") == std::string::npos);
     }
 
-    const auto stress_rows = build_stress_test_placeholder_rows(snap);
-    KB_EXPECT_TRUE(stress_rows.size() >= 2U);
-    bool saw_unimplemented_load = false;
+    const auto stress_rows = build_stress_result_rows(snap, nullptr);
+    KB_EXPECT_TRUE(stress_rows.size() >= 3U);
+    KB_EXPECT_TRUE(stress_rows[0].value.find("Not tested") != std::string::npos);
+    bool saw_unmonitored_gate = false;
     bool saw_real_temp_status = false;
     for (const auto& r : stress_rows) {
-        if (r.label == "Sustained Load" && r.value.find("Not implemented in P0") != std::string::npos) {
-            saw_unimplemented_load = true;
+        KB_EXPECT_TRUE(r.value.find("GFLOP/s") == std::string::npos);
+        if (r.label == "Thermal Gate" && r.value.find("GPU blocked") != std::string::npos) {
+            saw_unmonitored_gate = true;
         }
         if (r.label == "SoC Temp" &&
             (r.value.find("Unavailable") != std::string::npos ||
@@ -386,7 +388,7 @@ KB_TEST(storage_and_stress_test_pages_show_honest_p1_planned_states_with_zero_fa
             saw_real_temp_status = true;
         }
     }
-    KB_EXPECT_TRUE(saw_unimplemented_load);
+    KB_EXPECT_TRUE(saw_unmonitored_gate);
     KB_EXPECT_TRUE(saw_real_temp_status);
 
     // Verify rendering Storage and Stress Test pages works cleanly without errors

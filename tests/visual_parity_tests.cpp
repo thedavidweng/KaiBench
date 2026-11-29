@@ -567,6 +567,18 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         st.active_page = PageId::StressTest;
         render_app_frame(canvas, st, snap);
         capture("stress");
+        render_app_frame(canvas, st, no_vk);
+        capture("stress_gated");
+        st.benchmark_confirmation = BenchmarkConfirmation{"stress_cpu_5m", RunProfile::Standard, true};
+        SystemProbeSnapshot no_therm = snap;
+        no_therm.soc_temp_mc =
+            ProbeValue<std::int32_t>::failed(ProbeStatus::Unsupported, 0x4A01U, "ts", "NoSensor");
+        render_app_frame(canvas, st, no_therm);
+        capture("stress_confirm_cpu_unmonitored");
+        st.benchmark_confirmation = BenchmarkConfirmation{"stress_gpu_10m", RunProfile::Standard, true};
+        render_app_frame(canvas, st, snap);
+        capture("stress_confirm_gpu");
+        st.benchmark_confirmation.reset();
         st.active_page = PageId::SystemInfo;
         render_app_frame(canvas, st, snap);
         capture("system_info");

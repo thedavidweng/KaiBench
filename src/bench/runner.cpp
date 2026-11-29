@@ -3,6 +3,7 @@
 #include "bench/memory_workloads.hpp"
 #include "bench/stats.hpp"
 #include "bench/storage_workloads.hpp"
+#include "bench/stress_workloads.hpp"
 #include "compiled_shaders.hpp"
 
 #if defined(KAIBENCH_TARGET_NS2)
@@ -186,6 +187,9 @@ std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
     if (suite_id == "storage_sweep") {
         return build_p1_storage_write_sweep_suite(profile, storage_opts);
     }
+    if (is_stress_suite_id(suite_id)) {
+        return build_p1_stress_suite(suite_id, profile, permitted_cores, gpu_backend);
+    }
     if (suite_id == "full") {
         // Legacy report ID for CPU/Memory/GPU performance, never opt-in Storage/Stress.
         auto cpu = build_p0_cpu_suite(profile, permitted_cores);
@@ -264,6 +268,7 @@ WorkloadResult init_workload_result(const WorkloadSpec& spec,
     r.memory_meta = spec.memory_meta;
     r.graphics_meta = spec.graphics_meta;
     r.storage_meta = spec.storage_meta;
+    r.stress_meta = spec.stress_meta;
     r.metrics.unit = spec.unit;
     r.metrics.work_unit = spec.work_unit;
     r.metrics.warmup_count = spec.warmup_count;
@@ -484,7 +489,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
     rep.run_id = config.run_id_override.empty()
                      ? build_run_id(seq, config.report_dir, config.persist_to_disk)
                      : config.run_id_override;
-    rep.suite = config.suite;
+    rep.suite = is_stress_suite_id(config.suite) ? "stress" : config.suite;
     rep.profile = config.profile;
     capture_wall_utc(rep.created_at_utc, rep.created_at_epoch_s);
     rep.build_info = collect_build_info();
@@ -496,6 +501,8 @@ void BenchmarkRunner::execute_run(RunConfig config,
         rep.build_info.workload_catalog_version = "storage-v1.0";
     } else if (config.suite == "storage_sweep") {
         rep.build_info.workload_catalog_version = "storage-sweep-v1.0";
+    } else if (is_stress_suite_id(config.suite)) {
+        rep.build_info.workload_catalog_version = "stress-v1.0";
     } else if (config.suite == "full") {
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
     }
@@ -590,7 +597,8 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
     append_probe_errors(initial_probes, rep.errors);
 
     for (const auto& w : suite) {
-        total_steps += w.spec.warmup_count + w.spec.sample_count;
+        total_steps += w.spec.warmup_count +
+                       (w.spec.stress_meta.has_value() ? 100U : w.spec.sample_count);
     }
 
     auto set_progress = [&](RunnerState st,
@@ -659,7 +667,31 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             continue;
         }
 
-        if (subtest_suite == "gpu" && !gpu_phase_prepared && hooks.prepare_gpu_phase) {
+        const bool is_gpu_stress =
+            spec.stress_meta.has_value() && spec.backend == "vulkan_ouncevk";
+        if (is_gpu_stress && !is_thermal_sensor_valid(initial_probes)) {
+            WorkloadResult sr = init_workload_result(
+                spec, subtest_suite, hooks.timing_method, config.profile, available_mem);
+            sr.comparable = false;
+            sr.status = SubtestStatus::SkippedThermalSensorUnavailable;
+            if (sr.stress_meta.has_value()) {
+                sr.stress_meta->thermal_sensor_monitored = false;
+            }
+            sr.error = StructuredError{
+                "thermal",
+                "SKIPPED_THERMAL_SENSOR_UNAVAILABLE",
+                "GPU sustained stress gated: live read-only SoC thermal sensor (soc_temp_mc) is unavailable",
+                spec.test_id,
+            };
+            rep.errors.push_back(*sr.error);
+            rep.results.push_back(std::move(sr));
+            ++failed_or_skipped_subtests;
+            completed_steps += spec.warmup_count + 100U;
+            continue;
+        }
+
+        if ((subtest_suite == "gpu" || is_gpu_stress) && !gpu_phase_prepared &&
+            hooks.prepare_gpu_phase) {
             gpu_phase_prepared = true;
             set_progress(RunnerState::Preflight,
                          &spec,
@@ -800,9 +832,10 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             continue;
         }
 
-        // Target core(s) & affinity setup (CPU suite only)
+        // Target core(s) & affinity setup (CPU & CPU-stress workloads)
         std::vector<std::int32_t> target_cores;
-        if (subtest_suite == "cpu") {
+        if (subtest_suite == "cpu" ||
+            (subtest_suite == "stress" && spec.backend != "vulkan_ouncevk")) {
             for (std::uint32_t t = 0; t < spec.thread_count; ++t) {
                 target_cores.push_back(permitted_cores.empty()
                                            ? static_cast<std::int32_t>(t)
@@ -983,6 +1016,270 @@ void BenchmarkRunner::execute_workloads(const RunConfig& config,
             std::sort(ctrl_durs.begin(), ctrl_durs.end());
             control_loop_ns = ctrl_durs[ctrl_durs.size() / 2U];
             has_control_calibration = true;
+        }
+
+        // Bounded sustained stress measurement loop (strict wall-clock cap + interval telemetry)
+        if (res.stress_meta.has_value()) {
+            auto& sm = *res.stress_meta;
+            sm.thermal_sensor_monitored = is_thermal_sensor_valid(initial_probes);
+            const std::uint64_t target_duration_ns =
+                hooks.stress_duration_ns_override.value_or(
+                    static_cast<std::uint64_t>(sm.preset_seconds) * 1'000'000'000ULL);
+            const std::uint64_t sample_interval_ns = std::max<std::uint64_t>(
+                1ULL,
+                hooks.stress_sample_interval_ns_override.value_or(
+                    static_cast<std::uint64_t>(sm.sample_interval_ms) * 1'000'000ULL));
+            if (hooks.stress_sample_interval_ns_override.has_value()) {
+                sm.sample_interval_ms = static_cast<std::uint32_t>(
+                    std::max<std::uint64_t>(1ULL, sample_interval_ns / 1'000'000ULL));
+            }
+
+            auto observe_probe_extremes = [&](const platform::SystemProbeSnapshot& ps) {
+                if (ps.soc_temp_mc.ok()) {
+                    sm.peak_soc_temp_mc = sm.peak_soc_temp_mc.has_value()
+                                              ? std::max(*sm.peak_soc_temp_mc, *ps.soc_temp_mc.value)
+                                              : *ps.soc_temp_mc.value;
+                }
+                if (ps.pcb_temp_mc.ok()) {
+                    sm.peak_pcb_temp_mc = sm.peak_pcb_temp_mc.has_value()
+                                              ? std::max(*sm.peak_pcb_temp_mc, *ps.pcb_temp_mc.value)
+                                              : *ps.pcb_temp_mc.value;
+                }
+                if (ps.cpu_clock_hz.ok()) {
+                    const auto v = *ps.cpu_clock_hz.value;
+                    sm.min_cpu_clock_hz =
+                        sm.min_cpu_clock_hz.has_value() ? std::min(*sm.min_cpu_clock_hz, v) : v;
+                    sm.max_cpu_clock_hz =
+                        sm.max_cpu_clock_hz.has_value() ? std::max(*sm.max_cpu_clock_hz, v) : v;
+                }
+                if (ps.gpu_clock_hz.ok()) {
+                    const auto v = *ps.gpu_clock_hz.value;
+                    sm.min_gpu_clock_hz =
+                        sm.min_gpu_clock_hz.has_value() ? std::min(*sm.min_gpu_clock_hz, v) : v;
+                    sm.max_gpu_clock_hz =
+                        sm.max_gpu_clock_hz.has_value() ? std::max(*sm.max_gpu_clock_hz, v) : v;
+                }
+            };
+            observe_probe_extremes(initial_probes);
+
+            const std::uint32_t base_completed_steps = completed_steps;
+            const std::uint64_t stress_t0_ns = hooks.now_ns();
+            std::uint64_t next_sample_ns = std::min(sample_interval_ns, target_duration_ns);
+            std::uint64_t window_work = 0ULL;
+            std::uint64_t window_measured_ns = 0ULL;
+            std::uint64_t total_work_accum = 0ULL;
+
+            auto record_telemetry_window = [&](std::uint64_t elapsed_ns) {
+                if (window_measured_ns == 0ULL || window_work == 0ULL) {
+                    return;
+                }
+                const platform::SystemProbeSnapshot snap_now =
+                    hooks.refresh_probes ? hooks.refresh_probes() : initial_probes;
+                observe_probe_extremes(snap_now);
+
+                const auto post_op = snap_now.operation_mode.ok()
+                                         ? *snap_now.operation_mode.value
+                                         : platform::OperationMode::Unknown;
+                const auto post_pm = snap_now.performance_mode.ok()
+                                         ? *snap_now.performance_mode.value
+                                         : platform::PerformanceMode::Unknown;
+                if (post_op != rep.environment.operation_mode) {
+                    rep.environment.environment_changed = true;
+                }
+                if (post_pm != rep.environment.performance_mode) {
+                    rep.environment.environment_changed = true;
+                }
+
+                const auto val = compute_metric_value(window_work, window_measured_ns, spec.unit);
+                if (val.has_value()) {
+                    res.raw_samples.push_back(SampleRecord{
+                        window_measured_ns, val, std::nullopt, std::nullopt, std::nullopt,
+                        std::nullopt, std::nullopt, {}});
+                    StressTelemetryPoint pt{};
+                    pt.elapsed_ms = elapsed_ns / 1'000'000ULL;
+                    pt.throughput_value = *val;
+                    if (snap_now.soc_temp_mc.ok()) pt.soc_temp_mc = *snap_now.soc_temp_mc.value;
+                    if (snap_now.pcb_temp_mc.ok()) pt.pcb_temp_mc = *snap_now.pcb_temp_mc.value;
+                    if (snap_now.cpu_clock_hz.ok()) pt.cpu_clock_hz = *snap_now.cpu_clock_hz.value;
+                    if (snap_now.gpu_clock_hz.ok()) pt.gpu_clock_hz = *snap_now.gpu_clock_hz.value;
+                    if (snap_now.emc_clock_hz.ok()) pt.emc_clock_hz = *snap_now.emc_clock_hz.value;
+                    sm.time_series.push_back(pt);
+                }
+                window_work = 0ULL;
+                window_measured_ns = 0ULL;
+            };
+
+            bool stress_failed = false;
+            bool stress_unsupported = false;
+            bool stress_insufficient_mem = false;
+            StructuredError stress_err{};
+            constexpr std::uint64_t kMaxStressSlicesSafetyCap = 1'000'000ULL;
+
+            for (std::uint64_t slice_idx = 0ULL; slice_idx < kMaxStressSlicesSafetyCap; ++slice_idx) {
+                if (cancel_requested_.load(std::memory_order_acquire)) {
+                    cancelled = true;
+                    break;
+                }
+                const std::uint64_t now_before = hooks.now_ns();
+                const std::uint64_t elapsed_before =
+                    (now_before > stress_t0_ns) ? (now_before - stress_t0_ns) : 0ULL;
+                if (elapsed_before >= target_duration_ns && slice_idx > 0ULL) {
+                    break;
+                }
+
+                const std::uint32_t pct_steps =
+                    (target_duration_ns > 0ULL)
+                        ? static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                              99ULL, (elapsed_before * 100ULL) / target_duration_ns))
+                        : 0U;
+                completed_steps = base_completed_steps + pct_steps;
+                const std::uint64_t elapsed_s = elapsed_before / 1'000'000'000ULL;
+                const std::uint64_t target_s =
+                    std::max<std::uint64_t>(1ULL, target_duration_ns / 1'000'000'000ULL);
+                std::string detail =
+                    std::to_string(elapsed_s) + "s / " + std::to_string(target_s) + "s";
+                if (!sm.time_series.empty() && sm.time_series.back().soc_temp_mc.has_value()) {
+                    detail += " · SoC " + platform::format_temp_mc(*sm.time_series.back().soc_temp_mc);
+                }
+                set_progress(RunnerState::Measure,
+                             &spec,
+                             completed_steps,
+                             static_cast<std::uint32_t>(sm.time_series.size() + 1U),
+                             std::move(detail));
+
+                std::uint64_t t0 = 0ULL;
+                std::uint64_t t1 = 0ULL;
+                SliceExecution exec{};
+                {
+                    std::lock_guard presentation_lock(presentation_mutex_);
+                    TimedSliceGuard slice_guard(in_timed_slice_);
+                    t0 = hooks.now_ns();
+                    exec = w.run_slice(*prepared, target_cores, worker_pin_fn, cancel_requested_);
+                    t1 = hooks.now_ns();
+                }
+
+                if (cancel_requested_.load(std::memory_order_acquire)) {
+                    cancelled = true;
+                    break;
+                }
+                if (!exec.ok) {
+                    stress_insufficient_mem = exec.is_insufficient_memory;
+                    stress_unsupported = exec.is_unsupported;
+                    stress_failed = !exec.is_unsupported && !exec.is_insufficient_memory;
+                    stress_err = exec.error.has_value()
+                                     ? *exec.error
+                                     : StructuredError{
+                                           "runner",
+                                           exec.is_insufficient_memory
+                                               ? "SKIPPED_INSUFFICIENT_MEMORY"
+                                               : (exec.is_unsupported ? "UNSUPPORTED" : "SLICE_FAILED"),
+                                           exec.error_reason.empty() ? "Stress slice failed"
+                                                                     : exec.error_reason,
+                                           spec.test_id,
+                                       };
+                    if (exec.abort_suite) {
+                        suite_aborted = true;
+                        suite_abort_error = stress_err;
+                    }
+                    break;
+                }
+
+                const std::uint64_t raw_dt_ns =
+                    exec.measured_duration_ns.has_value()
+                        ? *exec.measured_duration_ns
+                        : ((t1 > t0) ? (t1 - t0) : 0ULL);
+                if (raw_dt_ns == 0ULL) {
+                    stress_failed = true;
+                    stress_err = {"runner", "INVALID_DURATION", "Zero stress slice duration", spec.test_id};
+                    break;
+                }
+                if (!exec.timing_method.empty()) {
+                    res.timing_method = exec.timing_method;
+                }
+                res.validation = w.validate ? w.validate(*prepared, exec)
+                                            : ValidationReport{true, true, "", "", "No validator"};
+                if (!res.validation.passed) {
+                    break;
+                }
+
+                window_work += exec.work_completed;
+                window_measured_ns += raw_dt_ns;
+                total_work_accum += exec.work_completed;
+
+                const std::uint64_t now_after = hooks.now_ns();
+                const std::uint64_t elapsed_after =
+                    (now_after > stress_t0_ns) ? (now_after - stress_t0_ns) : raw_dt_ns;
+                if (elapsed_after >= next_sample_ns || elapsed_after >= target_duration_ns) {
+                    record_telemetry_window(elapsed_after);
+                    next_sample_ns =
+                        ((elapsed_after / sample_interval_ns) + 1ULL) * sample_interval_ns;
+                }
+                if (elapsed_after >= target_duration_ns) {
+                    break;
+                }
+            }
+
+            const std::uint64_t end_ns = hooks.now_ns();
+            const std::uint64_t total_elapsed_ns =
+                (end_ns > stress_t0_ns) ? (end_ns - stress_t0_ns) : window_measured_ns;
+            if (window_measured_ns > 0ULL && window_work > 0ULL && res.validation.passed &&
+                !stress_failed && !stress_unsupported && !stress_insufficient_mem) {
+                record_telemetry_window(total_elapsed_ns);
+            }
+
+            if (!sm.time_series.empty()) {
+                sm.initial_throughput = sm.time_series.front().throughput_value;
+                sm.final_throughput = sm.time_series.back().throughput_value;
+                if (*sm.initial_throughput > 0.0) {
+                    sm.sustained_ratio = *sm.final_throughput / *sm.initial_throughput;
+                }
+            }
+
+            res.metrics = aggregate_samples(
+                res.raw_samples, total_work_accum, spec.work_unit, spec.unit, spec.warmup_count);
+            completed_steps = base_completed_steps + 100U;
+
+            if (cancelled) {
+                res.status = SubtestStatus::Cancelled;
+                res.comparable = false;
+                res.error = StructuredError{
+                    "runner", "CANCELLED", "Cancelled during sustained stress test", spec.test_id};
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                break;
+            }
+            if (stress_insufficient_mem || stress_unsupported || stress_failed) {
+                res.status = stress_insufficient_mem
+                                 ? SubtestStatus::SkippedInsufficientMemory
+                                 : (stress_unsupported ? SubtestStatus::Unsupported
+                                                       : SubtestStatus::Failed);
+                res.comparable = false;
+                res.error = stress_err;
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                ++failed_or_skipped_subtests;
+                continue;
+            }
+            if (!res.validation.passed) {
+                res.status = SubtestStatus::Failed;
+                res.comparable = false;
+                res.error = StructuredError{
+                    "validation",
+                    "VALIDATION_MISMATCH",
+                    res.validation.detail.empty() ? "Stress checksum validation failed"
+                                                  : res.validation.detail,
+                    spec.test_id,
+                };
+                rep.errors.push_back(*res.error);
+                rep.results.push_back(std::move(res));
+                ++failed_or_skipped_subtests;
+                continue;
+            }
+            res.status = SubtestStatus::Completed;
+            res.comparable = !rep.environment.environment_changed;
+            ++completed_subtests;
+            rep.results.push_back(std::move(res));
+            continue;
         }
 
         // Timed measurement slices

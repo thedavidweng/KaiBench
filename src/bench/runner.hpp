@@ -59,6 +59,8 @@ struct PlatformHooks {
     std::optional<std::uint64_t> override_available_bytes{};
     std::optional<std::uint64_t> override_available_storage_bytes{};
     std::string storage_temp_dir{};
+    std::optional<std::uint64_t> stress_duration_ns_override{};
+    std::optional<std::uint64_t> stress_sample_interval_ns_override{};
 };
 
 struct RunConfig {

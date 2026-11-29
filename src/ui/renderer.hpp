@@ -72,15 +72,17 @@ struct OverviewMetric {
     const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* report);
 
-/// Builds honest P1 planned/unavailable Stress Test rows using real thermal probe status only.
-[[nodiscard]] std::vector<InfoRow> build_stress_test_placeholder_rows(
-    const platform::SystemProbeSnapshot& snap);
+/// Builds sensor-gated bounded Stress Test rows (gate status, live sensors, sustained ratio, time series).
+[[nodiscard]] std::vector<InfoRow> build_stress_result_rows(
+    const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* report = nullptr);
 
 struct RecentSuiteReports {
     std::shared_ptr<const bench::BenchmarkReport> cpu;
     std::shared_ptr<const bench::BenchmarkReport> gpu;
     std::shared_ptr<const bench::BenchmarkReport> memory;
     std::shared_ptr<const bench::BenchmarkReport> storage;
+    std::shared_ptr<const bench::BenchmarkReport> stress;
 
     void remember(const std::shared_ptr<const bench::BenchmarkReport>& report);
 };

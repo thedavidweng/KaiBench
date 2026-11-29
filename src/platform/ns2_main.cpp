@@ -211,6 +211,7 @@ int main(int argc, char* argv[]) {
     record_stage("ui_ready", 0);
     kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
     kaibench::ui::AppState app_state{};
+    app_state.thermal_sensor_available = kaibench::bench::is_thermal_sensor_valid(probes);
 
     auto reload_history = [&](std::vector<kaibench::report::SavedReportEntry>& out_entries) {
         out_entries = kaibench::report::list_saved_reports(report_dir).entries;
@@ -239,6 +240,7 @@ int main(int argc, char* argv[]) {
     std::uint32_t frame_counter = 0U;
 
     while (appletMainLoop()) {
+        app_state.thermal_sensor_available = kaibench::bench::is_thermal_sensor_valid(probes);
         padUpdate(&pad);
         const std::uint64_t k_cur = padGetButtons(&pad);
         const std::uint64_t k_down = padGetButtonsDown(&pad);

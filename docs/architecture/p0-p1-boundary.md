@@ -23,7 +23,7 @@ This boundary note records the authoritative P0 release contract from `SPEC.md` 
 | Desktop JSON diff / regression comparison tool | US-40 (`KB-017`) | **Implemented (P1)** — Zero-dependency `scripts/kaibench_compare.py` (`text`/`markdown`/`json`, strict comparability guards, `--fail-on-regression-pct`) |
 | Reference baseline scoring & category weights | US-36, US-37 (`KB-013`) | **P1** (P0 displays `—` / measured raw units with score pending) |
 | Non-destructive SD storage benchmark | US-42, US-43 (`KB-014`) | **Implemented (P1 opt-in)** — Non-destructive SD suite & Write Sweep under `sdmc:/config/KaiBench/tmp/` with `statvfs` + 512 MiB reserve, RAII cleanup, read-back digest verification, and `[hos_fs_cached_possible]` comparability tag |
-| Opt-in bounded sustained / thermal stress test | US-44, US-45 (`KB-015`) | **P1** (Stress Test nav item shows honest unavailable/planned page) |
+| Opt-in bounded sustained / thermal stress test | US-44, US-45 (`KB-015`) | **Implemented (P1 opt-in)** — Sensor-gated `5 min` / `10 min` / `20 min` CPU & GPU presets with read-only telemetry (`stress_meta` + `time_series`), GPU gating when `soc_temp_mc` is unavailable (`SKIPPED_THERMAL_SENSOR_UNAVAILABLE`), and `<= 1 s` `(B) Stop` cancellation |
 | JIT and hardware video-decoder capability probes | US-46 (`KB-016`) | **P1** |
 
 ## Deferred to P2

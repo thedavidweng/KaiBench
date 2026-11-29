@@ -57,6 +57,7 @@ SubtestStatus parse_subtest_status(const std::string& s) noexcept {
     if (s == "COMPLETED") return SubtestStatus::Completed;
     if (s == "SKIPPED_INSUFFICIENT_MEMORY") return SubtestStatus::SkippedInsufficientMemory;
     if (s == "SKIPPED_INSUFFICIENT_STORAGE") return SubtestStatus::SkippedInsufficientStorage;
+    if (s == "SKIPPED_THERMAL_SENSOR_UNAVAILABLE") return SubtestStatus::SkippedThermalSensorUnavailable;
     if (s == "UNSUPPORTED") return SubtestStatus::Unsupported;
     if (s == "CANCELLED") return SubtestStatus::Cancelled;
     return SubtestStatus::Failed;
@@ -1220,6 +1221,56 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         } else {
             out += "null";
         }
+
+        // stress_meta
+        out += ",\"stress_meta\":";
+        if (r.stress_meta.has_value()) {
+            const auto& stm = *r.stress_meta;
+            out += "{\"preset_seconds\":" + std::to_string(stm.preset_seconds);
+            out += ",\"sample_interval_ms\":" + std::to_string(stm.sample_interval_ms);
+            out += ",\"thermal_sensor_monitored\":";
+            out += (stm.thermal_sensor_monitored ? "true" : "false");
+            out += ",\"initial_throughput\":";
+            append_opt_double(out, stm.initial_throughput);
+            out += ",\"final_throughput\":";
+            append_opt_double(out, stm.final_throughput);
+            out += ",\"sustained_ratio\":";
+            append_opt_double(out, stm.sustained_ratio);
+            out += ",\"peak_soc_temp_mc\":";
+            append_opt_i32(out, stm.peak_soc_temp_mc);
+            out += ",\"peak_pcb_temp_mc\":";
+            append_opt_i32(out, stm.peak_pcb_temp_mc);
+            out += ",\"min_cpu_clock_hz\":";
+            append_opt_u32(out, stm.min_cpu_clock_hz);
+            out += ",\"max_cpu_clock_hz\":";
+            append_opt_u32(out, stm.max_cpu_clock_hz);
+            out += ",\"min_gpu_clock_hz\":";
+            append_opt_u32(out, stm.min_gpu_clock_hz);
+            out += ",\"max_gpu_clock_hz\":";
+            append_opt_u32(out, stm.max_gpu_clock_hz);
+            out += ",\"time_series\":[";
+            for (std::size_t ti = 0; ti < stm.time_series.size(); ++ti) {
+                if (ti > 0) out.push_back(',');
+                const auto& pt = stm.time_series[ti];
+                out += "{\"elapsed_ms\":" + std::to_string(pt.elapsed_ms);
+                out += ",\"throughput_value\":";
+                append_opt_double(out, pt.throughput_value);
+                out += ",\"soc_temp_mc\":";
+                append_opt_i32(out, pt.soc_temp_mc);
+                out += ",\"pcb_temp_mc\":";
+                append_opt_i32(out, pt.pcb_temp_mc);
+                out += ",\"cpu_clock_hz\":";
+                append_opt_u32(out, pt.cpu_clock_hz);
+                out += ",\"gpu_clock_hz\":";
+                append_opt_u32(out, pt.gpu_clock_hz);
+                out += ",\"emc_clock_hz\":";
+                append_opt_u32(out, pt.emc_clock_hz);
+                out += "}";
+            }
+            out += "]}";
+        } else {
+            out += "null";
+        }
         out += "}";
     }
     out += "\n  ]";
@@ -1713,6 +1764,46 @@ bool deserialize_report_json_v1(std::string_view json_text,
                         sm.available_storage_bytes = get_opt_u64(*smo, "available_storage_bytes");
                         sm.throughput_mib_s = get_opt_double(*smo, "throughput_mib_s");
                         r.storage_meta = std::move(sm);
+                    }
+                }
+
+                if (const auto* stmv = find_key(*ro, "stress_meta")) {
+                    if (const auto* stmo = stmv->as_obj()) {
+                        StressWorkloadMeta stm{};
+                        stm.preset_seconds =
+                            get_opt_u32(*stmo, "preset_seconds").value_or(300U);
+                        stm.sample_interval_ms =
+                            get_opt_u32(*stmo, "sample_interval_ms").value_or(10000U);
+                        stm.thermal_sensor_monitored =
+                            get_bool(*stmo, "thermal_sensor_monitored", false);
+                        stm.initial_throughput = get_opt_double(*stmo, "initial_throughput");
+                        stm.final_throughput = get_opt_double(*stmo, "final_throughput");
+                        stm.sustained_ratio = get_opt_double(*stmo, "sustained_ratio");
+                        stm.peak_soc_temp_mc = get_opt_i32(*stmo, "peak_soc_temp_mc");
+                        stm.peak_pcb_temp_mc = get_opt_i32(*stmo, "peak_pcb_temp_mc");
+                        stm.min_cpu_clock_hz = get_opt_u32(*stmo, "min_cpu_clock_hz");
+                        stm.max_cpu_clock_hz = get_opt_u32(*stmo, "max_cpu_clock_hz");
+                        stm.min_gpu_clock_hz = get_opt_u32(*stmo, "min_gpu_clock_hz");
+                        stm.max_gpu_clock_hz = get_opt_u32(*stmo, "max_gpu_clock_hz");
+                        if (const auto* tsv = find_key(*stmo, "time_series")) {
+                            if (const auto* tsa = tsv->as_arr()) {
+                                for (const auto& te : *tsa) {
+                                    if (const auto* to = te.as_obj()) {
+                                        StressTelemetryPoint pt{};
+                                        pt.elapsed_ms = get_u64(*to, "elapsed_ms", 0ULL);
+                                        pt.throughput_value =
+                                            get_opt_double(*to, "throughput_value").value_or(0.0);
+                                        pt.soc_temp_mc = get_opt_i32(*to, "soc_temp_mc");
+                                        pt.pcb_temp_mc = get_opt_i32(*to, "pcb_temp_mc");
+                                        pt.cpu_clock_hz = get_opt_u32(*to, "cpu_clock_hz");
+                                        pt.gpu_clock_hz = get_opt_u32(*to, "gpu_clock_hz");
+                                        pt.emc_clock_hz = get_opt_u32(*to, "emc_clock_hz");
+                                        stm.time_series.push_back(pt);
+                                    }
+                                }
+                            }
+                        }
+                        r.stress_meta = std::move(stm);
                     }
                 }
 

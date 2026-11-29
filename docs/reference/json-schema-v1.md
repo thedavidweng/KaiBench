@@ -10,7 +10,7 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 |---|---|---|
 | `schema_version` | string | Fixed `"1.0"` |
 | `run_id` | string | Unique report ID (`kb-<utc>-<seq>` for app runs, `fixture-*` for synthetic fixtures) |
-| `suite` | string | `"cpu"`, `"memory"`, `"gpu"`, `"storage"`, `"storage_sweep"`, or `"full"` (legacy ID for the Overview performance benchmark: CPU + memory + GPU only, never Storage/Stress Test) |
+| `suite` | string | `"cpu"`, `"memory"`, `"gpu"`, `"storage"`, `"storage_sweep"`, `"stress"`, or `"full"` (legacy ID for the Overview performance benchmark: CPU + memory + GPU only, never Storage/Stress Test) |
 | `profile` | string | `"quick"` or `"standard"` |
 | `status` | string | `"completed"`, `"partial"`, `"cancelled"`, or `"failed"` |
 | `created_at_utc` | string | ISO-8601 UTC timestamp |
@@ -20,21 +20,21 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 | `environment` | object | `operation_mode`, `performance_mode`, numeric `hos_version` from libnx, `firmware_version` display string from `set:sys`, `allowed_core_mask`, `permitted_cores`, `environment_changed` |
 | `launch_context` | object | `kind` (`"ns2_native"` \| `"ns1_compat"` \| `"unknown"`), `program_id`, `hos_is_kaihen`, `evidence[]` |
 | `probes` | object | Guarded read-only probe values (`value`, `unit`, `status`, `source`, `raw_result`, `error`) + `vulkan_capabilities` |
-| `results` | array | Per-subtest measurements, comparability keys, `metrics`, `raw_samples`, `validation`, `affinity`, `memory_meta`, `graphics_meta`, `storage_meta` |
+| `results` | array | Per-subtest measurements, comparability keys, `metrics`, `raw_samples`, `validation`, `affinity`, `memory_meta`, `graphics_meta`, `storage_meta`, `stress_meta` |
 | `inferences` | array | Derived inferences (e.g. cache-regime transitions), strictly separated from raw observations |
 | `errors` | array | Structured errors (`domain`, `code`, `reason`, `context`) |
 
 ## Canonical Units & Missing Values
 
 - **Units:** `ns` (latency/durations), `MiB/s` (bandwidth), `IOPS` (random 4 KiB storage ops, paired with `storage_meta.throughput_mib_s`), `files/s` (small-file metadata throughput), `GFLOP/s` (FP compute), `GOPS` (integer ops), `MTris/s` / `MPix/s` / `MTex/s` / `FPS` / `KDraws/s` (offscreen graphics & draw submission), `Hz` (clocks), `mC` (millicelsius temperature), `bytes` (memory/storage sizes).
-- **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `SKIPPED_INSUFFICIENT_STORAGE`, `UNSUPPORTED`, `FAILED`, `CANCELLED`).
+- **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `SKIPPED_INSUFFICIENT_STORAGE`, `SKIPPED_THERMAL_SENSOR_UNAVAILABLE`, `UNSUPPORTED`, `FAILED`, `CANCELLED`).
 - `created_at_utc`, `created_at_epoch_s`, and the timestamp in `run_id` use the console system clock. KaiBench does not synchronize time; set the console date and time before benchmarking if these values are wrong.
 
 ## Comparability Keys (`results[]`)
 
 In-app comparison (`src/report/comparison.cpp`) requires exact matches on:
 
-`test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count` (plus `storage_meta` fields `io_path`, `fsync`, `presized`, `block_size_bytes`, and `dataset_bytes` for storage workloads). Both runs may use different thread counts when `workload_mode` is `max_permitted_cores`.
+`test_id`, `workload_version`, `dataset_digest`, `resolution`, `precision`, `backend`, `timing_method`, `profile`, `workload_mode`, and `thread_count` (plus `storage_meta` fields `io_path`, `fsync`, `presized`, `block_size_bytes`, and `dataset_bytes` for storage workloads, and `stress_meta` fields `preset_seconds` and `thermal_sensor_monitored` for sustained stress runs). Both runs may use different thread counts when `workload_mode` is `max_permitted_cores`.
 
 ## Desktop Comparison & Regression CLI (`scripts/kaibench_compare.py`)
 

@@ -1344,6 +1344,11 @@ std::string comparability_group_key(const WorkloadResult& r) {
                ":blk=" + std::to_string(sm.block_size_bytes) +
                ":ds=" + std::to_string(sm.dataset_bytes);
     }
+    if (r.stress_meta.has_value()) {
+        const auto& stm = *r.stress_meta;
+        key += "|preset=" + std::to_string(stm.preset_seconds) +
+               ":mon=" + (stm.thermal_sensor_monitored ? "1" : "0");
+    }
     return key;
 }
 
