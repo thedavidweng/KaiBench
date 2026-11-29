@@ -462,30 +462,149 @@ def _known_generation(generation: object) -> bool:
     return generation in {"ns1", "ns2"}
 
 
-def _post_probe(profile: dict[str, Any], key: str) -> int | None:
-    post = profile.get("post_init")
-    if not isinstance(post, dict):
-        return None
-    probe = post.get(key)
-    if not isinstance(probe, dict) or probe.get("status") != "OK":
-        return None
-    value = probe.get("value")
+_KNOWN_CAPABILITY = {
+    "ok",
+    "not_tested",
+    "unsupported",
+    "unavailable",
+    "failed",
+    "cancelled",
+    "integrity_failed",
+}
+
+
+def _as_int(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value
+
+
+def _probe_int(probe: object) -> int | None:
+    if not isinstance(probe, dict) or probe.get("status") != "OK":
+        return None
+    return _as_int(probe.get("value"))
+
+
+def _post(profile: dict[str, Any]) -> dict[str, Any] | None:
+    post = profile.get("post_init")
+    return post if isinstance(post, dict) else None
+
+
+def _post_probe(profile: dict[str, Any], key: str) -> int | None:
+    post = _post(profile)
+    if post is None:
+        return None
+    return _probe_int(post.get(key))
+
+
+def _profile_probe(profile: dict[str, Any], key: str) -> int | None:
+    return _probe_int(profile.get(key))
+
+
+def _remaining_budget(profile: dict[str, Any]) -> int | None:
+    post = _post(profile)
+    if post is None:
+        return None
+    if "physical_memory_remaining_bytes" in post:
+        return _probe_int(post.get("physical_memory_remaining_bytes"))
+    total = _probe_int(post.get("physical_memory_bytes"))
+    used = _probe_int(post.get("physical_memory_used_bytes"))
+    if total is None or used is None or used > total:
+        return None
+    return total - used
+
+
+def _core_count(profile: dict[str, Any]) -> int | None:
+    post = _post(profile)
+    if post is None:
+        return None
+    if "core_count" in post:
+        return _probe_int(post.get("core_count"))
+    mask = _probe_int(post.get("core_mask"))
+    if mask is None:
+        return None
+    return bin(mask).count("1")
+
+
+def _space_complete(space: dict[str, Any]) -> bool:
+    if space.get("status") != "OK":
+        return False
+    if "probe_complete" in space:
+        return space.get("probe_complete") is True
+    return True
 
 
 def _post_space(profile: dict[str, Any], key: str) -> int | None:
-    post = profile.get("post_init")
-    if not isinstance(post, dict):
+    post = _post(profile)
+    if post is None:
         return None
     space = post.get("address_space")
-    if not isinstance(space, dict) or space.get("status") != "OK":
+    if not isinstance(space, dict) or not _space_complete(space):
         return None
-    value = space.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
+    return _as_int(space.get(key))
+
+
+def _region(profile: dict[str, Any], name: str) -> dict[str, Any] | None:
+    post = _post(profile)
+    if post is None:
         return None
-    return value
+    region = post.get(name)
+    return region if isinstance(region, dict) else None
+
+
+def _region_size(profile: dict[str, Any], name: str) -> int | None:
+    region = _region(profile, name)
+    if region is None:
+        return None
+    return _as_int(region.get("size"))
+
+
+def _region_measure(profile: dict[str, Any], name: str, key: str) -> int | None:
+    region = _region(profile, name)
+    if region is None or not _space_complete(region):
+        return None
+    return _as_int(region.get(key))
+
+
+def _limit_value(profile: dict[str, Any], name: str, which: str) -> int | None:
+    post = _post(profile)
+    if post is None:
+        return None
+    limit = post.get(name)
+    if not isinstance(limit, dict):
+        return None
+    return _probe_int(limit.get(which))
+
+
+def _text_status(profile: dict[str, Any], key: str, default: str) -> str:
+    value = profile.get(key, default)
+    return value if isinstance(value, str) else default
+
+
+def _graphics_status(profile: dict[str, Any], key: str, default: str) -> str:
+    graphics = profile.get("graphics")
+    if not isinstance(graphics, dict):
+        return default
+    value = graphics.get(key, default)
+    return value if isinstance(value, str) else default
+
+
+def _allocation_status(profile: dict[str, Any]) -> str:
+    cap = profile.get("allocation_capability")
+    if not isinstance(cap, dict):
+        return "not_tested"
+    status = cap.get("status")
+    return status if isinstance(status, str) else "unknown"
+
+
+def _largest_tested_allocation(profile: dict[str, Any]) -> int | None:
+    cap = profile.get("allocation_capability")
+    if not isinstance(cap, dict) or cap.get("status") != "ok":
+        return None
+    verified = _as_int(cap.get("largest_verified_bytes"))
+    if verified is not None:
+        return verified
+    return _as_int(cap.get("mapped_bytes"))
 
 
 def _host_row(
@@ -551,6 +670,12 @@ def _host_profile_items(
             incomparable += 1
             rows.append(_host_row(test_id, name, "id", "incomparable", "unknown probe"))
 
+    def add_status(test_id: str, name: str, left: str, right: str, *, require_ok: bool) -> None:
+        known = left == "ok" and right == "ok" if require_ok else (
+            left in _KNOWN_CAPABILITY and right in _KNOWN_CAPABILITY
+        )
+        add_identity(test_id, name, known)
+
     add_identity(
         "host_profile.program_id",
         "Program ID",
@@ -560,6 +685,62 @@ def _host_profile_items(
         "host_profile.title_name",
         "Title",
         base.get("title_identity_status") == "ok" and cand.get("title_identity_status") == "ok",
+    )
+    add_status(
+        "host_profile.application_version",
+        "Application version",
+        _text_status(base, "application_version_status", "unknown"),
+        _text_status(cand, "application_version_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.launch_context",
+        "Launch context",
+        _text_status(base, "launch_context_status", "unknown"),
+        _text_status(cand, "launch_context_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.hos_version",
+        "HOS version",
+        _text_status(base, "hos_version_status", "unknown"),
+        _text_status(cand, "hos_version_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.hen_identity",
+        "HEN identity",
+        _text_status(base, "hen_identity_status", "unknown"),
+        _text_status(cand, "hen_identity_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.loader_identity",
+        "Loader identity",
+        _text_status(base, "loader_identity_status", "unknown"),
+        _text_status(cand, "loader_identity_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.kaibench_build",
+        "KaiBench build",
+        _text_status(base, "kaibench_build_status", "unknown"),
+        _text_status(cand, "kaibench_build_status", "unknown"),
+        require_ok=True,
+    )
+    add_status(
+        "host_profile.donor_modules",
+        "Donor modules",
+        _text_status(base, "donor_modules_status", "not_tested"),
+        _text_status(cand, "donor_modules_status", "not_tested"),
+        require_ok=False,
+    )
+    add_status(
+        "host_profile.bootstrap_entrypoint",
+        "Bootstrap entrypoint",
+        _text_status(base, "bootstrap_entrypoint_status", "not_tested"),
+        _text_status(cand, "bootstrap_entrypoint_status", "not_tested"),
+        require_ok=False,
     )
     if same_generation:
         comparable += 1
@@ -572,10 +753,12 @@ def _host_profile_items(
 
     def add_measure(test_id: str, name: str, unit: str, left: int | None, right: int | None) -> None:
         nonlocal comparable, incomparable
-        if not same_generation:
-            incomparable += 1
-            rows.append(_host_row(test_id, name, unit, "incomparable", generation_reason, left, right))
-            return
+        int64_max = 2**63 - 1
+        int64_min = -(2**63)
+        if left is not None and (left > int64_max or left < int64_min):
+            left = None
+        if right is not None and (right > int64_max or right < int64_min):
+            right = None
         if left is None or right is None:
             incomparable += 1
             rows.append(_host_row(test_id, name, unit, "incomparable", "unknown probe", left, right))
@@ -583,34 +766,84 @@ def _host_profile_items(
         comparable += 1
         rows.append(_host_row(test_id, name, unit, "comparable", None, left, right))
 
-    add_measure(
-        "host_profile.physical_total",
-        "Physical memory",
-        "bytes",
-        _post_probe(base, "physical_memory_bytes"),
-        _post_probe(cand, "physical_memory_bytes"),
-    )
-    add_measure(
-        "host_profile.largest_unmapped",
-        "Largest unmapped",
-        "bytes",
-        _post_space(base, "largest_contiguous_unmapped_bytes"),
-        _post_space(cand, "largest_contiguous_unmapped_bytes"),
-    )
-    add_measure(
-        "host_profile.aligned_free",
-        "Aligned free",
-        "bytes",
-        _post_space(base, "aligned_free_span_bytes"),
-        _post_space(cand, "aligned_free_span_bytes"),
-    )
-    add_measure(
-        "host_profile.free_threads",
-        "Free threads",
-        "count",
-        _post_probe(base, "available_thread_count"),
-        _post_probe(cand, "available_thread_count"),
-    )
+    def add_pair(test_id: str, name: str, unit: str, left: int | None, right: int | None) -> None:
+        add_measure(test_id, name, unit, left, right)
+
+    def add_region(prefix: str, label: str) -> None:
+        add_pair(
+            f"host_profile.{prefix}_size",
+            f"{label} size",
+            "bytes",
+            _region_size(base, prefix),
+            _region_size(cand, prefix),
+        )
+        for suffix, title, key in (
+            ("mapped", "mapped", "mapped_bytes"),
+            ("unmapped", "unmapped", "unmapped_bytes"),
+            ("largest", "largest unmapped", "largest_contiguous_unmapped_bytes"),
+            ("aligned", "aligned free", "aligned_free_span_bytes"),
+        ):
+            add_pair(
+                f"host_profile.{prefix}_{suffix}",
+                f"{label} {title}",
+                "bytes",
+                _region_measure(base, prefix, key),
+                _region_measure(cand, prefix, key),
+            )
+
+    def add_limit(prefix: str, label: str) -> None:
+        add_pair(
+            f"host_profile.{prefix}_limit",
+            f"{label} limit",
+            "count",
+            _limit_value(base, f"{prefix}_limit", "limit"),
+            _limit_value(cand, f"{prefix}_limit", "limit"),
+        )
+        add_pair(
+            f"host_profile.{prefix}_current",
+            f"{label} current",
+            "count",
+            _limit_value(base, f"{prefix}_limit", "current"),
+            _limit_value(cand, f"{prefix}_limit", "current"),
+        )
+
+    add_pair("host_profile.physical_total", "Process memory budget", "bytes", _post_probe(base, "physical_memory_bytes"), _post_probe(cand, "physical_memory_bytes"))
+    add_pair("host_profile.physical_used", "Process memory used", "bytes", _post_probe(base, "physical_memory_used_bytes"), _post_probe(cand, "physical_memory_used_bytes"))
+    add_pair("host_profile.physical_remaining", "Process memory remaining", "bytes", _remaining_budget(base), _remaining_budget(cand))
+    add_pair("host_profile.non_system_total", "Non-system memory budget", "bytes", _post_probe(base, "non_system_memory_bytes"), _post_probe(cand, "non_system_memory_bytes"))
+    add_pair("host_profile.non_system_used", "Non-system memory used", "bytes", _post_probe(base, "non_system_memory_used_bytes"), _post_probe(cand, "non_system_memory_used_bytes"))
+    add_pair("host_profile.heap_override", "Heap override", "bytes", _post_probe(base, "heap_override_bytes"), _post_probe(cand, "heap_override_bytes"))
+    add_pair("host_profile.allocator_total", "Allocator committed", "bytes", _post_probe(base, "allocator_total_bytes"), _post_probe(cand, "allocator_total_bytes"))
+    add_pair("host_profile.allocator_free", "Allocator free", "bytes", _post_probe(base, "allocator_free_bytes"), _post_probe(cand, "allocator_free_bytes"))
+    add_pair("host_profile.kaibench_footprint", "KaiBench footprint", "bytes", _profile_probe(base, "kaibench_footprint_bytes"), _profile_probe(cand, "kaibench_footprint_bytes"))
+    add_pair("host_profile.core_count", "CPU core count", "count", _core_count(base), _core_count(cand))
+    add_pair("host_profile.preferred_core", "Preferred core", "core_id", _post_probe(base, "preferred_core"), _post_probe(cand, "preferred_core"))
+    add_pair("host_profile.core_mask", "CPU core mask", "bitmask", _post_probe(base, "core_mask"), _post_probe(cand, "core_mask"))
+    add_pair("host_profile.affinity_mask", "Thread affinity mask", "bitmask", _post_probe(base, "affinity_mask"), _post_probe(cand, "affinity_mask"))
+    add_pair("host_profile.priority_mask", "Priority mask", "bitmask", _post_probe(base, "priority_mask"), _post_probe(cand, "priority_mask"))
+    add_pair("host_profile.free_threads", "Free threads", "count", _post_probe(base, "available_thread_count"), _post_probe(cand, "available_thread_count"))
+    add_pair("host_profile.kernel_resource_limit", "Kernel system resource limit", "bytes", _post_probe(base, "kernel_resource_limit"), _post_probe(cand, "kernel_resource_limit"))
+    add_pair("host_profile.kernel_resource_used", "Kernel system resource used", "bytes", _post_probe(base, "kernel_resource_used"), _post_probe(cand, "kernel_resource_used"))
+    add_limit("thread", "Thread")
+    add_limit("event", "Event")
+    add_limit("transfer_memory", "Transfer memory")
+    add_limit("session", "Session")
+    add_limit("memory", "Memory")
+    add_pair("host_profile.process_total", "Process address space", "bytes", _post_space(base, "total_bytes"), _post_space(cand, "total_bytes"))
+    add_pair("host_profile.process_mapped", "Process mapped", "bytes", _post_space(base, "mapped_bytes"), _post_space(cand, "mapped_bytes"))
+    add_pair("host_profile.process_unmapped", "Process unmapped", "bytes", _post_space(base, "unmapped_bytes"), _post_space(cand, "unmapped_bytes"))
+    add_pair("host_profile.largest_unmapped", "Largest unmapped", "bytes", _post_space(base, "largest_contiguous_unmapped_bytes"), _post_space(cand, "largest_contiguous_unmapped_bytes"))
+    add_pair("host_profile.aligned_free", "Aligned free", "bytes", _post_space(base, "aligned_free_span_bytes"), _post_space(cand, "aligned_free_span_bytes"))
+    add_region("stack", "Stack region")
+    add_region("alias", "Alias region")
+    add_region("heap", "Heap region")
+    add_region("aslr", "ASLR region")
+    add_pair("host_profile.largest_tested_allocation", "Largest tested allocation", "bytes", _largest_tested_allocation(base), _largest_tested_allocation(cand))
+    add_status("host_profile.allocation_status", "Allocation test", _allocation_status(base), _allocation_status(cand), require_ok=False)
+    add_status("host_profile.vulkan", "Vulkan", _graphics_status(base, "vulkan_status", "not_tested"), _graphics_status(cand, "vulkan_status", "not_tested"), require_ok=False)
+    add_status("host_profile.egl_gles", "EGL/OpenGL ES", _graphics_status(base, "egl_gles_status", "unsupported"), _graphics_status(cand, "egl_gles_status", "unsupported"), require_ok=False)
+    add_status("host_profile.jit", "JIT", _graphics_status(base, "jit_status", "not_tested"), _graphics_status(cand, "jit_status", "not_tested"), require_ok=False)
+    add_status("host_profile.video_decoder", "Hardware video decoder", _graphics_status(base, "video_decoder_status", "not_tested"), _graphics_status(cand, "video_decoder_status", "not_tested"), require_ok=False)
     return rows, comparable, incomparable, 0
 
 

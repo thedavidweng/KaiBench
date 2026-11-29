@@ -860,7 +860,7 @@ void BenchmarkRunner::execute_run(RunConfig config,
     } else if (config.suite == "full") {
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
     } else if (config.suite == "host_profile") {
-        rep.build_info.workload_catalog_version = "host-profile-v1";
+        rep.build_info.workload_catalog_version = "host-profile-v2";
     }
     rep.probes = initial_probes;
 
@@ -991,12 +991,25 @@ void run_host_profile_scan(const RunConfig& config,
                                               ? hooks.collect_post_init_host_observation()
                                               : platform::observation_from_probes(initial_probes);
     if (hooks.memory_query) {
-        post_init.snapshot.address_space =
-            platform::walk_address_space(hooks.memory_query, hooks.address_space_walk);
+        const platform::AddressSpaceMeasurement measured =
+            platform::measure_address_space(hooks.memory_query, hooks.address_space_walk);
+        post_init.snapshot.address_space = measured.process;
+        if (hooks.address_space_walk.stack.present) {
+            post_init.snapshot.stack = measured.stack;
+        }
+        if (hooks.address_space_walk.alias.present) {
+            post_init.snapshot.alias = measured.alias;
+        }
+        if (hooks.address_space_walk.heap.present) {
+            post_init.snapshot.heap = measured.heap;
+        }
+        if (hooks.address_space_walk.aslr.present) {
+            post_init.snapshot.aslr = measured.aslr;
+        }
     }
 
     platform::HostProfile profile{};
-    profile.profile_version = "1";
+    profile.profile_version = "2";
     profile.console_generation = platform::is_known_console_generation(hooks.console_generation)
                                      ? hooks.console_generation
                                      : "unknown";
@@ -1021,19 +1034,41 @@ void run_host_profile_scan(const RunConfig& config,
          "BUILD_TARGET",
          "console_generation is the KaiBench build target or an explicit label, not a Program ID inference and not a measured hardware limit.",
          "console_generation"});
+    profile.service_observations.push_back(
+        {"host_profile",
+         "PROCESS_BUDGET",
+         "physical_memory_bytes is the process memory budget from InfoType_TotalMemorySize, not installed RAM.",
+         "physical_memory_bytes"});
+    profile.service_observations.push_back(
+        {"runtime",
+         "NOT_TESTED",
+         "EGL/OpenGL ES is not linked. JIT was not probed with an executable mapping. Hardware video decode was not probed.",
+         "graphics"});
     profile.startup = std::move(startup.snapshot);
     profile.post_init = std::move(post_init.snapshot);
+    platform::apply_profile_context(profile, initial_probes, rep.build_info.app_version, post_init);
     if (config.host_allocation_bytes.has_value()) {
-        profile.allocation_capability =
-            hooks.allocation_attempt
-                ? hooks.allocation_attempt(*config.host_allocation_bytes, config.host_allocation_alignment)
-                : platform::host_anonymous_mapping_attempt(*config.host_allocation_bytes,
-                                                           config.host_allocation_alignment);
+        platform::AllocationProbeConfig probe{};
+        probe.cap_bytes = *config.host_allocation_bytes;
+        probe.alignment_bytes = config.host_allocation_alignment;
+        if (hooks.allocation_remaining_bytes.has_value()) {
+            probe.remaining_budget_bytes = hooks.allocation_remaining_bytes;
+        } else if (profile.post_init.physical_memory_remaining_bytes.ok()) {
+            probe.remaining_budget_bytes = *profile.post_init.physical_memory_remaining_bytes.value;
+        }
+        probe.steps = hooks.allocation_steps;
+        probe.allocate = hooks.allocation_allocate;
+        probe.release = hooks.allocation_release;
+        probe.verify = hooks.allocation_verify;
+        probe.cancelled = [&cancel_flag]() {
+            return cancel_flag.load(std::memory_order_acquire);
+        };
+        profile.allocation_capability = platform::run_bounded_allocation_probe(probe);
         profile.service_observations.push_back(
             {"allocation",
              "ATTEMPTED",
-             "Opt-in allocation attempt ran and released its block. This is not svcMapPhysicalMemory and not an application compatibility result.",
-             hooks.allocation_attempt ? "allocation_attempt" : "mmap"});
+             "Opt-in ladder allocates, touches pages, checks the readback, and releases each size. It does not verify JIT, executable mapping, GPU allocation, or svcMapPhysicalMemory.",
+             "allocation_ladder"});
     } else {
         profile.allocation_capability = platform::allocation_not_tested();
         profile.service_observations.push_back(

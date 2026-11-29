@@ -1,10 +1,13 @@
 #include "report/comparison.hpp"
 
 #include "i18n/strings.hpp"
+#include "platform/host_profile.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
+#include <string_view>
 #include <utility>
 
 namespace kaibench::report {
@@ -365,6 +368,81 @@ void push_host_item(ReportComparison& cmp, SubtestComparison item) {
     cmp.items.push_back(std::move(item));
 }
 
+bool known_capability_status(std::string_view status) noexcept {
+    return status == "ok" || status == "not_tested" || status == "unsupported" ||
+           status == "unavailable" || status == "failed" || status == "cancelled" ||
+           status == "integrity_failed";
+}
+
+bool absent_probe(const ProbeValue<std::uint64_t>& probe) noexcept {
+    return probe.source.empty() && !probe.ok();
+}
+
+bool absent_probe(const ProbeValue<std::uint32_t>& probe) noexcept {
+    return probe.source.empty() && !probe.ok();
+}
+
+std::optional<std::uint64_t> remaining_budget(const HostSnapshot& snap) {
+    if (snap.physical_memory_remaining_bytes.ok()) {
+        return *snap.physical_memory_remaining_bytes.value;
+    }
+    if (!absent_probe(snap.physical_memory_remaining_bytes) ||
+        !snap.physical_memory_bytes.ok() || !snap.physical_memory_used_bytes.ok()) {
+        return std::nullopt;
+    }
+    const std::uint64_t total = *snap.physical_memory_bytes.value;
+    const std::uint64_t used = *snap.physical_memory_used_bytes.value;
+    if (used > total) {
+        return std::nullopt;
+    }
+    return total - used;
+}
+
+std::optional<std::uint64_t> observed_core_count(const HostSnapshot& snap) {
+    if (snap.core_count.ok()) {
+        return *snap.core_count.value;
+    }
+    if (!absent_probe(snap.core_count) || !snap.core_mask.ok()) {
+        return std::nullopt;
+    }
+    return popcount64(*snap.core_mask.value);
+}
+
+std::optional<std::uint64_t> complete_space_value(const HostAddressSpace& space,
+                                                 const std::optional<std::uint64_t>& value) {
+    if (space.status != ProbeStatus::Ok || !space.probe_complete) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::uint64_t> complete_region_value(const HostVirtualRegion& region,
+                                                  const std::optional<std::uint64_t>& value) {
+    if (region.status != ProbeStatus::Ok || !region.probe_complete) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::uint64_t> tested_allocation_bytes(const HostProfile& profile) {
+    if (!profile.allocation_capability.has_value() ||
+        profile.allocation_capability->status != AllocationCapabilityStatus::Ok) {
+        return std::nullopt;
+    }
+    const HostAllocationCapability& cap = *profile.allocation_capability;
+    if (cap.largest_verified_bytes.has_value()) {
+        return *cap.largest_verified_bytes;
+    }
+    return cap.mapped_bytes;
+}
+
+std::string allocation_status_text(const HostProfile& profile) {
+    if (!profile.allocation_capability.has_value()) {
+        return "not_tested";
+    }
+    return allocation_capability_status_id(profile.allocation_capability->status);
+}
+
 void append_host_profile_items(const BenchmarkReport& report_a,
                                const BenchmarkReport& report_b,
                                ReportComparison& cmp) {
@@ -409,12 +487,36 @@ void append_host_profile_items(const BenchmarkReport& report_a,
         }
         push_host_item(cmp, std::move(item));
     };
+    auto add_status = [&](const char* test_id, const char* name, const std::string& status_a,
+                          const std::string& status_b, bool require_ok) {
+        const bool known = require_ok ? (status_a == "ok" && status_b == "ok")
+                                      : (known_capability_status(status_a) &&
+                                         known_capability_status(status_b));
+        add_identity(test_id, name, status_a, status_b, known);
+    };
+
     add_identity("host_profile.program_id", "Program ID",
                  profile_a.program_id.value_or("unknown"),
                  profile_b.program_id.value_or("unknown"),
                  profile_a.program_id.has_value() && profile_b.program_id.has_value());
     add_identity("host_profile.title_name", "Title", profile_a.title_name, profile_b.title_name,
                  profile_a.title_identity_status == "ok" && profile_b.title_identity_status == "ok");
+    add_status("host_profile.application_version", "Application version",
+               profile_a.application_version_status, profile_b.application_version_status, true);
+    add_status("host_profile.launch_context", "Launch context", profile_a.launch_context_status,
+               profile_b.launch_context_status, true);
+    add_status("host_profile.hos_version", "HOS version", profile_a.hos_version_status,
+               profile_b.hos_version_status, true);
+    add_status("host_profile.hen_identity", "HEN identity", profile_a.hen_identity_status,
+               profile_b.hen_identity_status, true);
+    add_status("host_profile.loader_identity", "Loader identity", profile_a.loader_identity_status,
+               profile_b.loader_identity_status, true);
+    add_status("host_profile.kaibench_build", "KaiBench build", profile_a.kaibench_build_status,
+               profile_b.kaibench_build_status, true);
+    add_status("host_profile.donor_modules", "Donor modules", profile_a.donor_modules_status,
+               profile_b.donor_modules_status, false);
+    add_status("host_profile.bootstrap_entrypoint", "Bootstrap entrypoint",
+               profile_a.bootstrap_entrypoint_status, profile_b.bootstrap_entrypoint_status, false);
 
     SubtestComparison generation{};
     generation.test_id = "host_profile.generation";
@@ -431,18 +533,15 @@ void append_host_profile_items(const BenchmarkReport& report_a,
     push_host_item(cmp, std::move(generation));
 
     auto add_measure = [&](const char* test_id, const char* name, const char* unit,
-                           const std::optional<std::uint64_t>& value_a,
-                           const std::optional<std::uint64_t>& value_b) {
+                           const std::optional<std::int64_t>& value_a,
+                           const std::optional<std::int64_t>& value_b) {
         SubtestComparison item{};
         item.test_id = test_id;
         item.display_name = name;
         item.suite = "host_profile";
         item.unit = unit;
         item.direction = MetricDirection::HigherIsBetter;
-        if (!same_generation) {
-            item.status = ComparisonStatus::Incomparable;
-            item.mismatch_reasons.push_back(generation_reason);
-        } else if (!value_a.has_value() || !value_b.has_value()) {
+        if (!value_a.has_value() || !value_b.has_value()) {
             item.status = ComparisonStatus::Incomparable;
             item.mismatch_reasons.push_back("unknown probe");
         } else {
@@ -450,36 +549,143 @@ void append_host_profile_items(const BenchmarkReport& report_a,
             item.value_a = static_cast<double>(*value_a);
             item.value_b = static_cast<double>(*value_b);
             item.signed_delta = *item.value_a - *item.value_b;
-            if (*value_a > 0ULL && *value_b > 0ULL) {
+            if (*value_a > 0 && *value_b > 0) {
                 item.b_normalized_ratio = *item.value_a / *item.value_b;
             }
             item.summary_line = std::to_string(*value_a) + " vs " + std::to_string(*value_b) + " " + unit;
         }
         push_host_item(cmp, std::move(item));
     };
-
-    const auto space_value = [](const HostAddressSpace& space, const std::optional<std::uint64_t>& value) {
-        if (space.status != ProbeStatus::Ok) {
-            return std::optional<std::uint64_t>{};
+    auto add_u64 = [&](const char* test_id, const char* name, const char* unit,
+                       const std::optional<std::uint64_t>& value_a,
+                       const std::optional<std::uint64_t>& value_b) {
+        std::optional<std::int64_t> left{};
+        std::optional<std::int64_t> right{};
+        constexpr auto kMax = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+        if (value_a.has_value() && *value_a <= kMax) {
+            left = static_cast<std::int64_t>(*value_a);
         }
-        return value;
+        if (value_b.has_value() && *value_b <= kMax) {
+            right = static_cast<std::int64_t>(*value_b);
+        }
+        add_measure(test_id, name, unit, left, right);
     };
-    add_measure("host_profile.physical_total", "Physical memory", "bytes",
-                ok_probe_u64(profile_a.post_init.physical_memory_bytes),
-                ok_probe_u64(profile_b.post_init.physical_memory_bytes));
-    add_measure("host_profile.largest_unmapped", "Largest unmapped", "bytes",
-                space_value(profile_a.post_init.address_space,
-                            profile_a.post_init.address_space.largest_contiguous_unmapped_bytes),
-                space_value(profile_b.post_init.address_space,
-                            profile_b.post_init.address_space.largest_contiguous_unmapped_bytes));
-    add_measure("host_profile.aligned_free", "Aligned free", "bytes",
-                space_value(profile_a.post_init.address_space,
-                            profile_a.post_init.address_space.aligned_free_span_bytes),
-                space_value(profile_b.post_init.address_space,
-                            profile_b.post_init.address_space.aligned_free_span_bytes));
-    add_measure("host_profile.free_threads", "Free threads", "count",
-                ok_probe_u32(profile_a.post_init.available_thread_count),
-                ok_probe_u32(profile_b.post_init.available_thread_count));
+
+    const HostSnapshot& post_a = profile_a.post_init;
+    const HostSnapshot& post_b = profile_b.post_init;
+    add_u64("host_profile.physical_total", "Process memory budget", "bytes",
+            ok_probe_u64(post_a.physical_memory_bytes), ok_probe_u64(post_b.physical_memory_bytes));
+    add_u64("host_profile.physical_used", "Process memory used", "bytes",
+            ok_probe_u64(post_a.physical_memory_used_bytes), ok_probe_u64(post_b.physical_memory_used_bytes));
+    add_u64("host_profile.physical_remaining", "Process memory remaining", "bytes",
+            remaining_budget(post_a), remaining_budget(post_b));
+    add_u64("host_profile.non_system_total", "Non-system memory budget", "bytes",
+            ok_probe_u64(post_a.non_system_memory_bytes), ok_probe_u64(post_b.non_system_memory_bytes));
+    add_u64("host_profile.non_system_used", "Non-system memory used", "bytes",
+            ok_probe_u64(post_a.non_system_memory_used_bytes),
+            ok_probe_u64(post_b.non_system_memory_used_bytes));
+    add_u64("host_profile.heap_override", "Heap override", "bytes",
+            ok_probe_u64(post_a.heap_override_bytes), ok_probe_u64(post_b.heap_override_bytes));
+    add_u64("host_profile.allocator_total", "Allocator committed", "bytes",
+            ok_probe_u64(post_a.allocator_total_bytes), ok_probe_u64(post_b.allocator_total_bytes));
+    add_u64("host_profile.allocator_free", "Allocator free", "bytes",
+            ok_probe_u64(post_a.allocator_free_bytes), ok_probe_u64(post_b.allocator_free_bytes));
+    add_u64("host_profile.kaibench_footprint", "KaiBench footprint", "bytes",
+            ok_probe_u64(profile_a.kaibench_footprint_bytes), ok_probe_u64(profile_b.kaibench_footprint_bytes));
+    add_u64("host_profile.core_count", "CPU core count", "count", observed_core_count(post_a),
+            observed_core_count(post_b));
+    std::optional<std::int64_t> preferred_a{};
+    std::optional<std::int64_t> preferred_b{};
+    if (post_a.preferred_core.ok()) {
+        preferred_a = *post_a.preferred_core.value;
+    }
+    if (post_b.preferred_core.ok()) {
+        preferred_b = *post_b.preferred_core.value;
+    }
+    add_measure("host_profile.preferred_core", "Preferred core", "core_id", preferred_a, preferred_b);
+    add_u64("host_profile.core_mask", "CPU core mask", "bitmask", ok_probe_u64(post_a.core_mask),
+            ok_probe_u64(post_b.core_mask));
+    add_u64("host_profile.affinity_mask", "Thread affinity mask", "bitmask",
+            ok_probe_u64(post_a.affinity_mask), ok_probe_u64(post_b.affinity_mask));
+    add_u64("host_profile.priority_mask", "Priority mask", "bitmask", ok_probe_u64(post_a.priority_mask),
+            ok_probe_u64(post_b.priority_mask));
+    add_u64("host_profile.free_threads", "Free threads", "count",
+            ok_probe_u32(post_a.available_thread_count), ok_probe_u32(post_b.available_thread_count));
+    add_u64("host_profile.kernel_resource_limit", "Kernel system resource limit", "bytes",
+            ok_probe_u64(post_a.kernel_resource_limit), ok_probe_u64(post_b.kernel_resource_limit));
+    add_u64("host_profile.kernel_resource_used", "Kernel system resource used", "bytes",
+            ok_probe_u64(post_a.kernel_resource_used), ok_probe_u64(post_b.kernel_resource_used));
+
+    const auto add_limit = [&](const char* limit_id, const char* current_id, const char* limit_name,
+                               const char* current_name, const HostKernelLimit& left,
+                               const HostKernelLimit& right) {
+        add_u64(limit_id, limit_name, "count", ok_probe_u64(left.limit), ok_probe_u64(right.limit));
+        add_u64(current_id, current_name, "count", ok_probe_u64(left.current), ok_probe_u64(right.current));
+    };
+    add_limit("host_profile.thread_limit", "host_profile.thread_current", "Thread limit", "Thread current",
+              post_a.thread_limit, post_b.thread_limit);
+    add_limit("host_profile.event_limit", "host_profile.event_current", "Event limit", "Event current",
+              post_a.event_limit, post_b.event_limit);
+    add_limit("host_profile.transfer_memory_limit", "host_profile.transfer_memory_current",
+              "Transfer memory limit", "Transfer memory current", post_a.transfer_memory_limit,
+              post_b.transfer_memory_limit);
+    add_limit("host_profile.session_limit", "host_profile.session_current", "Session limit", "Session current",
+              post_a.session_limit, post_b.session_limit);
+    add_limit("host_profile.memory_limit", "host_profile.memory_current", "Memory limit", "Memory current",
+              post_a.memory_limit, post_b.memory_limit);
+
+    add_u64("host_profile.process_total", "Process address space", "bytes",
+            complete_space_value(post_a.address_space, post_a.address_space.total_bytes),
+            complete_space_value(post_b.address_space, post_b.address_space.total_bytes));
+    add_u64("host_profile.process_mapped", "Process mapped", "bytes",
+            complete_space_value(post_a.address_space, post_a.address_space.mapped_bytes),
+            complete_space_value(post_b.address_space, post_b.address_space.mapped_bytes));
+    add_u64("host_profile.process_unmapped", "Process unmapped", "bytes",
+            complete_space_value(post_a.address_space, post_a.address_space.unmapped_bytes),
+            complete_space_value(post_b.address_space, post_b.address_space.unmapped_bytes));
+    add_u64("host_profile.largest_unmapped", "Largest unmapped", "bytes",
+            complete_space_value(post_a.address_space, post_a.address_space.largest_contiguous_unmapped_bytes),
+            complete_space_value(post_b.address_space, post_b.address_space.largest_contiguous_unmapped_bytes));
+    add_u64("host_profile.aligned_free", "Aligned free", "bytes",
+            complete_space_value(post_a.address_space, post_a.address_space.aligned_free_span_bytes),
+            complete_space_value(post_b.address_space, post_b.address_space.aligned_free_span_bytes));
+
+    const auto add_region = [&](const char* prefix, const char* label, const HostVirtualRegion& left,
+                                const HostVirtualRegion& right) {
+        const std::string size_id = std::string("host_profile.") + prefix + "_size";
+        const std::string mapped_id = std::string("host_profile.") + prefix + "_mapped";
+        const std::string unmapped_id = std::string("host_profile.") + prefix + "_unmapped";
+        const std::string largest_id = std::string("host_profile.") + prefix + "_largest";
+        const std::string aligned_id = std::string("host_profile.") + prefix + "_aligned";
+        add_u64(size_id.c_str(), (std::string(label) + " size").c_str(), "bytes", left.size, right.size);
+        add_u64(mapped_id.c_str(), (std::string(label) + " mapped").c_str(), "bytes",
+                complete_region_value(left, left.mapped_bytes), complete_region_value(right, right.mapped_bytes));
+        add_u64(unmapped_id.c_str(), (std::string(label) + " unmapped").c_str(), "bytes",
+                complete_region_value(left, left.unmapped_bytes),
+                complete_region_value(right, right.unmapped_bytes));
+        add_u64(largest_id.c_str(), (std::string(label) + " largest unmapped").c_str(), "bytes",
+                complete_region_value(left, left.largest_contiguous_unmapped_bytes),
+                complete_region_value(right, right.largest_contiguous_unmapped_bytes));
+        add_u64(aligned_id.c_str(), (std::string(label) + " aligned free").c_str(), "bytes",
+                complete_region_value(left, left.aligned_free_span_bytes),
+                complete_region_value(right, right.aligned_free_span_bytes));
+    };
+    add_region("stack", "Stack region", post_a.stack, post_b.stack);
+    add_region("alias", "Alias region", post_a.alias, post_b.alias);
+    add_region("heap", "Heap region", post_a.heap, post_b.heap);
+    add_region("aslr", "ASLR region", post_a.aslr, post_b.aslr);
+
+    add_u64("host_profile.largest_tested_allocation", "Largest tested allocation", "bytes",
+            tested_allocation_bytes(profile_a), tested_allocation_bytes(profile_b));
+    add_status("host_profile.allocation_status", "Allocation test", allocation_status_text(profile_a),
+               allocation_status_text(profile_b), false);
+    add_status("host_profile.vulkan", "Vulkan", profile_a.graphics.vulkan_status,
+               profile_b.graphics.vulkan_status, false);
+    add_status("host_profile.egl_gles", "EGL/OpenGL ES", profile_a.graphics.egl_gles_status,
+               profile_b.graphics.egl_gles_status, false);
+    add_status("host_profile.jit", "JIT", profile_a.graphics.jit_status, profile_b.graphics.jit_status, false);
+    add_status("host_profile.video_decoder", "Hardware video decoder",
+               profile_a.graphics.video_decoder_status, profile_b.graphics.video_decoder_status, false);
 }
 
 std::string join_reasons(const std::vector<std::string>& reasons) {

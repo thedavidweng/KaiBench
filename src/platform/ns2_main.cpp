@@ -175,7 +175,9 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
-    // svc-only. Captured before pad, language, fonts, and the Vulkan probe.
+    // libnx/libounce crt0, the loader heap, and env are already live before main().
+    // This snapshot is svc-only: before pad, language, fonts, Vulkan, and framebuffer work.
+    // It is KaiBench's own startup, not another title's launch environment.
     const kaibench::platform::HostObservation startup_host_observation =
         kaibench::platform::collect_device_host_observation(false);
 
@@ -418,7 +420,6 @@ int main(int argc, char* argv[]) {
             };
             hooks.host_profile_device_process = true;
             hooks.console_generation = "ns2";
-            hooks.allocation_attempt = kaibench::platform::device_allocation_attempt;
             hooks.refresh_probes = [&gpu_caps, &fb_width, &fb_height]() {
                 return refresh_probes(gpu_caps, fb_width, fb_height);
             };
@@ -437,8 +438,8 @@ int main(int argc, char* argv[]) {
             cfg.profile = profile;
             cfg.suite = suite;
             if (suite == "host_profile" && host_map_test) {
-                cfg.host_allocation_bytes = kaibench::platform::kHostProfileMapTestBytes;
-                cfg.host_allocation_alignment = kaibench::platform::kHostProfileMapTestAlignment;
+                cfg.host_allocation_bytes = kaibench::platform::kHostAllocationDefaultCapBytes;
+                cfg.host_allocation_alignment = kaibench::platform::kHostAllocationDefaultAlignment;
             }
             app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();

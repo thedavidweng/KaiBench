@@ -75,6 +75,13 @@ struct PlatformHooks {
     std::string console_generation{"unknown"};
     std::function<platform::HostAllocationCapability(std::uint64_t bytes, std::uint64_t alignment)>
         allocation_attempt{};
+    /// Opt-in ladder seams. Empty callbacks use aligned_alloc, page touch, and free.
+    std::function<platform::AllocationBlock(std::uint64_t bytes, std::uint64_t alignment)>
+        allocation_allocate{};
+    std::function<void(void* ptr, std::uint64_t bytes)> allocation_release{};
+    std::function<platform::PageCheck(void* ptr, std::uint64_t bytes)> allocation_verify{};
+    std::optional<std::uint64_t> allocation_remaining_bytes{};
+    std::vector<std::uint64_t> allocation_steps{};
     platform::MemoryQueryFn memory_query{};
     platform::AddressSpaceWalkConfig address_space_walk{};
 };
@@ -85,9 +92,10 @@ struct RunConfig {
     std::string report_dir{};
     std::string run_id_override{};
     bool persist_to_disk{true};
-    /// Set only for an explicit opt-in. The read-only scan leaves this empty.
+    /// Set only for an explicit opt-in. This is the ladder ceiling, not one allocation.
+    /// The read-only scan leaves it empty.
     std::optional<std::uint64_t> host_allocation_bytes{};
-    std::uint64_t host_allocation_alignment{platform::kHostProfileMapTestAlignment};
+    std::uint64_t host_allocation_alignment{platform::kHostAllocationDefaultAlignment};
 };
 
 /// Returns default live PlatformHooks for the active target (NS2 SVCs/armGetSystemTick vs host steady_clock).

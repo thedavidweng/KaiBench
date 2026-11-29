@@ -58,7 +58,12 @@ jobs:
           cmake --build build-host-san
           UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-host-san --output-on-failure
 
+      - name: Install Draft 2020-12 JSON Schema validator
+        run: python3 -m pip install --disable-pip-version-check 'jsonschema==4.23.0'
+
       - name: Validate JSON v1 fixtures, SPIR-V digests, provenance, and visual artifacts
+        env:
+          KAIBENCH_REQUIRE_JSONSCHEMA: "1"
         run: python3 scripts/verify-ci.py
 
   nro-build:

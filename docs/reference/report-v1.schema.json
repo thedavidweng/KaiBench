@@ -1170,18 +1170,27 @@
       }
     },
     "HostVirtualRegion": {
+      "description": "One kernel region after clipping the process memory map to its bounds. Measurements are virtual address space, not physical capacity and not mapping permission. probe_complete is false when the bounds or the walk did not cover the region.",
       "type": "object",
       "additionalProperties": false,
       "required": ["base", "size", "status", "raw_result"],
       "properties": {
         "base": { "type": ["integer", "null"], "minimum": 0 },
         "size": { "type": ["integer", "null"], "minimum": 0 },
+        "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_contiguous_unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "aligned_free_span_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_span_count": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_bytes": { "type": "integer", "minimum": 1 },
+        "margin_bytes": { "type": "integer", "minimum": 0 },
+        "probe_complete": { "type": "boolean" },
         "status": { "$ref": "#/$defs/ProbeStatus" },
         "raw_result": { "type": "integer", "minimum": 0 }
       }
     },
     "HostAddressSpace": {
-      "description": "Read-only svcQueryMemory traversal. largest_contiguous_unmapped_bytes is virtual capacity, not a mapping that succeeded.",
+      "description": "One bounded svcQueryMemory traversal of the process address space. largest_contiguous_unmapped_bytes is virtual capacity, not a mapping that succeeded. A truncated or failed walk sets probe_complete false and must not be read as a complete measurement.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1201,14 +1210,26 @@
         "unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "largest_contiguous_unmapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "aligned_free_span_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "unmapped_span_count": { "type": ["integer", "null"], "minimum": 0 },
         "alignment_bytes": { "type": "integer", "minimum": 1 },
         "margin_bytes": { "type": "integer", "minimum": 0 },
+        "probe_complete": { "type": "boolean" },
         "status": { "$ref": "#/$defs/ProbeStatus" },
         "raw_result": { "type": "integer", "minimum": 0 }
       }
     },
+    "HostKernelLimit": {
+      "description": "Limit and current value of one LimitableResource. Unsupported when the resource-limit syscall is not hinted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit", "current"],
+      "properties": {
+        "limit": { "$ref": "#/$defs/ProbeUint64" },
+        "current": { "$ref": "#/$defs/ProbeUint64" }
+      }
+    },
     "HostSnapshot": {
-      "description": "One guarded observation point. physical_memory, allocator, address_space, and allocation_capability are separate capacities.",
+      "description": "One guarded observation point. physical_memory_bytes is the process memory budget from InfoType_TotalMemorySize, not installed RAM. Allocator, address space, kernel limits, and the allocation test are separate observations.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1224,6 +1245,11 @@
       "properties": {
         "physical_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
         "physical_memory_used_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "physical_memory_remaining_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "non_system_memory_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "non_system_memory_used_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "heap_override_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "allocator_total_bytes": { "$ref": "#/$defs/ProbeUint64" },
         "allocator_free_bytes": { "$ref": "#/$defs/ProbeUint64" },
         "allocator_largest_free_block_bytes": { "$ref": "#/$defs/ProbeUint64" },
         "stack": { "$ref": "#/$defs/HostVirtualRegion" },
@@ -1235,11 +1261,19 @@
         "kernel_resource_used": { "$ref": "#/$defs/ProbeUint64" },
         "available_thread_count": { "$ref": "#/$defs/ProbeUint32" },
         "core_mask": { "$ref": "#/$defs/ProbeUint64" },
-        "priority_mask": { "$ref": "#/$defs/ProbeUint64" }
+        "core_count": { "$ref": "#/$defs/ProbeUint32" },
+        "preferred_core": { "$ref": "#/$defs/ProbeInt32" },
+        "affinity_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "priority_mask": { "$ref": "#/$defs/ProbeUint64" },
+        "thread_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "event_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "transfer_memory_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "session_limit": { "$ref": "#/$defs/HostKernelLimit" },
+        "memory_limit": { "$ref": "#/$defs/HostKernelLimit" }
       }
     },
     "HostAllocationCapability": {
-      "description": "Opt-in bounded mapping attempt. Separated from the read-only scan. not_tested means the scan did not call the mapping API.",
+      "description": "Opt-in bounded allocation ladder. Separated from the read-only scan. not_tested means the scan did not allocate. mapped_bytes and largest_verified_bytes are the largest size that was allocated, touched, checked, and released, not the maximum the host could allocate.",
       "type": "object",
       "additionalProperties": false,
       "required": ["tested", "status", "requested_bytes", "mapped_bytes", "raw_result"],
@@ -1247,12 +1281,48 @@
         "tested": { "type": "boolean" },
         "status": {
           "type": "string",
-          "enum": ["not_tested", "ok", "failed", "unavailable"]
+          "enum": ["not_tested", "ok", "failed", "unavailable", "cancelled", "integrity_failed"]
         },
         "requested_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
-        "raw_result": { "type": "integer", "minimum": 0 }
+        "largest_verified_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "safety_reserve_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "preflight_ceiling_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_bytes": { "type": "integer", "minimum": 0 },
+        "raw_result": { "type": "integer", "minimum": 0 },
+        "stop_reason": { "type": "string" },
+        "detail": { "type": "string" }
       }
+    },
+    "HostGraphicsObservation": {
+      "description": "Read-only graphics and runtime capability notes. EGL, JIT, and hardware video decode stay unsupported or not_tested unless a pinned SDK probe already ran.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vulkan_status", "egl_gles_status", "jit_status", "video_decoder_status"],
+      "properties": {
+        "vulkan_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "device_name": { "type": "string" },
+        "driver_name": { "type": "string" },
+        "driver_info": { "type": "string" },
+        "queue_family_count": { "type": ["integer", "null"], "minimum": 0 },
+        "api_version": { "type": ["integer", "null"], "minimum": 0 },
+        "extension_count": { "type": ["integer", "null"], "minimum": 0 },
+        "device_local_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "device_local_budget_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "memory_budget_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "features": { "type": "string" },
+        "egl_gles_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "jit_status": { "$ref": "#/$defs/HostCapabilityStatus" },
+        "video_decoder_status": { "$ref": "#/$defs/HostCapabilityStatus" }
+      }
+    },
+    "HostCapabilityStatus": {
+      "type": "string",
+      "enum": ["ok", "not_tested", "unsupported", "unavailable", "failed", "cancelled", "integrity_failed", "unknown"]
+    },
+    "HostIdentityStatus": {
+      "type": "string",
+      "enum": ["ok", "unknown", "unavailable", "unsupported", "not_tested", "failed"]
     },
     "HostProfile": {
       "type": "object",
@@ -1268,7 +1338,7 @@
         "post_init"
       ],
       "properties": {
-        "profile_version": { "const": "1" },
+        "profile_version": { "enum": ["1", "2"] },
         "program_id": {
           "type": ["string", "null"],
           "pattern": "^0x[0-9A-Fa-f]{16}$"
@@ -1278,6 +1348,20 @@
           "type": "string",
           "enum": ["ok", "unknown", "unavailable"]
         },
+        "application_version": { "type": "string" },
+        "application_version_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "launch_context": { "type": "string" },
+        "launch_context_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "hos_version": { "type": "string" },
+        "hos_version_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "hen_identity": { "type": "string" },
+        "hen_identity_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "loader_identity": { "type": "string" },
+        "loader_identity_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "kaibench_build_version": { "type": "string" },
+        "kaibench_build_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "donor_modules_status": { "$ref": "#/$defs/HostIdentityStatus" },
+        "bootstrap_entrypoint_status": { "$ref": "#/$defs/HostIdentityStatus" },
         "console_generation": {
           "description": "KaiBench build target or an explicitly recorded label. Never inferred from Program ID. unknown is not evidence of a console generation.",
           "type": "string",
@@ -1286,6 +1370,12 @@
         "is_real_hardware": { "type": "boolean" },
         "startup": { "$ref": "#/$defs/HostSnapshot" },
         "post_init": { "$ref": "#/$defs/HostSnapshot" },
+        "kaibench_footprint_bytes": { "$ref": "#/$defs/ProbeUint64" },
+        "later_snapshots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/HostSnapshot" }
+        },
+        "graphics": { "$ref": "#/$defs/HostGraphicsObservation" },
         "syscall_observations": {
           "type": "array",
           "items": { "$ref": "#/$defs/StructuredError" }

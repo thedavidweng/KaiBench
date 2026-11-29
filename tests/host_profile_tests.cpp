@@ -7,7 +7,10 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -37,7 +40,32 @@ PlatformHooks base_hooks() {
     PlatformHooks hooks = default_platform_hooks();
     hooks.now_ns = []() { return 1000ULL; };
     hooks.console_generation = "ns2";
+    hooks.address_space_walk.space_limit = 8ULL * 1024ULL * 1024ULL;
     return hooks;
+}
+
+constexpr std::uint64_t kMiB = 1024ULL * 1024ULL;
+
+MemoryQueryFn spans_covering(std::uint64_t limit, const std::vector<MemoryQuerySpan>& pieces) {
+    return [limit, pieces](std::uint64_t address) {
+        MemoryQuerySpan span{};
+        span.ok = true;
+        if (address >= limit) {
+            span.size = 0ULL;
+            return span;
+        }
+        for (const MemoryQuerySpan& piece : pieces) {
+            if (address >= piece.address && address < piece.address + piece.size) {
+                span = piece;
+                span.ok = true;
+                span.address = address;
+                span.size = (piece.address + piece.size) - address;
+                return span;
+            }
+        }
+        span.size = 0ULL;
+        return span;
+    };
 }
 
 BenchmarkReport run_scan(const SystemProbeSnapshot& snap, PlatformHooks hooks, RunConfig cfg) {
@@ -115,7 +143,29 @@ KB_TEST(address_space_walk_keeps_virtual_capacity_separate_from_mapping) {
         },
         cfg);
     KB_EXPECT_EQ(margined.status, ProbeStatus::Ok);
-    KB_EXPECT_EQ(*margined.aligned_free_span_bytes, 1ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_TRUE(margined.probe_complete);
+    KB_EXPECT_EQ(*margined.aligned_free_span_bytes, 0ULL);
+
+    AddressSpaceWalkConfig both_ends{};
+    both_ends.alignment_bytes = 2ULL * kMiB;
+    both_ends.margin_bytes = 1ULL * kMiB;
+    both_ends.space_limit = 8ULL * kMiB;
+    const HostAddressSpace positive = walk_address_space(
+        [](std::uint64_t address) {
+            MemoryQuerySpan span{};
+            span.ok = true;
+            if (address != 0ULL) {
+                span.size = 0ULL;
+                return span;
+            }
+            span.address = 0ULL;
+            span.size = 8ULL * kMiB;
+            span.type = 0U;
+            return span;
+        },
+        both_ends);
+    KB_EXPECT_EQ(positive.status, ProbeStatus::Ok);
+    KB_EXPECT_EQ(*positive.aligned_free_span_bytes, 4ULL * kMiB);
 
     const HostAddressSpace gap = walk_address_space([](std::uint64_t address) {
         MemoryQuerySpan span{};
@@ -144,8 +194,9 @@ KB_TEST(address_space_walk_keeps_virtual_capacity_separate_from_mapping) {
         span.size = 0ULL;
         return span;
     });
-    KB_EXPECT_EQ(empty.status, ProbeStatus::Ok);
-    KB_EXPECT_EQ(*empty.total_bytes, 0ULL);
+    KB_EXPECT_EQ(empty.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(empty.probe_complete);
+    KB_EXPECT_FALSE(empty.total_bytes.has_value());
 
     AddressSpaceWalkConfig capped{};
     capped.max_spans = 1U;
@@ -160,8 +211,11 @@ KB_TEST(address_space_walk_keeps_virtual_capacity_separate_from_mapping) {
         },
         capped);
     KB_EXPECT_EQ(truncated.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(truncated.probe_complete);
     KB_EXPECT_EQ(*truncated.unmapped_bytes, 4096ULL);
 
+    AddressSpaceWalkConfig overlap_cfg{};
+    overlap_cfg.space_limit = 140ULL;
     const HostAddressSpace overlap = walk_address_space([](std::uint64_t address) {
         MemoryQuerySpan span{};
         span.ok = true;
@@ -178,13 +232,256 @@ KB_TEST(address_space_walk_keeps_virtual_capacity_separate_from_mapping) {
         }
         span.size = 0ULL;
         return span;
-    });
+    },
+                                                         overlap_cfg);
     KB_EXPECT_EQ(overlap.status, ProbeStatus::Ok);
+    KB_EXPECT_TRUE(overlap.probe_complete);
     KB_EXPECT_EQ(*overlap.mapped_bytes, 140ULL);
+
+    AddressSpaceWalkConfig zero_before_limit{};
+    zero_before_limit.space_limit = 1000ULL;
+    const HostAddressSpace zero_cut = walk_address_space(
+        [](std::uint64_t address) {
+            MemoryQuerySpan span{};
+            span.ok = true;
+            span.type = 1U;
+            if (address == 0ULL) {
+                span.address = 0ULL;
+                span.size = 100ULL;
+                return span;
+            }
+            span.size = 0ULL;
+            return span;
+        },
+        zero_before_limit);
+    KB_EXPECT_EQ(zero_cut.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(zero_cut.probe_complete);
+    KB_EXPECT_EQ(*zero_cut.mapped_bytes, 100ULL);
 
     const HostAddressSpace missing = walk_address_space(MemoryQueryFn{});
     KB_EXPECT_EQ(missing.status, ProbeStatus::Unavailable);
+    KB_EXPECT_FALSE(missing.probe_complete);
     KB_EXPECT_FALSE(missing.total_bytes.has_value());
+}
+
+KB_TEST(region_walk_clips_merges_aligns_and_keeps_failed_scans_incomplete) {
+    AddressSpaceWalkConfig outside_cfg{};
+    outside_cfg.alignment_bytes = 2ULL * kMiB;
+    outside_cfg.space_limit = 16ULL * kMiB;
+    outside_cfg.stack.present = true;
+    outside_cfg.stack.status = ProbeStatus::Ok;
+    outside_cfg.stack.base = 8ULL * kMiB;
+    outside_cfg.stack.size = 4ULL * kMiB;
+    // A mapped span separates the 8 MiB hole from the 2 MiB hole inside the
+    // stack region, so the process maximum stays outside the region.
+    MemoryQuerySpan outside{};
+    outside.address = 0ULL;
+    outside.size = 8ULL * kMiB;
+    outside.type = 0U;
+    MemoryQuerySpan mapped_in{};
+    mapped_in.address = 8ULL * kMiB;
+    mapped_in.size = 2ULL * kMiB;
+    mapped_in.type = 1U;
+    MemoryQuerySpan free_in{};
+    free_in.address = 10ULL * kMiB;
+    free_in.size = 2ULL * kMiB;
+    free_in.type = 0U;
+    MemoryQuerySpan tail{};
+    tail.address = 12ULL * kMiB;
+    tail.size = 4ULL * kMiB;
+    tail.type = 1U;
+    const AddressSpaceMeasurement outside_region = measure_address_space(
+        spans_covering(16ULL * kMiB, {outside, mapped_in, free_in, tail}), outside_cfg);
+    KB_EXPECT_EQ(outside_region.process.status, ProbeStatus::Ok);
+    KB_EXPECT_EQ(*outside_region.process.largest_contiguous_unmapped_bytes, 8ULL * kMiB);
+    KB_EXPECT_EQ(outside_region.stack.status, ProbeStatus::Ok);
+    KB_EXPECT_TRUE(outside_region.stack.probe_complete);
+    KB_EXPECT_EQ(*outside_region.stack.base, 8ULL * kMiB);
+    KB_EXPECT_EQ(*outside_region.stack.size, 4ULL * kMiB);
+    KB_EXPECT_EQ(*outside_region.stack.largest_contiguous_unmapped_bytes, 2ULL * kMiB);
+    KB_EXPECT_EQ(*outside_region.stack.mapped_bytes, 2ULL * kMiB);
+    KB_EXPECT_EQ(*outside_region.stack.unmapped_bytes, 2ULL * kMiB);
+
+    AddressSpaceWalkConfig partial_cfg{};
+    partial_cfg.alignment_bytes = 4096ULL;
+    partial_cfg.space_limit = 8ULL * kMiB;
+    partial_cfg.alias.present = true;
+    partial_cfg.alias.status = ProbeStatus::Ok;
+    partial_cfg.alias.base = 3ULL * kMiB;
+    partial_cfg.alias.size = 3ULL * kMiB;
+    MemoryQuerySpan before{};
+    before.address = 0ULL;
+    before.size = 2ULL * kMiB;
+    before.type = 1U;
+    MemoryQuerySpan middle{};
+    middle.address = 2ULL * kMiB;
+    middle.size = 3ULL * kMiB;
+    middle.type = 0U;
+    MemoryQuerySpan after{};
+    after.address = 5ULL * kMiB;
+    after.size = 3ULL * kMiB;
+    after.type = 1U;
+    const AddressSpaceMeasurement partial =
+        measure_address_space(spans_covering(8ULL * kMiB, {before, middle, after}), partial_cfg);
+    KB_EXPECT_EQ(partial.alias.status, ProbeStatus::Ok);
+    KB_EXPECT_EQ(*partial.alias.unmapped_bytes, 2ULL * kMiB);
+    KB_EXPECT_EQ(*partial.alias.largest_contiguous_unmapped_bytes, 2ULL * kMiB);
+
+    AddressSpaceWalkConfig adjacent_cfg{};
+    adjacent_cfg.alignment_bytes = 4096ULL;
+    adjacent_cfg.space_limit = 4ULL * kMiB;
+    adjacent_cfg.heap.present = true;
+    adjacent_cfg.heap.status = ProbeStatus::Ok;
+    adjacent_cfg.heap.base = 0ULL;
+    adjacent_cfg.heap.size = 4ULL * kMiB;
+    MemoryQuerySpan left{};
+    left.address = 0ULL;
+    left.size = 2ULL * kMiB;
+    left.type = 0U;
+    MemoryQuerySpan right{};
+    right.address = 2ULL * kMiB;
+    right.size = 2ULL * kMiB;
+    right.type = 0U;
+    const AddressSpaceMeasurement adjacent =
+        measure_address_space(spans_covering(4ULL * kMiB, {left, right}), adjacent_cfg);
+    KB_EXPECT_EQ(*adjacent.heap.largest_contiguous_unmapped_bytes, 4ULL * kMiB);
+    KB_EXPECT_EQ(*adjacent.heap.unmapped_span_count, 1U);
+    KB_EXPECT_EQ(*adjacent.process.unmapped_span_count, 1U);
+
+    AddressSpaceWalkConfig aligned_cfg{};
+    aligned_cfg.alignment_bytes = 2ULL * kMiB;
+    aligned_cfg.space_limit = 9ULL * kMiB;
+    aligned_cfg.aslr.present = true;
+    aligned_cfg.aslr.status = ProbeStatus::Ok;
+    aligned_cfg.aslr.base = 1ULL * kMiB;
+    aligned_cfg.aslr.size = 8ULL * kMiB;
+    MemoryQuerySpan whole{};
+    whole.address = 0ULL;
+    whole.size = 9ULL * kMiB;
+    whole.type = 0U;
+    const AddressSpaceMeasurement aligned =
+        measure_address_space(spans_covering(9ULL * kMiB, {whole}), aligned_cfg);
+    KB_EXPECT_EQ(*aligned.aslr.aligned_free_span_bytes, 6ULL * kMiB);
+    KB_EXPECT_EQ(*aligned.process.aligned_free_span_bytes, 8ULL * kMiB);
+
+    AddressSpaceWalkConfig overlap_cfg{};
+    overlap_cfg.alignment_bytes = 4096ULL;
+    overlap_cfg.space_limit = 12ULL * kMiB;
+    overlap_cfg.stack.present = true;
+    overlap_cfg.stack.status = ProbeStatus::Ok;
+    overlap_cfg.stack.base = 0ULL;
+    overlap_cfg.stack.size = 8ULL * kMiB;
+    overlap_cfg.alias.present = true;
+    overlap_cfg.alias.status = ProbeStatus::Ok;
+    overlap_cfg.alias.base = 4ULL * kMiB;
+    overlap_cfg.alias.size = 8ULL * kMiB;
+    MemoryQuerySpan all{};
+    all.address = 0ULL;
+    all.size = 12ULL * kMiB;
+    all.type = 0U;
+    const AddressSpaceMeasurement overlap =
+        measure_address_space(spans_covering(12ULL * kMiB, {all}), overlap_cfg);
+    KB_EXPECT_EQ(*overlap.process.unmapped_bytes, 12ULL * kMiB);
+    KB_EXPECT_EQ(*overlap.stack.unmapped_bytes, 8ULL * kMiB);
+    KB_EXPECT_EQ(*overlap.alias.unmapped_bytes, 8ULL * kMiB);
+    KB_EXPECT_TRUE(*overlap.stack.unmapped_bytes + *overlap.alias.unmapped_bytes !=
+                   *overlap.process.unmapped_bytes);
+
+    AddressSpaceWalkConfig denied_cfg{};
+    denied_cfg.stack.present = true;
+    denied_cfg.stack.status = ProbeStatus::Ok;
+    denied_cfg.stack.size = 0ULL;
+    denied_cfg.alias.present = true;
+    denied_cfg.alias.status = ProbeStatus::Ok;
+    denied_cfg.alias.base = 0ULL;
+    denied_cfg.alias.size = 4ULL * kMiB;
+    const AddressSpaceMeasurement denied = measure_address_space(
+        [](std::uint64_t) {
+            MemoryQuerySpan span{};
+            span.ok = false;
+            span.raw_result = 7U;
+            return span;
+        },
+        denied_cfg);
+    KB_EXPECT_EQ(denied.process.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(denied.process.probe_complete);
+    KB_EXPECT_FALSE(denied.process.total_bytes.has_value());
+    KB_EXPECT_EQ(denied.stack.status, ProbeStatus::Ok);
+    KB_EXPECT_TRUE(denied.stack.probe_complete);
+    KB_EXPECT_EQ(*denied.stack.unmapped_span_count, 0U);
+    KB_EXPECT_EQ(denied.alias.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(denied.alias.probe_complete);
+    KB_EXPECT_EQ(denied.alias.raw_result, 7U);
+    KB_EXPECT_EQ(*denied.alias.size, 4ULL * kMiB);
+    KB_EXPECT_FALSE(denied.alias.mapped_bytes.has_value());
+
+    const AddressSpaceMeasurement no_query = measure_address_space(MemoryQueryFn{}, denied_cfg);
+    KB_EXPECT_EQ(no_query.process.status, ProbeStatus::Unavailable);
+    KB_EXPECT_EQ(no_query.stack.status, ProbeStatus::Ok);
+    KB_EXPECT_TRUE(no_query.stack.probe_complete);
+    KB_EXPECT_EQ(no_query.alias.status, ProbeStatus::Unavailable);
+    KB_EXPECT_FALSE(no_query.alias.probe_complete);
+    KB_EXPECT_EQ(*no_query.alias.size, 4ULL * kMiB);
+
+    AddressSpaceWalkConfig overflow_cfg{};
+    overflow_cfg.space_limit = 0ULL;
+    const HostAddressSpace overflow = walk_address_space(
+        [](std::uint64_t address) {
+            MemoryQuerySpan span{};
+            span.ok = true;
+            span.type = 1U;
+            if (address == 0ULL) {
+                span.address = 0ULL;
+                span.size = std::numeric_limits<std::uint64_t>::max() - 5ULL;
+                return span;
+            }
+            span.address = address;
+            span.size = 100ULL;
+            return span;
+        },
+        overflow_cfg);
+    KB_EXPECT_EQ(overflow.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(overflow.probe_complete);
+    KB_EXPECT_EQ(*overflow.mapped_bytes, std::numeric_limits<std::uint64_t>::max() - 5ULL);
+
+    AddressSpaceWalkConfig short_cfg{};
+    short_cfg.max_spans = 1U;
+    short_cfg.space_limit = 1ULL * kMiB;
+    const HostAddressSpace short_walk = walk_address_space(
+        [](std::uint64_t address) {
+            MemoryQuerySpan span{};
+            span.ok = true;
+            span.address = address;
+            span.size = 4096ULL;
+            span.type = 0U;
+            return span;
+        },
+        short_cfg);
+    KB_EXPECT_EQ(short_walk.status, ProbeStatus::Failed);
+    KB_EXPECT_FALSE(short_walk.probe_complete);
+    KB_EXPECT_EQ(*short_walk.unmapped_bytes, 4096ULL);
+
+    AddressSpaceWalkConfig failed_bounds{};
+    failed_bounds.space_limit = 4096ULL;
+    failed_bounds.stack.present = true;
+    failed_bounds.stack.status = ProbeStatus::Failed;
+    failed_bounds.stack.raw_result = 9U;
+    const AddressSpaceMeasurement failed_region = measure_address_space(
+        [](std::uint64_t address) {
+            MemoryQuerySpan span{};
+            span.ok = true;
+            span.address = address;
+            span.size = 4096ULL;
+            span.type = 0U;
+            return span;
+        },
+        failed_bounds);
+    KB_EXPECT_EQ(failed_region.process.status, ProbeStatus::Ok);
+    KB_EXPECT_EQ(failed_region.stack.status, ProbeStatus::Failed);
+    KB_EXPECT_EQ(failed_region.stack.raw_result, 9U);
+    KB_EXPECT_FALSE(failed_region.stack.probe_complete);
+    KB_EXPECT_FALSE(failed_region.stack.base.has_value());
+    KB_EXPECT_FALSE(failed_region.stack.largest_contiguous_unmapped_bytes.has_value());
 }
 
 KB_TEST(mapping_attempt_is_opt_in_and_capped) {
@@ -227,7 +524,9 @@ KB_TEST(read_only_host_profile_scan_completes_without_calling_the_mapper) {
     KB_EXPECT_TRUE(report.host_profile->allocation_capability.has_value());
     KB_EXPECT_EQ(report.host_profile->allocation_capability->status, AllocationCapabilityStatus::NotTested);
     KB_EXPECT_EQ(report.host_profile->post_init.address_space.status, ProbeStatus::Ok);
-    KB_EXPECT_EQ(report.build_info.workload_catalog_version, std::string("host-profile-v1"));
+    KB_EXPECT_EQ(report.build_info.workload_catalog_version, std::string("host-profile-v2"));
+    KB_EXPECT_EQ(report.host_profile->profile_version, std::string("2"));
+    KB_EXPECT_TRUE(report.host_profile->post_init.address_space.probe_complete);
 
     std::string err;
     KB_EXPECT_TRUE(validate_report_semantics(report, err));
@@ -238,6 +537,11 @@ KB_TEST(read_only_host_profile_scan_completes_without_calling_the_mapper) {
     KB_EXPECT_TRUE(deserialize_report_json_v1(json, round, err));
     KB_EXPECT_TRUE(round.host_profile.has_value());
     KB_EXPECT_EQ(round.host_profile->program_id.value_or(""), std::string("0x0400000000010000"));
+    KB_EXPECT_EQ(round.host_profile->profile_version, std::string("2"));
+    KB_EXPECT_EQ(round.host_profile->post_init.address_space.status, ProbeStatus::Ok);
+    KB_EXPECT_TRUE(round.host_profile->post_init.address_space.probe_complete);
+    KB_EXPECT_EQ(*round.host_profile->post_init.address_space.largest_contiguous_unmapped_bytes,
+                 4ULL * kMiB);
     KB_EXPECT_EQ(round.status, RunStatus::Completed);
     KB_EXPECT_TRUE(validate_report_semantics(round, err));
 }
@@ -266,16 +570,104 @@ KB_TEST(legacy_host_profile_with_application_evaluation_still_parses) {
 
 KB_TEST(opt_in_allocation_failure_stays_on_the_capability_record) {
     PlatformHooks hooks = base_hooks();
+    hooks.allocation_remaining_bytes = 200ULL * kMiB;
+    hooks.allocation_steps = {4096ULL};
+    hooks.allocation_allocate = [](std::uint64_t, std::uint64_t) {
+        AllocationBlock block{};
+        block.raw_result = 5U;
+        return block;
+    };
     RunConfig cfg{};
     cfg.suite = "host_profile";
     cfg.run_id_override = "kb-host-profile-map";
-    cfg.host_allocation_bytes = kHostAllocationProbeMaxBytes + 1ULL;
+    cfg.host_allocation_bytes = 4096ULL;
     cfg.host_allocation_alignment = 4096ULL;
     const BenchmarkReport report = run_scan(make_snap(0x0400000000010000ULL, 4ULL << 30U), std::move(hooks), cfg);
     KB_EXPECT_EQ(report.status, RunStatus::Completed);
     KB_EXPECT_TRUE(report.errors.empty());
     KB_EXPECT_EQ(report.host_profile->allocation_capability->status, AllocationCapabilityStatus::Failed);
     KB_EXPECT_TRUE(report.host_profile->allocation_capability->tested);
+    KB_EXPECT_FALSE(report.host_profile->allocation_capability->largest_verified_bytes.has_value());
+    KB_EXPECT_EQ(report.host_profile->allocation_capability->stop_reason, std::string("allocation_failed"));
+}
+
+KB_TEST(bounded_allocation_ladder_verifies_releases_and_stops) {
+    int releases = 0;
+    AllocationProbeConfig cfg{};
+    cfg.cap_bytes = 64ULL * 1024ULL;
+    cfg.alignment_bytes = 4096ULL;
+    cfg.remaining_budget_bytes = 256ULL * kMiB;
+    cfg.steps = {4096ULL, 8192ULL, 16384ULL};
+    cfg.allocate = [](std::uint64_t bytes, std::uint64_t) {
+        AllocationBlock block{};
+        block.ptr = std::malloc(static_cast<std::size_t>(bytes));
+        block.ok = block.ptr != nullptr;
+        return block;
+    };
+    cfg.release = [&](void* ptr, std::uint64_t) {
+        ++releases;
+        std::free(ptr);
+    };
+    cfg.verify = [](void*, std::uint64_t) { return PageCheck::Ok; };
+    const HostAllocationCapability ok = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(ok.status, AllocationCapabilityStatus::Ok);
+    KB_EXPECT_EQ(*ok.largest_verified_bytes, 16384ULL);
+    KB_EXPECT_EQ(releases, 3);
+    KB_EXPECT_EQ(ok.stop_reason, std::string("completed"));
+
+    releases = 0;
+    int attempts = 0;
+    cfg.allocate = [&](std::uint64_t bytes, std::uint64_t) {
+        AllocationBlock block{};
+        ++attempts;
+        if (attempts >= 2) {
+            block.raw_result = 12U;
+            return block;
+        }
+        block.ptr = std::malloc(static_cast<std::size_t>(bytes));
+        block.ok = block.ptr != nullptr;
+        return block;
+    };
+    const HostAllocationCapability failed = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(failed.status, AllocationCapabilityStatus::Failed);
+    KB_EXPECT_EQ(*failed.largest_verified_bytes, 4096ULL);
+    KB_EXPECT_EQ(releases, 1);
+    KB_EXPECT_EQ(failed.stop_reason, std::string("allocation_failed"));
+
+    releases = 0;
+    attempts = 0;
+    cfg.allocate = [&](std::uint64_t bytes, std::uint64_t) {
+        AllocationBlock block{};
+        block.ptr = std::malloc(static_cast<std::size_t>(bytes));
+        block.ok = block.ptr != nullptr;
+        return block;
+    };
+    cfg.cancelled = []() { return true; };
+    const HostAllocationCapability cancelled = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(cancelled.status, AllocationCapabilityStatus::Cancelled);
+    KB_EXPECT_FALSE(cancelled.largest_verified_bytes.has_value());
+    KB_EXPECT_EQ(releases, 0);
+    KB_EXPECT_EQ(cancelled.stop_reason, std::string("cancelled"));
+
+    cfg.cancelled = []() { return false; };
+    cfg.verify = [&](void*, std::uint64_t) { return PageCheck::IntegrityFailed; };
+    const HostAllocationCapability integrity = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(integrity.status, AllocationCapabilityStatus::IntegrityFailed);
+    KB_EXPECT_EQ(releases, 1);
+    KB_EXPECT_FALSE(integrity.largest_verified_bytes.has_value());
+
+    cfg.remaining_budget_bytes.reset();
+    cfg.verify = [](void*, std::uint64_t) { return PageCheck::Ok; };
+    const HostAllocationCapability unknown_budget = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(unknown_budget.status, AllocationCapabilityStatus::Unavailable);
+    KB_EXPECT_EQ(unknown_budget.stop_reason, std::string("preflight_unknown_budget"));
+
+    cfg.remaining_budget_bytes = 32ULL * kMiB;
+    const HostAllocationCapability empty = run_bounded_allocation_probe(cfg);
+    KB_EXPECT_EQ(empty.status, AllocationCapabilityStatus::Unavailable);
+    KB_EXPECT_EQ(empty.stop_reason, std::string("preflight_empty"));
+    KB_EXPECT_TRUE(empty.safety_reserve_bytes.has_value());
+    KB_EXPECT_EQ(*empty.preflight_ceiling_bytes, 0ULL);
 }
 
 KB_TEST(host_profile_cancel_persists_without_a_fake_workload) {
@@ -354,8 +746,10 @@ KB_TEST(same_generation_profiles_compare_without_a_compatibility_score) {
         scan_titled(0x0400000000010000ULL, "Brotato", 4ULL << 30U, "ns1");
     const ReportComparison mismatch = compare_reports(brotato, other_gen);
     KB_EXPECT_EQ(find_item(mismatch, "host_profile.generation").status, ComparisonStatus::Incomparable);
-    KB_EXPECT_EQ(find_item(mismatch, "host_profile.physical_total").status, ComparisonStatus::Incomparable);
+    KB_EXPECT_EQ(find_item(mismatch, "host_profile.physical_total").status, ComparisonStatus::Comparable);
+    KB_EXPECT_EQ(find_item(mismatch, "host_profile.largest_unmapped").status, ComparisonStatus::Comparable);
     KB_EXPECT_EQ(find_item(mismatch, "host_profile.program_id").status, ComparisonStatus::Comparable);
+    KB_EXPECT_EQ(find_item(cross, "host_profile.stack_mapped").status, ComparisonStatus::Incomparable);
 
     PlatformHooks hooks = base_hooks();
     hooks.collect_post_init_host_observation = []() {

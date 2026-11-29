@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import struct
@@ -103,6 +104,27 @@ def _resolve_ref(ref: str, root_schema: dict[str, object]) -> dict[str, object]:
     if not isinstance(cur, dict):
         raise ValueError(f"$ref target is not an object: {ref}")
     return cur
+
+
+def validate_draft_202012(instance: object, schema: dict[str, object]) -> None:
+    """Draft 2020-12 check through jsonschema when it is installed.
+
+    scripts/kaibench_compare.py stays stdlib-only. CI sets KAIBENCH_REQUIRE_JSONSCHEMA=1.
+    """
+    require = os.environ.get("KAIBENCH_REQUIRE_JSONSCHEMA") == "1"
+    try:
+        import jsonschema
+    except ImportError:
+        if require:
+            raise ValueError("KAIBENCH_REQUIRE_JSONSCHEMA=1 but the jsonschema package is not installed")
+        return
+    validator_cls = jsonschema.Draft202012Validator
+    validator_cls.check_schema(schema)
+    errors = sorted(validator_cls(schema).iter_errors(instance), key=lambda err: list(err.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = "/".join(str(part) for part in first.absolute_path) or "$"
+        raise ValueError(f"Draft 2020-12 {loc}: {first.message}")
 
 
 def validate_against_schema(
@@ -426,6 +448,7 @@ def verify_schema_negative_cases(schema: dict[str, object], valid_fixture: dict[
         mutator(bad)
         try:
             validate_against_schema(bad, schema, schema)
+            validate_draft_202012(bad, schema)
             validate_report_semantics_py(bad, real_report=real_report)
         except ValueError:
             return
@@ -455,6 +478,7 @@ def verify_fixtures_and_real_reports() -> None:
         doc = parse_json_strict(path.read_text(encoding="utf-8"), path.name)
         assert isinstance(doc, dict)
         validate_against_schema(doc, schema, schema)
+        validate_draft_202012(doc, schema)
         validate_report_semantics_py(doc, real_report=False)
         if first_doc is None:
             first_doc = doc
@@ -480,6 +504,7 @@ def verify_fixtures_and_real_reports() -> None:
                 real_doc = parse_json_strict(tmp_report.read_text(encoding="utf-8"), str(tmp_report))
                 assert isinstance(real_doc, dict)
                 validate_against_schema(real_doc, schema, schema)
+                validate_draft_202012(real_doc, schema)
                 validate_report_semantics_py(real_doc, real_report=True)
                 print(
                     f"Real serialized report OK (Draft 2020-12 + strict semantics via {build_dir}): "
@@ -716,7 +741,9 @@ def verify_compare_parity() -> None:
         base_doc = json.loads((parity / base_name).read_text(encoding="utf-8"))
         cand_doc = json.loads((parity / cand_name).read_text(encoding="utf-8"))
         validate_against_schema(base_doc, schema, schema)
+        validate_draft_202012(base_doc, schema)
         validate_against_schema(cand_doc, schema, schema)
+        validate_draft_202012(cand_doc, schema)
         validate_report_semantics_py(base_doc, real_report=False)
         validate_report_semantics_py(cand_doc, real_report=False)
         compared = compare_mod.compare_reports(base_doc, cand_doc)

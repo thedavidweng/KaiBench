@@ -1319,16 +1319,48 @@ void append_nullable_u64(std::string& out, const std::optional<std::uint64_t>& v
     }
 }
 
+void append_optional_u32(std::string& out, const std::optional<std::uint32_t>& value) {
+    if (value.has_value()) {
+        out += std::to_string(*value);
+    } else {
+        out += "null";
+    }
+}
+
 void append_host_region(std::string& out, const char* key, const HostVirtualRegion& region) {
     out += ",\"";
     out += key;
     out += "\":{\"base\":";
-    append_nullable_u64(out, region.status == ProbeStatus::Ok ? region.base : std::nullopt);
+    append_nullable_u64(out, region.base);
     out += ",\"size\":";
-    append_nullable_u64(out, region.status == ProbeStatus::Ok ? region.size : std::nullopt);
+    append_nullable_u64(out, region.size);
+    out += ",\"mapped_bytes\":";
+    append_nullable_u64(out, region.mapped_bytes);
+    out += ",\"unmapped_bytes\":";
+    append_nullable_u64(out, region.unmapped_bytes);
+    out += ",\"largest_contiguous_unmapped_bytes\":";
+    append_nullable_u64(out, region.largest_contiguous_unmapped_bytes);
+    out += ",\"aligned_free_span_bytes\":";
+    append_nullable_u64(out, region.aligned_free_span_bytes);
+    out += ",\"unmapped_span_count\":";
+    append_optional_u32(out, region.unmapped_span_count);
+    out += ",\"alignment_bytes\":" + std::to_string(region.alignment_bytes == 0ULL ? 1ULL : region.alignment_bytes);
+    out += ",\"margin_bytes\":" + std::to_string(region.margin_bytes);
+    out += ",\"probe_complete\":";
+    out += region.probe_complete ? "true" : "false";
     out += ",\"status\":";
     append_escaped(out, probe_status_str(region.status));
     out += ",\"raw_result\":" + std::to_string(region.raw_result);
+    out += "}";
+}
+
+void append_host_limit(std::string& out, const char* key, const HostKernelLimit& limit) {
+    out += ",\"";
+    out += key;
+    out += "\":{";
+    append_probe_field(out, "limit", limit.limit, "count");
+    out += ",";
+    append_probe_field(out, "current", limit.current, "count");
     out += "}";
 }
 
@@ -1337,6 +1369,16 @@ void append_host_snapshot(std::string& out, const HostSnapshot& snap) {
     append_probe_field(out, "physical_memory_bytes", snap.physical_memory_bytes, "bytes");
     out += ",";
     append_probe_field(out, "physical_memory_used_bytes", snap.physical_memory_used_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "physical_memory_remaining_bytes", snap.physical_memory_remaining_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "non_system_memory_bytes", snap.non_system_memory_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "non_system_memory_used_bytes", snap.non_system_memory_used_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "heap_override_bytes", snap.heap_override_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "allocator_total_bytes", snap.allocator_total_bytes, "bytes");
     out += ",";
     append_probe_field(out, "allocator_free_bytes", snap.allocator_free_bytes, "bytes");
     out += ",";
@@ -1357,8 +1399,12 @@ void append_host_snapshot(std::string& out, const HostSnapshot& snap) {
     append_nullable_u64(out, space.largest_contiguous_unmapped_bytes);
     out += ",\"aligned_free_span_bytes\":";
     append_nullable_u64(out, space.aligned_free_span_bytes);
-    out += ",\"alignment_bytes\":" + std::to_string(space.alignment_bytes);
+    out += ",\"unmapped_span_count\":";
+    append_optional_u32(out, space.unmapped_span_count);
+    out += ",\"alignment_bytes\":" + std::to_string(space.alignment_bytes == 0ULL ? 1ULL : space.alignment_bytes);
     out += ",\"margin_bytes\":" + std::to_string(space.margin_bytes);
+    out += ",\"probe_complete\":";
+    out += space.probe_complete ? "true" : "false";
     out += ",\"status\":";
     append_escaped(out, probe_status_str(space.status));
     out += ",\"raw_result\":" + std::to_string(space.raw_result);
@@ -1372,7 +1418,18 @@ void append_host_snapshot(std::string& out, const HostSnapshot& snap) {
     out += ",";
     append_probe_field(out, "core_mask", snap.core_mask, "bitmask");
     out += ",";
+    append_probe_field(out, "core_count", snap.core_count, "count");
+    out += ",";
+    append_probe_field(out, "preferred_core", snap.preferred_core, "core_id", /*as_signed=*/true);
+    out += ",";
+    append_probe_field(out, "affinity_mask", snap.affinity_mask, "bitmask");
+    out += ",";
     append_probe_field(out, "priority_mask", snap.priority_mask, "bitmask");
+    append_host_limit(out, "thread_limit", snap.thread_limit);
+    append_host_limit(out, "event_limit", snap.event_limit);
+    append_host_limit(out, "transfer_memory_limit", snap.transfer_memory_limit);
+    append_host_limit(out, "session_limit", snap.session_limit);
+    append_host_limit(out, "memory_limit", snap.memory_limit);
     out += "}";
 }
 
@@ -1404,6 +1461,34 @@ void append_host_profile(std::string& out, const HostProfile& profile) {
     append_escaped(out, profile.title_name);
     out += ",\"title_identity_status\":";
     append_escaped(out, profile.title_identity_status);
+    out += ",\"application_version\":";
+    append_escaped(out, profile.application_version);
+    out += ",\"application_version_status\":";
+    append_escaped(out, profile.application_version_status);
+    out += ",\"launch_context\":";
+    append_escaped(out, profile.launch_context);
+    out += ",\"launch_context_status\":";
+    append_escaped(out, profile.launch_context_status);
+    out += ",\"hos_version\":";
+    append_escaped(out, profile.hos_version);
+    out += ",\"hos_version_status\":";
+    append_escaped(out, profile.hos_version_status);
+    out += ",\"hen_identity\":";
+    append_escaped(out, profile.hen_identity);
+    out += ",\"hen_identity_status\":";
+    append_escaped(out, profile.hen_identity_status);
+    out += ",\"loader_identity\":";
+    append_escaped(out, profile.loader_identity);
+    out += ",\"loader_identity_status\":";
+    append_escaped(out, profile.loader_identity_status);
+    out += ",\"kaibench_build_version\":";
+    append_escaped(out, profile.kaibench_build_version);
+    out += ",\"kaibench_build_status\":";
+    append_escaped(out, profile.kaibench_build_status);
+    out += ",\"donor_modules_status\":";
+    append_escaped(out, profile.donor_modules_status);
+    out += ",\"bootstrap_entrypoint_status\":";
+    append_escaped(out, profile.bootstrap_entrypoint_status);
     out += ",\"console_generation\":";
     append_escaped(out, profile.console_generation);
     out += ",\"is_real_hardware\":";
@@ -1412,6 +1497,44 @@ void append_host_profile(std::string& out, const HostProfile& profile) {
     append_host_snapshot(out, profile.startup);
     out += ",\"post_init\":";
     append_host_snapshot(out, profile.post_init);
+    out += ",";
+    append_probe_field(out, "kaibench_footprint_bytes", profile.kaibench_footprint_bytes, "bytes");
+    out += ",\"later_snapshots\":[";
+    for (std::size_t i = 0U; i < profile.later_snapshots.size(); ++i) {
+        if (i > 0U) {
+            out += ",";
+        }
+        append_host_snapshot(out, profile.later_snapshots[i]);
+    }
+    out += "],\"graphics\":{\"vulkan_status\":";
+    append_escaped(out, profile.graphics.vulkan_status);
+    out += ",\"device_name\":";
+    append_escaped(out, profile.graphics.device_name);
+    out += ",\"driver_name\":";
+    append_escaped(out, profile.graphics.driver_name);
+    out += ",\"driver_info\":";
+    append_escaped(out, profile.graphics.driver_info);
+    out += ",\"queue_family_count\":";
+    append_optional_u32(out, profile.graphics.queue_family_count);
+    out += ",\"api_version\":";
+    append_optional_u32(out, profile.graphics.api_version);
+    out += ",\"extension_count\":";
+    append_optional_u32(out, profile.graphics.extension_count);
+    out += ",\"device_local_bytes\":";
+    append_nullable_u64(out, profile.graphics.device_local_bytes);
+    out += ",\"device_local_budget_bytes\":";
+    append_nullable_u64(out, profile.graphics.device_local_budget_bytes);
+    out += ",\"memory_budget_status\":";
+    append_escaped(out, profile.graphics.memory_budget_status);
+    out += ",\"features\":";
+    append_escaped(out, profile.graphics.features);
+    out += ",\"egl_gles_status\":";
+    append_escaped(out, profile.graphics.egl_gles_status);
+    out += ",\"jit_status\":";
+    append_escaped(out, profile.graphics.jit_status);
+    out += ",\"video_decoder_status\":";
+    append_escaped(out, profile.graphics.video_decoder_status);
+    out += "}";
     append_host_observations(out, "syscall_observations", profile.syscall_observations);
     append_host_observations(out, "service_observations", profile.service_observations);
     out += ",\"allocation_capability\":";
@@ -1427,10 +1550,54 @@ void append_host_profile(std::string& out, const HostProfile& profile) {
         append_nullable_u64(out, cap.requested_bytes);
         out += ",\"mapped_bytes\":";
         append_nullable_u64(out, cap.mapped_bytes);
+        out += ",\"largest_verified_bytes\":";
+        append_nullable_u64(out, cap.largest_verified_bytes);
+        out += ",\"safety_reserve_bytes\":";
+        append_nullable_u64(out, cap.safety_reserve_bytes);
+        out += ",\"preflight_ceiling_bytes\":";
+        append_nullable_u64(out, cap.preflight_ceiling_bytes);
+        out += ",\"alignment_bytes\":" + std::to_string(cap.alignment_bytes);
         out += ",\"raw_result\":" + std::to_string(cap.raw_result);
+        out += ",\"stop_reason\":";
+        append_escaped(out, cap.stop_reason);
+        out += ",\"detail\":";
+        append_escaped(out, cap.detail);
         out += "}";
     }
     out += "}";
+}
+
+bool parse_optional_u32_field(const JsonObject& obj,
+                              const char* key,
+                              std::optional<std::uint32_t>& out,
+                              std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr || value->is_null()) {
+        out.reset();
+        return true;
+    }
+    const auto parsed = value->as_u64();
+    if (!parsed.has_value() || *parsed > 0xFFFFFFFFULL) {
+        err = std::string(key) + " must be a uint32 or null";
+        return false;
+    }
+    out = static_cast<std::uint32_t>(*parsed);
+    return true;
+}
+
+bool parse_optional_bool_field(const JsonObject& obj, const char* key, bool& present, bool& out, std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr) {
+        present = false;
+        return true;
+    }
+    if (!value->as_bool().has_value()) {
+        err = std::string(key) + " must be a boolean";
+        return false;
+    }
+    present = true;
+    out = *value->as_bool();
+    return true;
 }
 
 bool parse_nullable_u64_field(const JsonObject& obj,
@@ -1486,11 +1653,66 @@ bool parse_host_region(const JsonObject& obj, const char* key, HostVirtualRegion
         !parse_nullable_u64_field(region, "size", out.size, err)) {
         return false;
     }
-    if (out.status != ProbeStatus::Ok) {
-        out.base.reset();
-        out.size.reset();
+    if (find_key(region, "mapped_bytes") != nullptr &&
+        !parse_nullable_u64_field(region, "mapped_bytes", out.mapped_bytes, err)) {
+        return false;
     }
+    if (find_key(region, "unmapped_bytes") != nullptr &&
+        !parse_nullable_u64_field(region, "unmapped_bytes", out.unmapped_bytes, err)) {
+        return false;
+    }
+    if (find_key(region, "largest_contiguous_unmapped_bytes") != nullptr &&
+        !parse_nullable_u64_field(region, "largest_contiguous_unmapped_bytes",
+                                  out.largest_contiguous_unmapped_bytes, err)) {
+        return false;
+    }
+    if (find_key(region, "aligned_free_span_bytes") != nullptr &&
+        !parse_nullable_u64_field(region, "aligned_free_span_bytes", out.aligned_free_span_bytes, err)) {
+        return false;
+    }
+    if (find_key(region, "unmapped_span_count") != nullptr &&
+        !parse_optional_u32_field(region, "unmapped_span_count", out.unmapped_span_count, err)) {
+        return false;
+    }
+    if (find_key(region, "alignment_bytes") != nullptr) {
+        if (!require_u64_field(region, "alignment_bytes", out.alignment_bytes, err) ||
+            out.alignment_bytes == 0ULL) {
+            err = std::string(key) + " alignment_bytes must be >= 1";
+            return false;
+        }
+    }
+    if (find_key(region, "margin_bytes") != nullptr &&
+        !require_u64_field(region, "margin_bytes", out.margin_bytes, err)) {
+        return false;
+    }
+    bool saw_complete = false;
+    bool complete = false;
+    if (!parse_optional_bool_field(region, "probe_complete", saw_complete, complete, err)) {
+        return false;
+    }
+    out.probe_complete = saw_complete ? complete : (out.status == ProbeStatus::Ok);
     return true;
+}
+
+bool parse_optional_probe(const JsonObject& obj, const char* key, auto& probe, std::string& err) {
+    if (find_key(obj, key) == nullptr) {
+        return true;
+    }
+    return parse_probe_field_strict(obj, key, probe, err);
+}
+
+bool parse_host_limit(const JsonObject& obj, const char* key, HostKernelLimit& out, std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr) {
+        return true;
+    }
+    const auto* limit = value->as_obj();
+    if (limit == nullptr) {
+        err = std::string(key) + " must be an object";
+        return false;
+    }
+    return parse_probe_field_strict(*limit, "limit", out.limit, err) &&
+           parse_probe_field_strict(*limit, "current", out.current, err);
 }
 
 bool parse_host_snapshot(const JsonObject& obj, HostSnapshot& out, std::string& err) {
@@ -1528,6 +1750,21 @@ bool parse_host_snapshot(const JsonObject& obj, HostSnapshot& out, std::string& 
         !parse_probe_field_strict(obj, "priority_mask", out.priority_mask, err)) {
         return false;
     }
+    if (!parse_optional_probe(obj, "physical_memory_remaining_bytes", out.physical_memory_remaining_bytes, err) ||
+        !parse_optional_probe(obj, "non_system_memory_bytes", out.non_system_memory_bytes, err) ||
+        !parse_optional_probe(obj, "non_system_memory_used_bytes", out.non_system_memory_used_bytes, err) ||
+        !parse_optional_probe(obj, "heap_override_bytes", out.heap_override_bytes, err) ||
+        !parse_optional_probe(obj, "allocator_total_bytes", out.allocator_total_bytes, err) ||
+        !parse_optional_probe(obj, "core_count", out.core_count, err) ||
+        !parse_optional_probe(obj, "preferred_core", out.preferred_core, err) ||
+        !parse_optional_probe(obj, "affinity_mask", out.affinity_mask, err) ||
+        !parse_host_limit(obj, "thread_limit", out.thread_limit, err) ||
+        !parse_host_limit(obj, "event_limit", out.event_limit, err) ||
+        !parse_host_limit(obj, "transfer_memory_limit", out.transfer_memory_limit, err) ||
+        !parse_host_limit(obj, "session_limit", out.session_limit, err) ||
+        !parse_host_limit(obj, "memory_limit", out.memory_limit, err)) {
+        return false;
+    }
     const auto* space_value = find_key(obj, "address_space");
     if (space_value == nullptr || space_value->as_obj() == nullptr) {
         err = "Missing host address_space";
@@ -1551,13 +1788,26 @@ bool parse_host_snapshot(const JsonObject& obj, HostSnapshot& out, std::string& 
     if (!require_u64_field(space, "margin_bytes", out.address_space.margin_bytes, err)) {
         return false;
     }
+    if (find_key(space, "unmapped_span_count") != nullptr &&
+        !parse_optional_u32_field(space, "unmapped_span_count", out.address_space.unmapped_span_count, err)) {
+        return false;
+    }
     std::string status;
     if (!require_nonempty_str_field(space, "status", status, err) ||
         !parse_probe_status_strict(status, out.address_space.status)) {
         err = "Invalid address_space status";
         return false;
     }
-    return require_u32_field(space, "raw_result", out.address_space.raw_result, err);
+    if (!require_u32_field(space, "raw_result", out.address_space.raw_result, err)) {
+        return false;
+    }
+    bool saw_complete = false;
+    bool complete = false;
+    if (!parse_optional_bool_field(space, "probe_complete", saw_complete, complete, err)) {
+        return false;
+    }
+    out.address_space.probe_complete = saw_complete ? complete : (out.address_space.status == ProbeStatus::Ok);
+    return true;
 }
 
 bool parse_observation_array(const JsonObject& obj,
@@ -1605,8 +1855,8 @@ bool valid_program_id_text(std::string_view text) noexcept {
 
 bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string& err) {
     if (!require_nonempty_str_field(obj, "profile_version", out.profile_version, err) ||
-        out.profile_version != "1") {
-        err = "host_profile.profile_version must be \"1\"";
+        (out.profile_version != "1" && out.profile_version != "2")) {
+        err = "host_profile.profile_version must be \"1\" or \"2\"";
         return false;
     }
     const auto* program = find_key(obj, "program_id");
@@ -1676,7 +1926,144 @@ bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string
             !require_u32_field(*cap_obj, "raw_result", cap.raw_result, err)) {
             return false;
         }
+        if (find_key(*cap_obj, "largest_verified_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "largest_verified_bytes", cap.largest_verified_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "safety_reserve_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "safety_reserve_bytes", cap.safety_reserve_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "preflight_ceiling_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "preflight_ceiling_bytes", cap.preflight_ceiling_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "alignment_bytes") != nullptr &&
+            !require_u64_field(*cap_obj, "alignment_bytes", cap.alignment_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "stop_reason") != nullptr &&
+            !require_str_field(*cap_obj, "stop_reason", cap.stop_reason, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "detail") != nullptr &&
+            !require_str_field(*cap_obj, "detail", cap.detail, err)) {
+            return false;
+        }
         out.allocation_capability = cap;
+    }
+    const auto assign_optional_text = [&](const char* key, std::string& dest) {
+        if (find_key(obj, key) == nullptr) {
+            return true;
+        }
+        return require_str_field(obj, key, dest, err);
+    };
+    const auto assign_optional_identity = [&](const char* key, std::string& dest) {
+        if (find_key(obj, key) == nullptr) {
+            return true;
+        }
+        if (!require_nonempty_str_field(obj, key, dest, err)) {
+            return false;
+        }
+        if (dest != "ok" && dest != "unknown" && dest != "unavailable" && dest != "unsupported" &&
+            dest != "not_tested" && dest != "failed") {
+            err = std::string("Invalid ") + key;
+            return false;
+        }
+        return true;
+    };
+    if (!assign_optional_text("application_version", out.application_version) ||
+        !assign_optional_identity("application_version_status", out.application_version_status) ||
+        !assign_optional_text("launch_context", out.launch_context) ||
+        !assign_optional_identity("launch_context_status", out.launch_context_status) ||
+        !assign_optional_text("hos_version", out.hos_version) ||
+        !assign_optional_identity("hos_version_status", out.hos_version_status) ||
+        !assign_optional_text("hen_identity", out.hen_identity) ||
+        !assign_optional_identity("hen_identity_status", out.hen_identity_status) ||
+        !assign_optional_text("loader_identity", out.loader_identity) ||
+        !assign_optional_identity("loader_identity_status", out.loader_identity_status) ||
+        !assign_optional_text("kaibench_build_version", out.kaibench_build_version) ||
+        !assign_optional_identity("kaibench_build_status", out.kaibench_build_status) ||
+        !assign_optional_identity("donor_modules_status", out.donor_modules_status) ||
+        !assign_optional_identity("bootstrap_entrypoint_status", out.bootstrap_entrypoint_status) ||
+        !parse_optional_probe(obj, "kaibench_footprint_bytes", out.kaibench_footprint_bytes, err)) {
+        return false;
+    }
+    if (const auto* later = find_key(obj, "later_snapshots")) {
+        const auto* rows = later->as_arr();
+        if (rows == nullptr) {
+            err = "host_profile.later_snapshots must be an array";
+            return false;
+        }
+        for (const auto& row : *rows) {
+            const auto* snap = row.as_obj();
+            if (snap == nullptr) {
+                err = "host_profile.later_snapshots entries must be objects";
+                return false;
+            }
+            HostSnapshot parsed{};
+            if (!parse_host_snapshot(*snap, parsed, err)) {
+                return false;
+            }
+            out.later_snapshots.push_back(std::move(parsed));
+        }
+    }
+    if (const auto* graphics_value = find_key(obj, "graphics")) {
+        const auto* graphics = graphics_value->as_obj();
+        if (graphics == nullptr) {
+            err = "host_profile.graphics must be an object";
+            return false;
+        }
+        const auto assign_capability = [&](const char* key, std::string& dest) {
+            if (!require_nonempty_str_field(*graphics, key, dest, err)) {
+                return false;
+            }
+            if (dest != "ok" && dest != "not_tested" && dest != "unsupported" && dest != "unavailable" &&
+                dest != "failed" && dest != "cancelled" && dest != "integrity_failed" && dest != "unknown") {
+                err = std::string("Invalid graphics.") + key;
+                return false;
+            }
+            return true;
+        };
+        if (!assign_capability("vulkan_status", out.graphics.vulkan_status) ||
+            !assign_capability("egl_gles_status", out.graphics.egl_gles_status) ||
+            !assign_capability("jit_status", out.graphics.jit_status) ||
+            !assign_capability("video_decoder_status", out.graphics.video_decoder_status)) {
+            return false;
+        }
+        if (find_key(*graphics, "device_name") != nullptr &&
+            !require_str_field(*graphics, "device_name", out.graphics.device_name, err)) {
+            return false;
+        }
+        if (find_key(*graphics, "driver_name") != nullptr &&
+            !require_str_field(*graphics, "driver_name", out.graphics.driver_name, err)) {
+            return false;
+        }
+        if (find_key(*graphics, "driver_info") != nullptr &&
+            !require_str_field(*graphics, "driver_info", out.graphics.driver_info, err)) {
+            return false;
+        }
+        if (find_key(*graphics, "features") != nullptr &&
+            !require_str_field(*graphics, "features", out.graphics.features, err)) {
+            return false;
+        }
+        if (find_key(*graphics, "memory_budget_status") != nullptr &&
+            !assign_capability("memory_budget_status", out.graphics.memory_budget_status)) {
+            return false;
+        }
+        if ((find_key(*graphics, "queue_family_count") != nullptr &&
+             !parse_optional_u32_field(*graphics, "queue_family_count", out.graphics.queue_family_count, err)) ||
+            (find_key(*graphics, "api_version") != nullptr &&
+             !parse_optional_u32_field(*graphics, "api_version", out.graphics.api_version, err)) ||
+            (find_key(*graphics, "extension_count") != nullptr &&
+             !parse_optional_u32_field(*graphics, "extension_count", out.graphics.extension_count, err)) ||
+            (find_key(*graphics, "device_local_bytes") != nullptr &&
+             !parse_nullable_u64_field(*graphics, "device_local_bytes", out.graphics.device_local_bytes, err)) ||
+            (find_key(*graphics, "device_local_budget_bytes") != nullptr &&
+             !parse_nullable_u64_field(*graphics, "device_local_budget_bytes",
+                                       out.graphics.device_local_budget_bytes, err))) {
+            return false;
+        }
     }
     // Older reports may carry an application-specific evaluation. It is not
     // interpreted and is not written back.
@@ -3072,6 +3459,93 @@ bool deserialize_report_json_v1(std::string_view json_text,
     return false;
 }
 
+namespace {
+
+bool known_host_capability_status(const std::string& status) noexcept {
+    return status == "ok" || status == "not_tested" || status == "unsupported" ||
+           status == "unavailable" || status == "failed" || status == "cancelled" ||
+           status == "integrity_failed" || status == "unknown";
+}
+
+bool complete_host_region(const HostVirtualRegion& region, const char* name, std::string& error_out) {
+    if (region.status != ProbeStatus::Ok) {
+        return true;
+    }
+    if (!region.probe_complete || !region.base.has_value() || !region.size.has_value() ||
+        !region.mapped_bytes.has_value() || !region.unmapped_bytes.has_value() ||
+        !region.largest_contiguous_unmapped_bytes.has_value() ||
+        !region.aligned_free_span_bytes.has_value() || !region.unmapped_span_count.has_value()) {
+        error_out = std::string("Complete host region is missing measurements: ") + name;
+        return false;
+    }
+    return true;
+}
+
+bool complete_host_space(const HostAddressSpace& space, const char* name, std::string& error_out) {
+    if (space.status != ProbeStatus::Ok) {
+        return true;
+    }
+    if (!space.probe_complete || !space.total_bytes.has_value() || !space.mapped_bytes.has_value() ||
+        !space.unmapped_bytes.has_value() || !space.largest_contiguous_unmapped_bytes.has_value() ||
+        !space.aligned_free_span_bytes.has_value() || !space.unmapped_span_count.has_value()) {
+        error_out = std::string("Complete address space is missing measurements: ") + name;
+        return false;
+    }
+    return true;
+}
+
+bool validate_host_snapshot_v2(const HostSnapshot& snap, const char* name, std::string& error_out) {
+    return complete_host_region(snap.stack, (std::string(name) + ".stack").c_str(), error_out) &&
+           complete_host_region(snap.alias, (std::string(name) + ".alias").c_str(), error_out) &&
+           complete_host_region(snap.heap, (std::string(name) + ".heap").c_str(), error_out) &&
+           complete_host_region(snap.aslr, (std::string(name) + ".aslr").c_str(), error_out) &&
+           complete_host_space(snap.address_space, (std::string(name) + ".address_space").c_str(), error_out);
+}
+
+bool validate_host_profile_semantics(const HostProfile& profile, std::string& error_out) {
+    if (profile.profile_version != "1" && profile.profile_version != "2") {
+        error_out = "host_profile.profile_version must be \"1\" or \"2\"";
+        return false;
+    }
+    if (profile.allocation_capability.has_value()) {
+        const HostAllocationCapability& cap = *profile.allocation_capability;
+        const bool not_tested = cap.status == AllocationCapabilityStatus::NotTested;
+        if (cap.tested == not_tested) {
+            error_out = "allocation_capability.tested is false only when status is not_tested";
+            return false;
+        }
+        if (cap.status == AllocationCapabilityStatus::Ok && !cap.largest_verified_bytes.has_value() &&
+            !cap.mapped_bytes.has_value()) {
+            error_out = "allocation_capability status ok requires a verified size";
+            return false;
+        }
+    }
+    if (profile.profile_version != "2") {
+        return true;
+    }
+    if (!validate_host_snapshot_v2(profile.startup, "startup", error_out) ||
+        !validate_host_snapshot_v2(profile.post_init, "post_init", error_out)) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < profile.later_snapshots.size(); ++i) {
+        if (!validate_host_snapshot_v2(profile.later_snapshots[i], "later_snapshot", error_out)) {
+            return false;
+        }
+    }
+    const HostGraphicsObservation& graphics = profile.graphics;
+    if (!known_host_capability_status(graphics.vulkan_status) ||
+        !known_host_capability_status(graphics.egl_gles_status) ||
+        !known_host_capability_status(graphics.jit_status) ||
+        !known_host_capability_status(graphics.video_decoder_status) ||
+        !known_host_capability_status(graphics.memory_budget_status)) {
+        error_out = "host_profile.graphics status is not a known capability state";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 bool validate_report_semantics(const BenchmarkReport& report,
                                std::string& error_out,
                                const ReportValidationOptions& options) {
@@ -3488,6 +3962,11 @@ bool validate_report_semantics(const BenchmarkReport& report,
                 return false;
             }
             break;
+    }
+
+    if (report.host_profile.has_value() &&
+        !validate_host_profile_semantics(*report.host_profile, error_out)) {
+        return false;
     }
 
     for (const auto& inf : report.inferences) {
