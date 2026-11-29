@@ -107,12 +107,13 @@ if(NINTENDO_SWITCH2)
     nx_generate_nacp(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nacp"
         NAME "KaiBench"
-        AUTHOR "KaiBench Contributors"
+        AUTHOR "thedavidweng"
         VERSION "${PROJECT_VERSION}"
     )
 
     nx_create_nro(KaiBench
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nro"
+        ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.jpg"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nacp"
     )
 else()
