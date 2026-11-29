@@ -116,7 +116,7 @@ This procedure collects observations. It does not decide whether another homebre
 
 Use the same `KaiBench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
 
-Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,610,683 bytes, SHA-256 `61357dc9a19209995a7ecd400c9351cec67b28070f3732504602ebda5458f32e`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `13624047f793e85695b5cdfeed509528767d9d3a66da8991a8a737ffb52809cc`. `hardware_verified` stays false.
+Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,610,683 bytes, SHA-256 `6c2ca75b2d15885afff8969cd1cac9757f4e64cb4a33ef2a3318b6ba9a12f60d`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `70081110eb9adbfbe921552f2092ddafd61c808b3ce49c8dd5c0dbdc54e332c3`. `hardware_verified` stays false.
 
 1. Boot the title. From hbmenu, launch KaiBench. Repeat from a fresh title launch.
 2. Open **Host Profile** and run the read-only scan. The saved profile includes host identity, process memory, CPU and kernel limits, and stack, alias, heap, ASLR, and whole-process virtual address measurements. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.

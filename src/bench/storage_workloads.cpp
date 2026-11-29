@@ -39,6 +39,14 @@ std::uint64_t next_xorshift64(std::uint64_t& state) noexcept {
     return state;
 }
 
+/// Best-effort one-byte fault injection. A short write leaves the file unchanged.
+void inject_corrupt_byte(int fd, std::uint8_t bad) noexcept {
+    const ssize_t wrote = ::write(fd, &bad, 1U);
+    if (wrote != 1) {
+        return;
+    }
+}
+
 class AlignedBuffer4K {
 public:
     explicit AlignedBuffer4K(std::size_t size_bytes)
@@ -484,7 +492,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
             const int cfd = ::open(st.primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
@@ -580,7 +588,7 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
             const int cfd = ::open(st->primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
@@ -736,7 +744,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
                     (void)::lseek(cfd, static_cast<off_t>(first_blk * kRandBlockBytes), SEEK_SET);
                     const std::uint8_t bad =
                         static_cast<std::uint8_t>(st->buffer.data()[(first_blk * kRandBlockBytes) % kSeqChunkBytes] ^ 0xFFU);
-                    (void)::write(cfd, &bad, 1U);
+                    inject_corrupt_byte(cfd, bad);
                     ::close(cfd);
                 }
             }
@@ -806,7 +814,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
             const int cfd = ::open(st.primary_file.c_str(), O_WRONLY);
             if (cfd >= 0) {
                 const std::uint8_t bad = static_cast<std::uint8_t>(storage_pattern_byte(0U) ^ 0xFFU);
-                (void)::write(cfd, &bad, 1U);
+                inject_corrupt_byte(cfd, bad);
                 ::close(cfd);
             }
         }
