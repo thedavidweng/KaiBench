@@ -544,6 +544,7 @@ void append_host_profile_items(const BenchmarkReport& report_a,
         if (!value_a.has_value() || !value_b.has_value()) {
             item.status = ComparisonStatus::Incomparable;
             item.mismatch_reasons.push_back("unknown probe");
+            item.summary_line = tr_fmt(Str::CmpIncomparable, {"unknown probe"});
         } else {
             item.status = ComparisonStatus::Comparable;
             item.value_a = static_cast<double>(*value_a);

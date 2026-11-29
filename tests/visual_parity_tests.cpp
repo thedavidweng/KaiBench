@@ -431,6 +431,34 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         st.cta_notice.clear();
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("24_host_profile", W, H, px);
+
+        BenchmarkReport host_report{};
+        host_report.suite = "host_profile";
+        host_report.status = RunStatus::Completed;
+        HostProfile profile{};
+        profile.program_id = "0x0400000000010000";
+        profile.title_name = "Example Title";
+        profile.title_identity_status = "ok";
+        profile.application_version = "1.0.0";
+        profile.application_version_status = "ok";
+        profile.launch_context = "ns2_native";
+        profile.launch_context_status = "ok";
+        profile.console_generation = "ns2";
+        profile.post_init.physical_memory_bytes =
+            ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
+        profile.post_init.physical_memory_used_bytes =
+            ProbeValue<std::uint64_t>::ok(512ULL * 1024ULL * 1024ULL, "svcGetInfo");
+        profile.post_init.core_count = ProbeValue<std::uint32_t>::ok(6U, "derived");
+        profile.post_init.stack.status = ProbeStatus::Ok;
+        profile.post_init.stack.probe_complete = true;
+        profile.post_init.stack.size = 2048ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.mapped_bytes = 64ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.unmapped_bytes = 1984ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.largest_contiguous_unmapped_bytes = 1536ULL * 1024ULL * 1024ULL;
+        profile.post_init.stack.aligned_free_span_bytes = 1536ULL * 1024ULL * 1024ULL;
+        host_report.host_profile = std::move(profile);
+        render_app_frame(canvas, st, ns2_handheld, nullptr, &host_report);
+        maybe_dump_ppm("25_host_profile_detail", W, H, px);
     }
 
     // 6. History List + A/B Compare View

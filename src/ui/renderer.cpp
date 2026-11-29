@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace kaibench::ui {
 
@@ -872,68 +873,246 @@ std::string host_u64_text(const platform::ProbeValue<std::uint64_t>& probe) {
     return probe_text(probe);
 }
 
-std::string host_space_text(const platform::HostAddressSpace& space,
-                            const std::optional<std::uint64_t>& value) {
-    if (space.status == platform::ProbeStatus::Ok && value.has_value()) {
-        return platform::format_bytes_mib(*value);
-    }
-    return probe_status_id(space.status);
+bool host_status_neutral(std::string_view status) noexcept {
+    return status == "not_tested" || status == "unknown" || status == "unsupported";
 }
 
-void push_host_phase_rows(std::vector<InfoRow>& rows,
-                          std::string_view phase,
-                          const platform::HostSnapshot& snap) {
-    const auto label = [&](Str row) {
-        return std::string(phase) + " · " + std::string(tr(row));
-    };
-    rows.push_back(InfoRow{label(Str::HostRowPhysical), host_u64_text(snap.physical_memory_bytes),
-                           !snap.physical_memory_bytes.ok(), snap.physical_memory_bytes.ok()});
-    rows.push_back(InfoRow{label(Str::HostRowAllocator), host_u64_text(snap.allocator_free_bytes),
-                           !snap.allocator_free_bytes.ok(), snap.allocator_free_bytes.ok()});
-    rows.push_back(InfoRow{label(Str::HostRowUnmapped),
-                           host_space_text(snap.address_space,
-                                           snap.address_space.largest_contiguous_unmapped_bytes),
-                           snap.address_space.status != platform::ProbeStatus::Ok,
-                           snap.address_space.status == platform::ProbeStatus::Ok});
-    rows.push_back(InfoRow{label(Str::HostRowAligned),
-                           host_space_text(snap.address_space, snap.address_space.aligned_free_span_bytes),
-                           snap.address_space.status != platform::ProbeStatus::Ok,
-                           snap.address_space.status == platform::ProbeStatus::Ok});
-    std::string threads = probe_text(snap.available_thread_count);
-    if (snap.available_thread_count.ok()) {
-        threads = std::to_string(*snap.available_thread_count.value);
+void push_host_section(std::vector<InfoRow>& rows, Str title) {
+    rows.push_back(InfoRow{tr(title), "", false, false});
+}
+
+void push_host_status(std::vector<InfoRow>& rows, std::string label, const std::string& status,
+                      const std::string& detail = {}) {
+    const bool ok = status == "ok";
+    const std::string shown = (ok && !detail.empty()) ? detail : status;
+    rows.push_back(InfoRow{std::move(label), shown, !ok && !host_status_neutral(status), ok});
+}
+
+void push_host_u64(std::vector<InfoRow>& rows, std::string label,
+                   const platform::ProbeValue<std::uint64_t>& probe) {
+    rows.push_back(InfoRow{std::move(label), host_u64_text(probe), !probe.ok(), probe.ok()});
+}
+
+void push_host_u32(std::vector<InfoRow>& rows, std::string label,
+                   const platform::ProbeValue<std::uint32_t>& probe) {
+    const std::string value =
+        probe.ok() ? std::to_string(*probe.value) : probe_text(probe);
+    rows.push_back(InfoRow{std::move(label), value, !probe.ok(), probe.ok()});
+}
+
+void push_host_i32(std::vector<InfoRow>& rows, std::string label,
+                   const platform::ProbeValue<std::int32_t>& probe) {
+    const std::string value =
+        probe.ok() ? std::to_string(*probe.value) : probe_text(probe);
+    rows.push_back(InfoRow{std::move(label), value, !probe.ok(), probe.ok()});
+}
+
+void push_host_mask(std::vector<InfoRow>& rows, std::string label,
+                    const platform::ProbeValue<std::uint64_t>& probe) {
+    const std::string value =
+        probe.ok() ? platform::format_hex64(*probe.value) : probe_text(probe);
+    rows.push_back(InfoRow{std::move(label), value, !probe.ok(), probe.ok()});
+}
+
+std::string host_limit_side(const platform::ProbeValue<std::uint64_t>& probe) {
+    if (probe.ok()) {
+        return std::to_string(*probe.value);
     }
-    rows.push_back(InfoRow{label(Str::HostRowThreads), threads, !snap.available_thread_count.ok(),
-                           snap.available_thread_count.ok()});
+    return probe_status_id(probe.status);
+}
+
+void push_host_limit(std::vector<InfoRow>& rows, Str label, const platform::HostKernelLimit& limit) {
+    const bool ok = limit.current.ok() && limit.limit.ok();
+    rows.push_back(InfoRow{tr(label),
+                           host_limit_side(limit.current) + " / " + host_limit_side(limit.limit),
+                           !ok, ok});
+}
+
+std::string host_region_label(Str region, Str part) {
+    return std::string(tr(region)) + " · " + std::string(tr(part));
+}
+
+void push_host_bytes_or_status(std::vector<InfoRow>& rows, std::string label,
+                               platform::ProbeStatus status, bool complete,
+                               const std::optional<std::uint64_t>& value) {
+    if (status == platform::ProbeStatus::Ok && complete && value.has_value()) {
+        rows.push_back(InfoRow{std::move(label), platform::format_bytes_mib(*value), false, true});
+        return;
+    }
+    rows.push_back(InfoRow{std::move(label), probe_status_id(status),
+                           status != platform::ProbeStatus::Ok, false});
+}
+
+void push_host_region(std::vector<InfoRow>& rows, Str name, const platform::HostVirtualRegion& region) {
+    const bool ready = region.status == platform::ProbeStatus::Ok && region.probe_complete;
+    if (!ready) {
+        rows.push_back(InfoRow{tr(name), probe_status_id(region.status),
+                               region.status != platform::ProbeStatus::Ok, false});
+        return;
+    }
+    push_host_bytes_or_status(rows, host_region_label(name, Str::HostRowSize), region.status, true,
+                              region.size);
+    push_host_bytes_or_status(rows, host_region_label(name, Str::HostRowMapped), region.status, true,
+                              region.mapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(name, Str::HostRowUnmappedTotal), region.status,
+                              true, region.unmapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(name, Str::HostRowUnmapped), region.status, true,
+                              region.largest_contiguous_unmapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(name, Str::HostRowAligned), region.status, true,
+                              region.aligned_free_span_bytes);
+}
+
+void push_host_space(std::vector<InfoRow>& rows, const platform::HostAddressSpace& space) {
+    const bool ready = space.status == platform::ProbeStatus::Ok && space.probe_complete;
+    if (!ready) {
+        rows.push_back(InfoRow{tr(Str::HostRegionProcess), probe_status_id(space.status),
+                               space.status != platform::ProbeStatus::Ok, false});
+        return;
+    }
+    push_host_bytes_or_status(rows, host_region_label(Str::HostRegionProcess, Str::HostRowSize),
+                              space.status, true, space.total_bytes);
+    push_host_bytes_or_status(rows, host_region_label(Str::HostRegionProcess, Str::HostRowMapped),
+                              space.status, true, space.mapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(Str::HostRegionProcess, Str::HostRowUnmappedTotal),
+                              space.status, true, space.unmapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(Str::HostRegionProcess, Str::HostRowUnmapped),
+                              space.status, true, space.largest_contiguous_unmapped_bytes);
+    push_host_bytes_or_status(rows, host_region_label(Str::HostRegionProcess, Str::HostRowAligned),
+                              space.status, true, space.aligned_free_span_bytes);
+}
+
+void push_host_startup(std::vector<InfoRow>& rows, const platform::HostSnapshot& snap) {
+    const auto label = [](Str row) {
+        return std::string(tr(Str::HostCatStartup)) + " · " + std::string(tr(row));
+    };
+    push_host_u64(rows, label(Str::HostRowPhysical), snap.physical_memory_bytes);
+    push_host_u64(rows, label(Str::HostRowUsed), snap.physical_memory_used_bytes);
+    push_host_u64(rows, label(Str::HostRowRemaining), snap.physical_memory_remaining_bytes);
+    push_host_u32(rows, label(Str::HostRowThreads), snap.available_thread_count);
+    if (snap.address_space.status == platform::ProbeStatus::Ok && snap.address_space.probe_complete &&
+        snap.address_space.largest_contiguous_unmapped_bytes.has_value()) {
+        rows.push_back(InfoRow{label(Str::HostRowUnmapped),
+                               platform::format_bytes_mib(*snap.address_space.largest_contiguous_unmapped_bytes),
+                               false, true});
+    } else {
+        rows.push_back(InfoRow{label(Str::HostRowUnmapped), probe_status_id(snap.address_space.status),
+                               snap.address_space.status != platform::ProbeStatus::Ok, false});
+    }
+}
+
+std::vector<InfoRow> host_profile_detail_rows(const platform::HostProfile* profile) {
+    std::vector<InfoRow> rows;
+    if (profile == nullptr) {
+        rows.push_back(InfoRow{tr(Str::RowStatus), tr(Str::HostEmpty), false, false});
+        return rows;
+    }
+
+    push_host_section(rows, Str::HostCatIdentity);
+    push_host_status(rows, tr(Str::HostRowTitle), profile->title_identity_status, profile->title_name);
+    rows.push_back(InfoRow{tr(Str::HostRowProgram),
+                           profile->program_id.value_or(std::string(tr(Str::ValUnknown))),
+                           !profile->program_id.has_value(), profile->program_id.has_value()});
+    push_host_status(rows, tr(Str::HostRowAppVersion), profile->application_version_status,
+                     profile->application_version);
+    push_host_status(rows, tr(Str::HostRowLaunch), profile->launch_context_status, profile->launch_context);
+    push_host_status(rows, tr(Str::HostRowHos), profile->hos_version_status, profile->hos_version);
+    push_host_status(rows, tr(Str::HostRowHen), profile->hen_identity_status, profile->hen_identity);
+    push_host_status(rows, tr(Str::HostRowLoader), profile->loader_identity_status, profile->loader_identity);
+    push_host_status(rows, tr(Str::HostRowBuild), profile->kaibench_build_status,
+                     profile->kaibench_build_version);
+    rows.push_back(InfoRow{tr(Str::HostRowGeneration), profile->console_generation, false, false});
+    rows.push_back(InfoRow{tr(Str::HostRowDevice), profile->is_real_hardware ? "true" : "false", false,
+                           false});
+    push_host_status(rows, tr(Str::HostRowDonor), profile->donor_modules_status);
+    push_host_status(rows, tr(Str::HostRowBootstrap), profile->bootstrap_entrypoint_status);
+
+    const platform::HostSnapshot& post = profile->post_init;
+    push_host_section(rows, Str::HostCatCpu);
+    push_host_u32(rows, tr(Str::HostRowCoreCount), post.core_count);
+    push_host_mask(rows, tr(Str::HostRowCoreMask), post.core_mask);
+    push_host_i32(rows, tr(Str::HostRowPreferred), post.preferred_core);
+    push_host_mask(rows, tr(Str::HostRowAffinity), post.affinity_mask);
+    push_host_mask(rows, tr(Str::HostRowPriority), post.priority_mask);
+    push_host_u32(rows, tr(Str::HostRowThreads), post.available_thread_count);
+
+    push_host_section(rows, Str::HostCatPhysical);
+    push_host_u64(rows, tr(Str::HostRowPhysical), post.physical_memory_bytes);
+    push_host_u64(rows, tr(Str::HostRowUsed), post.physical_memory_used_bytes);
+    push_host_u64(rows, tr(Str::HostRowRemaining), post.physical_memory_remaining_bytes);
+    push_host_u64(rows, tr(Str::HostRowNonSystem), post.non_system_memory_bytes);
+    push_host_u64(rows, tr(Str::HostRowNonSystemUsed), post.non_system_memory_used_bytes);
+    push_host_u64(rows, tr(Str::HostRowHeapOverride), post.heap_override_bytes);
+    push_host_u64(rows, tr(Str::HostRowAllocatorTotal), post.allocator_total_bytes);
+    push_host_u64(rows, tr(Str::HostRowAllocator), post.allocator_free_bytes);
+    push_host_u64(rows, tr(Str::HostRowFootprint), profile->kaibench_footprint_bytes);
+
+    push_host_section(rows, Str::HostCatVirtual);
+    push_host_space(rows, post.address_space);
+    push_host_region(rows, Str::HostRegionStack, post.stack);
+    push_host_region(rows, Str::HostRegionAlias, post.alias);
+    push_host_region(rows, Str::HostRegionHeap, post.heap);
+    push_host_region(rows, Str::HostRegionAslr, post.aslr);
+
+    push_host_section(rows, Str::HostCatKernel);
+    push_host_u64(rows, tr(Str::HostRowKernelLimit), post.kernel_resource_limit);
+    push_host_u64(rows, tr(Str::HostRowKernelUsed), post.kernel_resource_used);
+    push_host_limit(rows, Str::HostRowThreadLimit, post.thread_limit);
+    push_host_limit(rows, Str::HostRowEventLimit, post.event_limit);
+    push_host_limit(rows, Str::HostRowTransferLimit, post.transfer_memory_limit);
+    push_host_limit(rows, Str::HostRowSessionLimit, post.session_limit);
+    push_host_limit(rows, Str::HostRowMemoryLimit, post.memory_limit);
+
+    push_host_section(rows, Str::HostCatGraphics);
+    push_host_status(rows, tr(Str::HostRowVulkan), profile->graphics.vulkan_status,
+                     profile->graphics.device_name);
+    push_host_status(rows, tr(Str::HostRowEgl), profile->graphics.egl_gles_status);
+    push_host_status(rows, tr(Str::HostRowJit), profile->graphics.jit_status);
+    push_host_status(rows, tr(Str::HostRowVideo), profile->graphics.video_decoder_status);
+
+    push_host_section(rows, Str::HostCatAllocation);
+    const std::string alloc =
+        profile->allocation_capability.has_value()
+            ? platform::allocation_capability_status_id(profile->allocation_capability->status)
+            : "not_tested";
+    push_host_status(rows, tr(Str::HostRowAllocation), alloc);
+    if (profile->allocation_capability.has_value() &&
+        profile->allocation_capability->largest_verified_bytes.has_value()) {
+        rows.push_back(InfoRow{
+            tr(Str::HostRowLargestTested),
+            platform::format_bytes_mib(*profile->allocation_capability->largest_verified_bytes),
+            false, alloc == "ok"});
+    } else {
+        push_host_status(rows, tr(Str::HostRowLargestTested), alloc);
+    }
+    if (profile->allocation_capability.has_value() && profile->allocation_capability->tested &&
+        profile->allocation_capability->alignment_bytes != 0U) {
+        rows.push_back(InfoRow{
+            tr(Str::HostRowAlignment),
+            platform::format_bytes_mib(profile->allocation_capability->alignment_bytes), false, true});
+    }
+
+    push_host_section(rows, Str::HostCatStartup);
+    push_host_startup(rows, profile->startup);
+
+    push_host_section(rows, Str::HostCatLater);
+    if (profile->later_snapshots.empty()) {
+        push_host_status(rows, tr(Str::HostCatLater), "not_tested");
+    } else {
+        for (std::size_t i = 0; i < profile->later_snapshots.size(); ++i) {
+            push_host_u64(rows, std::to_string(i + 1U),
+                          profile->later_snapshots[i].physical_memory_used_bytes);
+        }
+    }
+    return rows;
 }
 
 void draw_host_profile_page(Canvas& canvas,
                             AppState& state,
                             const bench::BenchmarkReport* report) {
     using namespace palette;
-    std::vector<InfoRow> rows;
     const platform::HostProfile* profile =
         (report != nullptr && report->host_profile.has_value()) ? &*report->host_profile : nullptr;
-    if (profile == nullptr) {
-        rows.push_back(InfoRow{tr(Str::RowStatus), tr(Str::HostEmpty), false, false});
-    } else {
-        rows.push_back(InfoRow{tr(Str::HostRowTitle), profile->title_name, false,
-                               profile->title_identity_status == "ok"});
-        rows.push_back(InfoRow{tr(Str::HostRowProgram),
-                               profile->program_id.value_or(std::string(tr(Str::ValUnknown))),
-                               !profile->program_id.has_value(), profile->program_id.has_value()});
-        rows.push_back(InfoRow{tr(Str::HostRowGeneration), profile->console_generation, false, false});
-        rows.push_back(InfoRow{tr(Str::HostRowDevice), profile->is_real_hardware ? "true" : "false",
-                               false, false});
-        const std::string alloc =
-            profile->allocation_capability.has_value()
-                ? platform::allocation_capability_status_id(profile->allocation_capability->status)
-                : "not_tested";
-        rows.push_back(InfoRow{tr(Str::HostRowAllocation), alloc, alloc != "ok" && alloc != "not_tested",
-                               alloc == "ok"});
-        push_host_phase_rows(rows, tr(Str::HostPhaseStartup), profile->startup);
-        push_host_phase_rows(rows, tr(Str::HostPhasePostInit), profile->post_init);
-    }
+    const std::vector<InfoRow> rows = host_profile_detail_rows(profile);
     state.max_content_scroll =
         rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
     state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
@@ -1081,6 +1260,10 @@ void draw_history_page(Canvas& canvas,
     }
 }
 }  // namespace
+
+std::vector<InfoRow> build_host_profile_rows(const platform::HostProfile* profile) {
+    return host_profile_detail_rows(profile);
+}
 
 std::array<OverviewMetric, 3> build_overview_metrics(
     const bench::BenchmarkReport* cpu, const bench::BenchmarkReport* gpu) {

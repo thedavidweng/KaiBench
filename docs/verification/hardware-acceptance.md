@@ -116,10 +116,10 @@ This procedure collects observations. It does not decide whether another homebre
 
 Use the same `KaiBench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
 
-Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,524,667 bytes, SHA-256 `954c41306aa4743b1536c06e239a32dae9ea0a8266af238a62715dfc3255f740`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `64973b18a8ced8821d5269bc27b50cde9b7b1b9017942310e3e9691139b2055d`. `hardware_verified` stays false.
+Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,610,683 bytes, SHA-256 `61357dc9a19209995a7ecd400c9351cec67b28070f3732504602ebda5458f32e`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `13624047f793e85695b5cdfeed509528767d9d3a66da8991a8a737ffb52809cc`. `hardware_verified` stays false.
 
 1. Boot the title. From hbmenu, launch KaiBench. Repeat from a fresh title launch.
-2. Open **Host Profile** and run the read-only scan. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.
+2. Open **Host Profile** and run the read-only scan. The saved profile includes host identity, process memory, CPU and kernel limits, and stack, alias, heap, ASLR, and whole-process virtual address measurements. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.
 3. Copy the new JSON from `sdmc:/config/KaiBench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
 4. Collect at least three independent scans per title.
 5. On a computer, compare Host Profile JSON files with `python3 scripts/kaibench_compare.py`. A resource difference is not a benchmark regression and not a reason one title is universally better.

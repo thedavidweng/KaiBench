@@ -1,4 +1,5 @@
 #include "test_runner.hpp"
+#include "platform/host_profile.hpp"
 #include "platform/system_probes.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
@@ -256,6 +257,67 @@ KB_TEST(current_host_results_survive_relaunch_without_leaking_another_hosts_meas
     KB_EXPECT_TRUE(find_current_host_report("cpu", snap, &host_a, nullptr, &history) == nullptr);
     snap = make_overview_fixture(false);
     KB_EXPECT_TRUE(find_current_host_report("cpu", snap, &host_a, nullptr, &history) == nullptr);
+}
+
+KB_TEST(host_profile_rows_group_observations_and_keep_unknown_distinct_from_zero) {
+    using kaibench::platform::HostProfile;
+    using kaibench::ui::build_host_profile_rows;
+    const auto empty = build_host_profile_rows(nullptr);
+    KB_EXPECT_EQ(empty.size(), 1U);
+    KB_EXPECT_TRUE(empty[0].value.find("0.0") == std::string::npos);
+
+    HostProfile profile{};
+    profile.title_name = "Example";
+    profile.title_identity_status = "ok";
+    profile.program_id = "0x0400000000010000";
+    profile.post_init.physical_memory_bytes =
+        ProbeValue<std::uint64_t>::ok(4ULL * 1024ULL * 1024ULL * 1024ULL, "svcGetInfo");
+    profile.post_init.stack.status = ProbeStatus::Ok;
+    profile.post_init.stack.probe_complete = true;
+    profile.post_init.stack.size = 4ULL * 1024ULL * 1024ULL;
+    profile.post_init.stack.mapped_bytes = 2ULL * 1024ULL * 1024ULL;
+    profile.post_init.stack.unmapped_bytes = 2ULL * 1024ULL * 1024ULL;
+    profile.post_init.stack.largest_contiguous_unmapped_bytes = 2ULL * 1024ULL * 1024ULL;
+    profile.post_init.stack.aligned_free_span_bytes = 0ULL;
+    profile.graphics.egl_gles_status = "unsupported";
+    const auto rows = build_host_profile_rows(&profile);
+    const auto find = [&](const std::string& label) -> const kaibench::ui::InfoRow* {
+        for (const auto& row : rows) {
+            if (row.label == label) {
+                return &row;
+            }
+        }
+        return nullptr;
+    };
+    for (const char* category : {"Host identity", "CPU & threads", "Physical memory", "Virtual memory",
+                                 "Kernel resources", "Graphics & runtime", "Allocation test",
+                                 "Early startup", "Later snapshots"}) {
+        KB_EXPECT_TRUE(find(category) != nullptr);
+    }
+    const auto* budget = find("Process budget");
+    KB_EXPECT_TRUE(budget != nullptr && budget->is_ok);
+    KB_EXPECT_TRUE(budget->value.find("MiB") != std::string::npos);
+    const auto* used = find("Used");
+    KB_EXPECT_TRUE(used != nullptr && used->is_warning);
+    KB_EXPECT_TRUE(used->value.find("0.0 MiB") == std::string::npos);
+    const auto* stack = find("Stack region · Size");
+    KB_EXPECT_TRUE(stack != nullptr);
+    KB_EXPECT_EQ(stack->value, std::string("4.0 MiB"));
+    const auto* aligned = find("Stack region · Aligned free span");
+    KB_EXPECT_TRUE(aligned != nullptr);
+    KB_EXPECT_EQ(aligned->value, std::string("0.0 MiB"));
+    const auto* egl = find("EGL/OpenGL ES");
+    KB_EXPECT_TRUE(egl != nullptr);
+    KB_EXPECT_EQ(egl->value, std::string("unsupported"));
+    KB_EXPECT_FALSE(egl->is_ok);
+    KB_EXPECT_FALSE(egl->is_warning);
+    bool saw_not_tested = false;
+    for (const auto& row : rows) {
+        if (row.value == "not_tested") {
+            saw_not_tested = true;
+        }
+    }
+    KB_EXPECT_TRUE(saw_not_tested);
 }
 
 }  // namespace

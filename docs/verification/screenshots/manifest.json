@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "font_backend": "freetype (host: embedded Noto Sans subsets)",
-  "renderer_inputs_sha256": "dffdbef084090dea966783c5f71e64efba68b3164d0d5efb108dee2456d96934",
+  "renderer_inputs_sha256": "2d8f2ede8e999ccfdedb41310dd05e7d42c3558888ac3e14887d0026ad2f8a8d",
   "screenshots": {
     "01_overview_idle_1280x720.png": {
       "sha256": "69dcce557c9aa50f387eed2d13550b5720cca4dbd19a26f7f3f46b803f76d372",
@@ -80,6 +80,11 @@
     },
     "24_host_profile.png": {
       "sha256": "051565601edfe44652a75ed59940a86be8f8e40556707f6257a8e253718ed2fa",
+      "width": 1280,
+      "height": 720
+    },
+    "25_host_profile_detail.png": {
+      "sha256": "3b053c21c169f0fbc1f8b0310cfdcccdb0d1aa4fe28a9366c9926e545a15793e",
       "width": 1280,
       "height": 720
     },

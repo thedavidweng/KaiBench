@@ -25,4 +25,4 @@ The same file also shows that mapping permission, code memory, and GPU allocatio
 
 ## What KaiBench keeps from this
 
-Host Profile measures each region on its own: stack, alias, heap, ASLR, and the whole process address space. It records process memory, heap-override size, and allocator capacity as separate fields. It does not decide whether another homebrew title can launch.
+Host Profile measures each region on its own: stack, alias, heap, ASLR, and the whole process address space. Adjacent unmapped spans are merged, both ends are aligned, and a walk that stops early is recorded as incomplete. It records process memory, heap-override size, and allocator capacity as separate fields. It does not copy that file's heap targets, stack reservations, image-pool size, or alias thresholds, and it does not decide whether another homebrew title can launch.

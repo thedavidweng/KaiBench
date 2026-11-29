@@ -184,13 +184,13 @@ void fill_resource_limits(HostSnapshot& snap) {
     }
     const Handle handle = static_cast<Handle>(*handle_probe.value);
     query_one_limit(snap.memory_limit, handle, LimitableResource_Memory, "LimitableResource_Memory");
-    query_one_limit(snap.thread_limit, handle, LimitableResource_Thread, "LimitableResource_Thread");
-    query_one_limit(snap.event_limit, handle, LimitableResource_Event, "LimitableResource_Event");
+    query_one_limit(snap.thread_limit, handle, LimitableResource_Threads, "LimitableResource_Threads");
+    query_one_limit(snap.event_limit, handle, LimitableResource_Events, "LimitableResource_Events");
     query_one_limit(snap.transfer_memory_limit,
                     handle,
-                    LimitableResource_TransferMemory,
-                    "LimitableResource_TransferMemory");
-    query_one_limit(snap.session_limit, handle, LimitableResource_Session, "LimitableResource_Session");
+                    LimitableResource_TransferMemories,
+                    "LimitableResource_TransferMemories");
+    query_one_limit(snap.session_limit, handle, LimitableResource_Sessions, "LimitableResource_Sessions");
     svcCloseHandle(handle);
 }
 
