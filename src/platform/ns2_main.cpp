@@ -13,6 +13,8 @@
 #include <switch.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -94,31 +96,81 @@ int main(int argc, char* argv[]) {
                                                   kaibench::ui::Canvas::kLogicalHeight));
     hidInitializeTouchScreen();
 
-    // Probe Vulkan capabilities before opening Framebuffer so temporary probe teardown
-    // never leaves Vi2Layer/GSV1 in a dirty state before GPU benchmarks open VkDevice.
-    kaibench::gpu::VulkanCapabilityReport gpu_caps{};
-    auto gpu_backend = kaibench::gpu::probe_and_create_default_gpu_backend(gpu_caps);
+    const std::string report_dir = kaibench::report::default_report_directory();
+    std::string lifecycle_log;
+    auto record_stage = [&](const char* stage, std::int64_t result) {
+        lifecycle_log += std::string(stage) + ": " + std::to_string(result) + "\n";
+        std::error_code ec;
+        std::filesystem::create_directories(report_dir, ec);
+        const std::string path = report_dir + "/lifecycle.log";
+        const std::string tmp = path + ".tmp";
+        FILE* log = ec ? nullptr : std::fopen(tmp.c_str(), "wb");
+        if (log == nullptr) {
+            std::fprintf(stderr, "KaiBench cannot save lifecycle log\n");
+            return;
+        }
+        const bool written = std::fwrite(lifecycle_log.data(), 1, lifecycle_log.size(), log) ==
+                             lifecycle_log.size();
+        const bool closed = std::fclose(log) == 0;
+        if (!written || !closed || std::rename(tmp.c_str(), path.c_str()) != 0) {
+            std::fprintf(stderr, "KaiBench cannot commit lifecycle log\n");
+        }
+    };
+    record_stage("startup", 0);
+
+    // The temporary probe retires its GSV session before the framebuffer opens.
+    auto gpu_caps = kaibench::gpu::probe_default_vulkan_capabilities();
+    record_stage("capability_probe", gpu_caps.init_result);
+    std::shared_ptr<kaibench::gpu::IGpuBackend> gpu_backend;
 
     kaibench::ui::CoexistenceCoordinator coord;
     NWindow* win = nwindowGetDefault();
 
     Framebuffer fb{};
     bool fb_open = false;
-    if (win != nullptr &&
-        R_SUCCEEDED(framebufferCreate(&fb, win, kFbWidth, kFbHeight, PIXEL_FORMAT_RGBA_8888, 2)) &&
-        R_SUCCEEDED(framebufferMakeLinear(&fb))) {
-        fb_open = (coord.acquire_ui_framebuffer() == kaibench::ui::CoexistenceStatus::Ok);
-    }
-    if (!fb_open) {
-        if (win != nullptr) framebufferClose(&fb);
+    auto open_framebuffer = [&]() {
+        if (win == nullptr) return false;
+        record_stage("framebuffer_create_begin", 0);
+        Result rc = framebufferCreate(&fb, win, kFbWidth, kFbHeight, PIXEL_FORMAT_RGBA_8888, 2);
+        record_stage("framebuffer_create", rc);
+        if (R_SUCCEEDED(rc)) {
+            rc = framebufferMakeLinear(&fb);
+            record_stage("framebuffer_linear", rc);
+        }
+        if (R_FAILED(rc)) {
+            framebufferClose(&fb);
+            return false;
+        }
+        fb_open = true;
+        return true;
+    };
+    auto release_layer = [&]() {
+        const Result rc = nwindowReleaseVi2Layer(win);
+        record_stage("release_vi2_layer", rc);
+        return R_SUCCEEDED(rc);
+    };
+    bool gpu_session_active = false;
+    auto restore_ui = [&]() {
+        const auto status = coord.resume_ui_after_gpu(
+            [&]() {
+                gpu_backend.reset();
+                record_stage("vulkan_destroyed", 0);
+            },
+            release_layer,
+            open_framebuffer);
+        gpu_session_active = false;
+        record_stage("ui_restored", static_cast<std::int32_t>(status));
+        return status == kaibench::ui::CoexistenceStatus::Ok;
+    };
+    if (!open_framebuffer() ||
+        coord.acquire_ui_framebuffer() != kaibench::ui::CoexistenceStatus::Ok) {
         return 1;
     }
 
-    coord.begin_vulkan_offscreen(gpu_caps.init_result);
+    record_stage("ui_ready", 0);
     kaibench::platform::SystemProbeSnapshot probes = refresh_probes(gpu_caps);
     kaibench::ui::AppState app_state{};
 
-    const std::string report_dir = kaibench::report::default_report_directory();
     auto reload_history = [&](std::vector<kaibench::report::SavedReportEntry>& out_entries) {
         out_entries = kaibench::report::list_saved_reports(report_dir).entries;
         std::vector<std::string> ids;
@@ -181,6 +233,32 @@ int main(int argc, char* argv[]) {
         if (app_state.pending_run_request.has_value() && !runner.is_running()) {
             const auto profile = *app_state.pending_run_request;
             app_state.pending_run_request.reset();
+            const std::string suite =
+                app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
+            if (suite == "gpu" || suite == "full") {
+                const auto status = coord.suspend_ui_for_gpu(
+                    [&]() {
+                        framebufferClose(&fb);
+                        fb_open = false;
+                        record_stage("framebuffer_closed", 0);
+                        return true;
+                    },
+                    release_layer,
+                    [&]() {
+                        record_stage("vulkan_initialize_begin", 0);
+                        gpu_backend = kaibench::gpu::probe_and_create_default_gpu_backend(gpu_caps);
+                        record_stage("vulkan_initialized", gpu_caps.init_result);
+                        return gpu_caps.init_result;
+                    });
+                gpu_session_active = true;
+                if (status != kaibench::ui::CoexistenceStatus::Ok &&
+                    status != kaibench::ui::CoexistenceStatus::VulkanUnavailable) {
+                    record_stage("gpu_handoff_failed", static_cast<std::int32_t>(status));
+                    if (!restore_ui()) break;
+                    app_state.cta_notice = "GPU handoff failed; see lifecycle.log";
+                    continue;
+                }
+            }
             probes = refresh_probes(gpu_caps);
 
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
@@ -195,16 +273,21 @@ int main(int argc, char* argv[]) {
 
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
-            cfg.suite = app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
+            cfg.suite = suite;
             app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();
             cfg.persist_to_disk = true;
 
+            record_stage("benchmark_start", 0);
             if (runner.start(cfg, probes, std::move(hooks))) {
                 app_state.benchmark_running = true;
                 was_running = true;
                 last_rendered_step = 0xFFFFFFFFU;
                 last_rendered_cancel = false;
+            } else {
+                record_stage("benchmark_start_failed", 0);
+                if (gpu_session_active && !restore_ui()) break;
+                app_state.cta_notice = "Could not start benchmark; see lifecycle.log";
             }
         }
 
@@ -226,6 +309,8 @@ int main(int argc, char* argv[]) {
         if (was_running && !is_running_now) {
             runner.wait();
             last_report = std::make_shared<const kaibench::bench::BenchmarkReport>(runner.latest_report());
+            record_stage("benchmark_finished", static_cast<std::int32_t>(last_report->status));
+            if (gpu_session_active && !restore_ui()) break;
             recent.remember(last_report);
             was_running = false;
             app_state.benchmark_running = false;
@@ -300,7 +385,7 @@ int main(int argc, char* argv[]) {
     runner.wait();
 
     gpu_backend.reset();
-    if (gpu_caps.available) {
+    if (gpu_session_active) {
         coord.shutdown_vulkan();
     }
 
@@ -314,5 +399,6 @@ int main(int argc, char* argv[]) {
         coord.release_vi2_layer();
     }
 
+    record_stage("exit", 0);
     return 0;
 }

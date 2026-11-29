@@ -59,6 +59,8 @@ struct SubtestComparison {
 
     std::optional<double> value_a{};
     std::optional<double> value_b{};
+    std::optional<double> cv_percent_a{};
+    std::optional<double> cv_percent_b{};
     std::optional<double> signed_delta{};
     std::optional<double> b_normalized_ratio{};
     std::optional<double> raw_percent_delta{};

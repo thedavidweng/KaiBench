@@ -10,13 +10,17 @@
 
 ## Side-by-Side Comparison (`1280×720` Overview vs. `design/overview.png`)
 
+The table and committed captures below record the earlier layout. The current host-comparison revision preserves the shell and three-card geometry, but replaces score placeholders with unit-labeled ALU/FP32 medians, adds the current host Program ID, splits the action row into Run (`300×39`) and Compare (`133×39`), and adds Y comparison navigation. History and comparison use two-line rows so host IDs and metric values are not squeezed into the old value column. GPU results precede device capabilities. Do not treat the old images as captures of these changes.
+
+For local real-report replay, run the visual test with `KAIBENCH_REPLAY_REPORT_DIR` pointing to a directory containing at least two saved reports and `KAIBENCH_DUMP_SCREENSHOTS_DIR` pointing to an output directory. Captures `19`–`23` cover Overview, History, comparison, conditions and GPU results at both 720p and 1080p. This replays existing data through controller navigation and the production renderer, not new console measurements.
+
 | Element | Normative Spec (`SPEC.md` / `design/overview.png`) | Rendered Output (`01_overview_idle_1280x720.png`) | Status |
 |---|---|---|---|
 | Header (`y=0..48`) | Benchmark-bars glyph (`x=23`), `KaiBench` (`x=44`), `v0.1 · Switch 2` right-aligned (`x=618`), white rule at `y=48` spanning `x=15..625` | Exact palette & alignment (`2x` scaled to `1280×720`) | Pass |
 | Sidebar (`x=0..158`) | `#323232` fill; `Overview`, `CPU`, `GPU`, `Memory`, `Storage`, `Stress Test`, `History`, `System Info` at 28-unit spacing from `y=60`; active item marked by a 2-unit `#00FFCC` accent bar | Exact item order, spacing, accent bar, and sidebar fill | Pass |
 | Overview Header & Context | `System overview`, `Nintendo Switch 2 · Handheld`, context strip (`x=175, y=112, 443×34`) with `#00FFCC` dot | Exact coordinates, dot position `(188, 129)`, hairline row rules | Pass |
 | Summary Cards (`y=158`) | 3 equal `141×76` cards (`10`-unit gaps): `Single-Core`, `Multi-Core`, `GPU Vulkan` showing `—` and `Not tested` | Exact card geometry, hairline `#4E4E4E` borders, `—` / `Not tested` | Pass |
-| Primary CTA (`y=246`) | `Run Full Benchmark` (`443×39`, Horizon button with `#40C8E8` focus frame and `#00FFCC` label) | Exact geometry, focus frame, and profile hint | Pass |
+| Primary CTA (`y=246`) | `Run Performance Benchmark` (`443×39`, Horizon button with `#40C8E8` focus frame and `#00FFCC` label) | Original geometry; updated wording limits the action to CPU/Memory/GPU | Host renderer verified; committed overview reference predates the wording change |
 | Footer (`y=323..360`) | White rule at `y=323`, `Local results only` left, Horizon circular button glyphs + hints right | Exact rule, `Ⓐ Ⓑ Ⓧ ⊕` glyphs, dynamic action hints | Pass |
 
 *Renderer note:* Text is rasterized by FreeType from the bundled Noto Sans Regular (SIL OFL-1.1) on both host and NRO, so host captures and console rendering use identical glyphs; controller hints use Horizon-style circular glyphs instead of literal `(A)` labels.
@@ -24,6 +28,8 @@
 ## Captured States & Findings
 
 Generated via `KAIBENCH_DUMP_SCREENSHOTS_DIR=... ./build-host/kaibench_visual_parity_tests`:
+
+The current renderer also captures a **Before you start** screen at `1280×720` and `1920×1080`, with Back and Start focus states and the GPU-only variant (`16`–`18`). It explains the black screen, asks the user not to power off/restart, and describes B cancellation. Host tests drive real controller/touch state transitions; console confirmation still needs a new hardware run. Existing committed captures below predate this confirmation screen and the CTA rename.
 
 | Capture | State Covered | Key Findings |
 |---|---|---|

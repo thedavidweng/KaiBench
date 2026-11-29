@@ -185,6 +185,51 @@ KB_TEST(runner_skips_oversized_subtest_with_explicit_bytes_and_handles_validatio
     std::filesystem::remove_all(temp_dir);
 }
 
+KB_TEST(available_memory_uses_free_allocator_heap_when_system_memory_counts_reserved_heap) {
+    constexpr std::uint64_t total_memory = 9592373248ULL;
+    constexpr std::uint64_t used_memory = 9588355072ULL;
+    constexpr std::uint64_t allocator_total = 9504686080ULL;
+    constexpr std::uint64_t allocator_free = 9462415360ULL;
+
+    auto snap = make_ns2_probe_snapshot(0x3FULL, total_memory, used_memory);
+    snap.allocator_total_bytes = ProbeValue<std::uint64_t>::ok(allocator_total, "heapGetTotalSize");
+    snap.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(allocator_free, "heapGetFreeSize");
+
+    KB_EXPECT_EQ(compute_available_memory_bytes(snap),
+                 std::optional<std::uint64_t>(allocator_free));
+}
+
+KB_TEST(runner_executes_small_workloads_with_free_preallocated_heap) {
+    constexpr std::uint64_t total_memory = 9592373248ULL;
+    constexpr std::uint64_t used_memory = 9588355072ULL;
+    constexpr std::uint64_t allocator_total = 9504686080ULL;
+    constexpr std::uint64_t allocator_free = 9462415360ULL;
+
+    BenchmarkRunner runner;
+    auto snap = make_ns2_probe_snapshot(0x3FULL, total_memory, used_memory);
+    snap.allocator_total_bytes = ProbeValue<std::uint64_t>::ok(allocator_total, "heapGetTotalSize");
+    snap.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(allocator_free, "heapGetFreeSize");
+
+    PlatformHooks hooks = default_platform_hooks();
+    hooks.safety_margin_bytes = 32ULL * 1024ULL * 1024ULL;
+    hooks.build_suite = [](RunProfile, const std::vector<std::int32_t>&) {
+        return make_fake_suite(4096ULL, 4096ULL, false, 0);
+    };
+
+    RunConfig cfg{RunProfile::Quick, "cpu", "", "run-preallocated-heap", false};
+    KB_EXPECT_TRUE(runner.start(cfg, snap, hooks));
+    runner.wait();
+
+    const BenchmarkReport rep = runner.latest_report();
+    KB_EXPECT_EQ(rep.status, RunStatus::Completed);
+    KB_EXPECT_EQ(rep.results.size(), 2U);
+    for (const auto& result : rep.results) {
+        KB_EXPECT_EQ(result.status, SubtestStatus::Completed);
+        KB_EXPECT_EQ(result.available_bytes, std::optional<std::uint64_t>(allocator_free));
+        KB_EXPECT_TRUE(result.metrics.median_value.has_value());
+    }
+}
+
 KB_TEST(runner_records_affinity_pin_failure_and_core_migration) {
     BenchmarkRunner runner;
     auto snap = make_ns2_probe_snapshot(0x07ULL, 4ULL * 1024ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL);

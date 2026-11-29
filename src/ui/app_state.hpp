@@ -31,6 +31,7 @@ enum class FocusZone {
 enum class OverviewFocusItem {
     ContextStrip = 0,
     BenchmarkCta = 1,
+    Compare = 2,
 };
 
 enum class SuiteFocusItem {
@@ -72,6 +73,12 @@ struct TouchInput {
     std::int32_t y_logical{0};
 };
 
+struct BenchmarkConfirmation {
+    std::string suite;
+    bench::RunProfile profile;
+    bool start_focused{false};
+};
+
 struct AppState {
     PageId active_page{PageId::Overview};
     FocusZone focus_zone{FocusZone::Content};
@@ -88,6 +95,7 @@ struct AppState {
 
     // Benchmark runner UI bridge
     bool benchmark_running{false};
+    std::optional<BenchmarkConfirmation> benchmark_confirmation{};
     std::optional<bench::RunProfile> pending_run_request{};
     std::string pending_run_suite{"cpu"};
     std::string active_run_suite{"cpu"};

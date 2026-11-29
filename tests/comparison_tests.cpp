@@ -78,6 +78,30 @@ const SubtestComparison* find_item(const ReportComparison& cmp, const std::strin
     return nullptr;
 }
 
+KB_TEST(different_donor_program_ids_are_visible_as_an_intentional_comparison_axis) {
+    auto a = make_base_report("a", LaunchContextKind::Ns2Native, OperationMode::Docked,
+                              PerformanceMode::Boost, RunStatus::Completed);
+    auto b = a;
+    b.run_id = "b";
+    a.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000010000ULL, "svcGetInfo");
+    b.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000020000ULL, "svcGetInfo");
+    a.results.push_back(make_subtest("cpu.int.single", "cpu", "GOPS", "iops", 12.0));
+    b.results.push_back(make_subtest("cpu.int.single", "cpu", "GOPS", "iops", 10.0));
+    const auto cmp = compare_reports(a, b);
+    KB_EXPECT_EQ(cmp.context.experiment_class, ComparisonExperimentClass::IntentionalCrossContext);
+    bool saw_host = false;
+    for (const auto& env : cmp.context.env_items) {
+        if (env.label == "Host Program ID") {
+            saw_host = env.intentional_axis &&
+                       env.value_a == "0x0400000000010000" &&
+                       env.value_b == "0x0400000000020000";
+        }
+    }
+    KB_EXPECT_TRUE(saw_host);
+    KB_EXPECT_EQ(cmp.comparable_count, 1U);
+    KB_EXPECT_TRUE(std::abs(*cmp.items[0].normalized_gain_percent - 20.0) < 1e-8);
+}
+
 KB_TEST(cross_context_comparison_computes_throughput_and_reversed_latency_ratios) {
     // Run A: ns2_native; Run B: ns1_compat (reference)
     auto rep_a = make_base_report(

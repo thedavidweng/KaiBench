@@ -6,9 +6,9 @@
 
 KaiBench is an offline, controller-first performance benchmark and hardware diagnostics NRO for Nintendo Switch 2 consoles running kaiHEN. It measures CPU, memory, and Vulkan (OunceVK) GPU subsystems with a Horizon-styled interface, and persists every run as an atomic JSON v1 report for local history and A/B comparison.
 
-The project is still experimental. KaiBench works completely offline, writes only under `sdmc:/config/KaiBench/`, and never touches system files, clocks, fan curves, saves, or the network.
+The project is still experimental. The KaiBench app runs offline, writes only under `sdmc:/config/KaiBench/`, and never touches system files, clocks, fan curves, saves, or the network. This runtime constraint does not restrict development, CI, or maintainer-authorized artifact transfers.
 
-> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation are **verified**. Real console execution and dual-context qualification (`ns2_native` vs. `ns1_compat`) are **Pending Console Access** (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
+> **Verification Status:** Host unit tests, ASan+UBSan, JSON Schema v1.0 checks, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation are **verified**. Real NS2 native console qualification is **Pending Console Access**. NS1 compatibility-context qualification is an unvalidated roadmap item, not a release gate (see [`docs/verification/hardware-acceptance.md`](docs/verification/hardware-acceptance.md) and [`provenance/release-status.json`](provenance/release-status.json)).
 
 ## Screenshots
 
@@ -20,8 +20,8 @@ The project is still experimental. KaiBench works completely offline, writes onl
 
 - **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/KaiBench/KaiBench.nro`).
 - **Horizon-styled UI:** Follows the Horizon OS (System Settings) Basic Black palette and layout shared with [KaiLocale](https://github.com/thedavidweng/kailocale), rendered on a `640×360` logical canvas with the bundled Noto Sans font (SIL OFL-1.1) rasterized by FreeType on host and console alike.
-- **Launch-context classification:** Runs the same binary across `ns2_native`, `ns1_compat`, and `unknown` contexts, classifying via multi-signal probe evidence (`svcGetInfo(InfoType_ProgramId)` + loader/HEN flags + memory/core/Vulkan probes) with raw evidence preserved.
-- **Honest measurement:** Quick and Standard profiles for CPU (Int/FP32/FP64/NEON/SHA-256/Zstd/Matmul/MT), Memory (sequential bandwidth + Sattolo pointer-chase latency `16 KiB..64 MiB`), and offscreen Vulkan compute & graphics (`1280×720` / `1920×1080`, `vk_timestamp` vs `wall_clock_fence`). No fabricated scores: unmeasured suites show `—` / `Not tested`, measured suites show `Measured` with `Score pending` until a real baseline exists, and `SKIPPED_INSUFFICIENT_MEMORY` skips never downsize datasets.
+- **Launch-context classification:** Reports `ns2_native`, `ns1_compat`, or `unknown` using multi-signal probe evidence (`svcGetInfo(InfoType_ProgramId)` + loader/HEN flags + memory/core/Vulkan probes), preserving raw evidence. NS2 native is the validated target; NS1 compatibility behavior remains unqualified and on the roadmap.
+- **Honest measurement:** Quick and Standard profiles for CPU (Int/FP32/FP64/NEON/SHA-256/Zstd/Matmul/MT), Memory (sequential bandwidth + Sattolo pointer-chase latency `16 KiB..64 MiB`), and offscreen Vulkan compute & graphics (`1280×720` / `1920×1080`, `vk_timestamp` vs `wall_clock_fence`). Overview shows actual CPU ALU throughput (`GOPS`, single/max-permitted cores) and GPU FP32 throughput (`GFLOP/s`) for the current host Program ID and mode. Compare saved runs by host, raw values, deltas and sample variation. No fabricated normalized scores; unmeasured workloads show `—` / `Not tested`, and `SKIPPED_INSUFFICIENT_MEMORY` skips never downsize datasets.
 - **Safe operation:** Read-only system & Vulkan probes, `<= 1 s` cancellation with partial JSON persistence, frozen redraw/telemetry during timed slices, and honest Planned-for-P1 Storage and Stress Test pages with zero fake metrics.
 - **History & comparison:** Saved JSON v1 runs listed newest-first with two-run A/B comparison, environment-difference labeling, and comparability guards.
 

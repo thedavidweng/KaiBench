@@ -2,10 +2,12 @@
 #include "platform/system_probes.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
+#include "ui/font.hpp"
 #include "ui/renderer.hpp"
 
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -124,6 +126,41 @@ KB_TEST(renders_1280x720_overview_matching_approved_layout_and_palette) {
     }
 }
 
+KB_TEST(overview_displays_the_measured_number_instead_of_a_score_placeholder) {
+    constexpr int width = 1280, height = 720;
+    std::vector<std::uint32_t> actual(width * height, 0U);
+    Canvas canvas(actual.data(), width, height, width);
+    auto snap = make_overview_fixture(true);
+    kaibench::bench::BenchmarkReport report{};
+    report.suite = "full";
+    report.probes = snap;
+    report.environment.operation_mode = OperationMode::Handheld;
+    report.environment.performance_mode = PerformanceMode::Normal;
+    report.status = kaibench::bench::RunStatus::Completed;
+    kaibench::bench::WorkloadResult result{};
+    result.test_id = "cpu.int.single";
+    result.suite = "cpu";
+    result.status = kaibench::bench::SubtestStatus::Completed;
+    result.metrics.median_value = 1.26820048873;
+    result.metrics.unit = "GOPS";
+    report.results.push_back(result);
+    AppState state;
+    render_app_frame(canvas, state, snap, nullptr, &report);
+
+    auto expected = actual;
+    Canvas expected_canvas(expected.data(), width, height, width);
+    expected_canvas.fill_logical_rect(187, 186, 118, 20, pal::kSidebar);
+    kaibench::ui::draw_text(expected_canvas, 187, 186, "1.27", 14, pal::kAccent);
+    bool matches_number = true;
+    for (int y = 372; y < 412; ++y) {
+        for (int x = 374; x < 610; ++x) {
+            const auto index = static_cast<std::size_t>(y * width + x);
+            if (actual[index] != expected[index]) matches_number = false;
+        }
+    }
+    KB_EXPECT_TRUE(matches_number);
+}
+
 KB_TEST(unknown_launch_context_renders_warning_dot_and_system_info_rows_preserve_errors) {
     constexpr int kW = 1280;
     constexpr int kH = 720;
@@ -149,6 +186,76 @@ KB_TEST(unknown_launch_context_renders_warning_dot_and_system_info_rows_preserve
         }
     }
     KB_EXPECT_TRUE(saw_program_id_rc);
+}
+
+KB_TEST(overview_uses_fixed_workloads_and_preserves_partial_cancelled_and_invalid_states) {
+    using namespace kaibench::bench;
+    using kaibench::ui::build_overview_metrics;
+    BenchmarkReport report{};
+    report.status = RunStatus::Cancelled;
+    WorkloadResult result{};
+    result.test_id = "cpu.int.single";
+    result.status = SubtestStatus::Completed;
+    result.metrics.median_value = 1.2682;
+    result.metrics.unit = "GOPS";
+    result.suite = "cpu";
+    report.results.push_back(result);
+    result.test_id = "cpu.int.mt.max";
+    result.workload_mode = "max_permitted_cores";
+    result.thread_count = 6U;
+    result.metrics.median_value = 7.39955;
+    report.results.push_back(result);
+    result.test_id = "gpu.compute.fp32.fma";
+    result.suite = "gpu";
+    result.metrics.unit = "GFLOP/s";
+    result.metrics.median_value = 1513.6598;
+    report.results.push_back(result);
+    auto cards = build_overview_metrics(&report, &report);
+    KB_EXPECT_EQ(cards[0].value, "1.27");
+    KB_EXPECT_EQ(cards[0].detail, "GOPS \xC2\xB7 ALU \xC2\xB7 1T");
+    KB_EXPECT_EQ(cards[1].value, "7.40");
+    KB_EXPECT_TRUE(cards[1].detail.find("6T") != std::string::npos);
+    KB_EXPECT_EQ(cards[2].value, "1513.66");
+    KB_EXPECT_EQ(cards[2].detail, "GFLOP/s \xC2\xB7 FP32");
+
+    // Another GPU workload is not a replacement for the named FP32 metric.
+    report.results[2].test_id = "gpu.compute.fp16.fma";
+    cards = build_overview_metrics(&report, &report);
+    KB_EXPECT_FALSE(cards[2].measured);
+    KB_EXPECT_EQ(cards[2].detail, "Cancelled");
+    report.results[0].metrics.median_value = std::numeric_limits<double>::infinity();
+    report.results[1].status = SubtestStatus::SkippedInsufficientMemory;
+    cards = build_overview_metrics(&report, nullptr);
+    KB_EXPECT_FALSE(cards[0].measured);
+    KB_EXPECT_EQ(cards[0].detail, "Invalid measurement");
+    KB_EXPECT_EQ(cards[1].detail, "Skipped (Low Mem)");
+    KB_EXPECT_EQ(cards[2].detail, "Not tested");
+}
+
+KB_TEST(current_host_results_survive_relaunch_without_leaking_another_hosts_measurements) {
+    using namespace kaibench::bench;
+    using namespace kaibench::report;
+    using kaibench::ui::find_current_host_report;
+    auto snap = make_overview_fixture(true);
+    BenchmarkReport host_a{};
+    host_a.suite = "full";
+    host_a.probes = snap;
+    host_a.environment.operation_mode = OperationMode::Handheld;
+    host_a.environment.performance_mode = PerformanceMode::Normal;
+    auto host_b = host_a;
+    host_b.probes.program_id = ProbeValue<std::uint64_t>::ok(0x0400000000020000ULL, "svcGetInfo");
+    std::vector<SavedReportEntry> history(2);
+    history[0].report = host_b;
+    history[1].report = host_a;
+    KB_EXPECT_EQ(find_current_host_report("cpu", snap, &host_b, nullptr, &history), &history[1].report);
+    KB_EXPECT_EQ(find_current_host_report("gpu", snap, nullptr, nullptr, &history), &history[1].report);
+    history.resize(1);
+    KB_EXPECT_TRUE(find_current_host_report("cpu", snap, &host_b, &host_b, &history) == nullptr);
+    KB_EXPECT_EQ(find_current_host_report("cpu", snap, &host_a, nullptr, &history), &host_a);
+    snap.operation_mode = ProbeValue<OperationMode>::ok(OperationMode::Docked, "applet");
+    KB_EXPECT_TRUE(find_current_host_report("cpu", snap, &host_a, nullptr, &history) == nullptr);
+    snap = make_overview_fixture(false);
+    KB_EXPECT_TRUE(find_current_host_report("cpu", snap, &host_a, nullptr, &history) == nullptr);
 }
 
 }  // namespace

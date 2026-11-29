@@ -73,12 +73,13 @@ KB_TEST(overview_cta_and_plus_exit_behave_honestly) {
     AppState state;
     KB_EXPECT_TRUE(state.cta_notice.empty());
 
-    // Pressing A on Overview CTA displays honest pre-P0-03 notice
+    // The warning opens before any run is queued.
     state.apply_buttons(NavButton::A);
     KB_EXPECT_FALSE(state.cta_notice.empty());
-    KB_EXPECT_EQ(state.pending_run_suite, "full");
-    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
+    KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
     KB_EXPECT_FALSE(state.should_exit);
+    state.apply_buttons(NavButton::B);
 
     // Up moves focus to Launch Context strip; A jumps to System Info
     state.apply_buttons(NavButton::Up);
@@ -109,14 +110,14 @@ KB_TEST(touch_navigation_activates_tabs_and_cta_without_double_trigger) {
     KB_EXPECT_EQ(state.active_page, PageId::Overview);
     KB_EXPECT_EQ(state.focused_nav_index, 0U);
 
-    // Release and tap Run Full Benchmark CTA (x=300, y=260)
+    // Release and tap the performance benchmark CTA.
     state.apply_touch(TouchInput{false, 0, 0});
     state.apply_touch(TouchInput{true, 300, 260});
     KB_EXPECT_EQ(state.focus_zone, FocusZone::Content);
     KB_EXPECT_EQ(state.overview_focus, OverviewFocusItem::BenchmarkCta);
     KB_EXPECT_FALSE(state.cta_notice.empty());
-    KB_EXPECT_EQ(state.pending_run_suite, "full");
-    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
+    KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
 }
 
 KB_TEST(left_stick_deadzone_maps_cleanly_to_directions) {
@@ -126,6 +127,65 @@ KB_TEST(left_stick_deadzone_maps_cleanly_to_directions) {
     KB_EXPECT_EQ(translate_left_stick(25000, 0), NavButton::Right);
     KB_EXPECT_EQ(translate_left_stick(0, 25000), NavButton::Up);
     KB_EXPECT_EQ(translate_left_stick(0, -25000), NavButton::Down);
+}
+
+KB_TEST(performance_benchmark_requires_explicit_confirmation_before_any_run_request) {
+    AppState state;
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
+    KB_EXPECT_EQ(state.pending_run_suite, "full");
+}
+
+KB_TEST(black_screen_warning_defaults_to_cancel_and_blocks_underlying_navigation) {
+    AppState state;
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_touch(TouchInput{true, 60, 266});
+    KB_EXPECT_EQ(state.active_page, PageId::Overview);
+    state.apply_buttons(NavButton::Plus | NavButton::X);
+    KB_EXPECT_FALSE(state.should_exit);
+    KB_EXPECT_EQ(state.overview_profile, kaibench::bench::RunProfile::Standard);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::A);
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::B | NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+}
+
+KB_TEST(black_screen_warning_requires_a_fresh_touch_to_start) {
+    AppState state;
+    state.apply_touch(TouchInput{true, 300, 260});
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_touch(TouchInput{true, 450, 280});
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_touch(TouchInput{false, 0, 0});
+    state.apply_touch(TouchInput{true, 450, 280});
+    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Standard);
+    KB_EXPECT_EQ(state.pending_run_suite, "full");
+}
+
+KB_TEST(confirmation_preserves_quick_profile_and_each_run_warns_again) {
+    AppState state;
+    state.apply_buttons(NavButton::X);
+    state.apply_buttons(NavButton::A);
+    state.apply_buttons(NavButton::X);
+    KB_EXPECT_EQ(state.benchmark_confirmation->profile, kaibench::bench::RunProfile::Quick);
+    const auto hints = footer_hints(state);
+    KB_EXPECT_EQ(hints.size(), 3U);
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.pending_run_request, kaibench::bench::RunProfile::Quick);
+    state.pending_run_request.reset();
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.benchmark_confirmation->start_focused);
+    state.apply_touch(TouchInput{true, 250, 280});
+    KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
 }
 
 }  // namespace

@@ -10,14 +10,14 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 |---|---|---|
 | `schema_version` | string | Fixed `"1.0"` |
 | `run_id` | string | Unique report ID (`kb-<utc>-<seq>` for app runs, `fixture-*` for synthetic fixtures) |
-| `suite` | string | `"cpu"`, `"memory"`, `"gpu"`, or `"full"` |
+| `suite` | string | `"cpu"`, `"memory"`, `"gpu"`, or `"full"` (legacy ID for the Overview performance benchmark: CPU + memory + GPU only, never Storage/Stress Test) |
 | `profile` | string | `"quick"` or `"standard"` |
 | `status` | string | `"completed"`, `"partial"`, `"cancelled"`, or `"failed"` |
 | `created_at_utc` | string | ISO-8601 UTC timestamp |
 | `created_at_epoch_s` | uint64 | Unix epoch seconds |
 | `started_at_ns` / `finished_at_ns` | uint64 | Monotonic timestamps in `ns` |
 | `build_info` | object | App version, target, compiler, flags, `zstd_version`, shader compiler/flags/catalog SHA-256 |
-| `environment` | object | `operation_mode`, `performance_mode`, `hos_version`, `firmware_version`, `allowed_core_mask`, `permitted_cores`, `environment_changed` |
+| `environment` | object | `operation_mode`, `performance_mode`, numeric `hos_version` from libnx, `firmware_version` display string from `set:sys`, `allowed_core_mask`, `permitted_cores`, `environment_changed` |
 | `launch_context` | object | `kind` (`"ns2_native"` \| `"ns1_compat"` \| `"unknown"`), `program_id`, `hos_is_kaihen`, `evidence[]` |
 | `probes` | object | Guarded read-only probe values (`value`, `unit`, `status`, `source`, `raw_result`, `error`) + `vulkan_capabilities` |
 | `results` | array | Per-subtest measurements, comparability keys, `metrics`, `raw_samples`, `validation`, `affinity`, `memory_meta`, `graphics_meta` |
@@ -28,6 +28,7 @@ Every valid report contains these required top-level keys (`src/report/json_v1.c
 
 - **Units:** `ns` (latency/durations), `MiB/s` (bandwidth), `GFLOP/s` (FP compute), `GOPS` (integer ops), `MTris/s` / `MPix/s` / `MTex/s` / `FPS` / `KDraws/s` (offscreen graphics & draw submission), `Hz` (clocks), `mC` (millicelsius temperature), `bytes` (memory/sizes).
 - **Missing / Non-Finite Rule:** Non-finite numbers (`NaN`, `Infinity`) are **never** serialized. Missing or skipped numeric fields serialize as `null` paired with an explicit status (`SKIPPED_INSUFFICIENT_MEMORY`, `UNSUPPORTED`, `FAILED`, `CANCELLED`).
+- `created_at_utc`, `created_at_epoch_s`, and the timestamp in `run_id` use the console system clock. KaiBench does not synchronize time; set the console date and time before benchmarking if these values are wrong.
 
 ## Comparability Keys (`results[]`)
 

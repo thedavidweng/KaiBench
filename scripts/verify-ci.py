@@ -115,7 +115,6 @@ def verify_provenance() -> None:
 
     gates = status.get("verification_gates", {})
     for hw_gate in (
-        "hardware_ns1_compat_3x_standard",
         "hardware_ns2_native_3x_standard",
         "hardware_handheld_docked_comparison",
     ):
@@ -123,6 +122,10 @@ def verify_provenance() -> None:
             raise ValueError(f"release-status.json missing hardware gate: {hw_gate}")
         if not status.get("hardware_verified") and gates[hw_gate].get("status") != "pending_console_access":
             raise ValueError(f"Hardware gate {hw_gate} must remain pending_console_access until hardware verified")
+
+    ns1_roadmap = status.get("roadmap", {}).get("ns1_compat_hardware_qualification", {})
+    if ns1_roadmap.get("status") != "roadmap" or ns1_roadmap.get("required_for_release") is not False:
+        raise ValueError("NS1 compatibility hardware qualification must remain a non-release roadmap item")
 
     print(f"Provenance & SPIR-V digest verification OK ({len(digests) - 1} shaders verified)")
 

@@ -14,8 +14,8 @@ Single-context layout: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `
 
 ## KaiBench Invariants
 
-- **Non-destructive & offline:** Never make network calls, modify system/NAND/save/game files, force clock/fan/thermal overrides, or bundle exploit/donor/CFW code. Write only under `sdmc:/config/KaiBench/` using atomic `.tmp` + rename.
-- **Measurement integrity:** Never fabricate hardware results, never serialize `NaN`/`Infinity`, never emit scores without a real baseline (`—` / `Not tested` or `Measured` with `Score pending`), and never silently substitute CPU or another graphics API when Vulkan fails.
+- **Application runtime & safety:** KaiBench itself must remain offline at runtime and make no network calls. This is an app invariant, not a restriction on developers, CI, or maintainer-authorized artifact transfers. The app must not modify system/NAND/save/game files, force clock/fan/thermal overrides, or bundle exploit/donor/CFW code. It may write only under `sdmc:/config/KaiBench/` using atomic `.tmp` + rename.
+- **Measurement integrity:** Never fabricate hardware results, never serialize `NaN`/`Infinity`, and never emit normalized scores without a real baseline. Show real measurements with named workloads and units, or `—` / `Not tested`. Never silently substitute CPU or another graphics API when Vulkan fails.
 - **Low-memory & cancellation contracts:** Skip oversized fixed datasets/render targets with `SKIPPED_INSUFFICIENT_MEMORY` (never downsize). Keep timed slices `<= 500 ms` so `(B) Cancel` unwinds within `<= 1 s` and persists partial JSON.
 - **Isolation rules:** Isolate `vk_timestamp` from `wall_clock_fence` comparability groups; store `inferences` separately from raw `results`; pause UI redraw/telemetry during timed slices; keep the `640×360` Horizon-styled two-pane layout faithful to `design/overview.png`.
 - **Licensing:** Do not statically link GPL-2.0 (`libkaihen.a`) or LGPL-2.1 (`vkmark`) sources into `KaiBench.nro`.

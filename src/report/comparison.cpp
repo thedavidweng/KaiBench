@@ -111,6 +111,11 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
 
     const std::string lc_a = launch_context_short_id(a.probes.launch_context.kind);
     const std::string lc_b = launch_context_short_id(b.probes.launch_context.kind);
+    const auto host_id = [](const SystemProbeSnapshot& p) {
+        return p.program_id.ok() ? format_hex64(*p.program_id.value) : "Unknown";
+    };
+    const bool known_hosts = a.probes.program_id.ok() && b.probes.program_id.ok();
+    add_item("Host Program ID", host_id(a.probes), host_id(b.probes), known_hosts, !known_hosts);
     add_item("Launch Context", lc_a, lc_b, true, false);
 
     const std::string mode_a = std::string(operation_mode_label(a.environment.operation_mode)) + "/" +
@@ -144,6 +149,22 @@ ComparisonContextSummary build_context_summary(const BenchmarkReport& a,
              format_clocks_summary(b.probes),
              false,
              true);
+    const auto core_mask = [](const SystemProbeSnapshot& p) {
+        return p.allowed_core_mask.ok() ? format_hex64(*p.allowed_core_mask.value) : "Unknown";
+    };
+    const auto memory_budget = [](const SystemProbeSnapshot& p) {
+        return p.total_memory_bytes.ok() ? format_bytes_mib(*p.total_memory_bytes.value) : "Unknown";
+    };
+    const auto perf_config = [](const SystemProbeSnapshot& p) {
+        return p.performance_config.ok() ? format_hex32(*p.performance_config.value) : "Unknown";
+    };
+    const auto temperature = [](const SystemProbeSnapshot& p) {
+        return p.soc_temp_mc.ok() ? format_temp_mc(*p.soc_temp_mc.value) : "Unknown";
+    };
+    add_item("Allowed CPU mask", core_mask(a.probes), core_mask(b.probes), true, false);
+    add_item("Process memory budget", memory_budget(a.probes), memory_budget(b.probes), true, false);
+    add_item("Performance config", perf_config(a.probes), perf_config(b.probes), false, true);
+    add_item("SoC temperature", temperature(a.probes), temperature(b.probes), false, true);
     add_item("Profile / Status",
              std::string(run_profile_id(a.profile)) + " (" + run_status_id(a.status) + ")",
              std::string(run_profile_id(b.profile)) + " (" + run_status_id(b.status) + ")",
@@ -275,7 +296,7 @@ const char* experiment_class_label(ComparisonExperimentClass c) noexcept {
         case ComparisonExperimentClass::Controlled:
             return "Controlled comparison";
         case ComparisonExperimentClass::IntentionalCrossContext:
-            return "Intentional cross-context/mode";
+            return "Cross-host / context / mode";
         case ComparisonExperimentClass::CrossContextWithUncontrolledDiffs:
             return "Cross-context + uncontrolled diffs";
         case ComparisonExperimentClass::UncontrolledDifferences:
@@ -333,6 +354,8 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         item.direction = metric_direction_for_unit(ra.metrics.unit);
         item.value_a = ra.metrics.median_value;
         item.value_b = rb.metrics.median_value;
+        item.cv_percent_a = ra.metrics.cv_percent;
+        item.cv_percent_b = rb.metrics.cv_percent;
         item.thread_count_a = ra.thread_count;
         item.thread_count_b = rb.thread_count;
         item.workload_mode_a = ra.workload_mode;

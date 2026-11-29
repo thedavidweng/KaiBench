@@ -7,6 +7,7 @@
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,6 +20,23 @@ struct InfoRow {
     bool is_warning{false};
     bool is_ok{false};
 };
+
+struct OverviewMetric {
+    std::string title{};
+    std::string value{"\xE2\x80\x94"};
+    std::string detail{"Not tested"};
+    bool measured{false};
+};
+
+/// Fixed, named workloads, not composite scores or interchangeable substitutes.
+[[nodiscard]] std::array<OverviewMetric, 3> build_overview_metrics(
+    const bench::BenchmarkReport* cpu, const bench::BenchmarkReport* gpu);
+
+/// Never label a saved result from another host/mode as the current host's result.
+[[nodiscard]] const bench::BenchmarkReport* find_current_host_report(
+    const std::string& suite, const platform::SystemProbeSnapshot& snap,
+    const bench::BenchmarkReport* latest, const bench::BenchmarkReport* recent,
+    const std::vector<report::SavedReportEntry>* history);
 
 /// Builds the System Info probe rows (budget vs usage, heap vs allocator, core mask vs CPU, clocks, temps, evidence).
 [[nodiscard]] std::vector<InfoRow> build_system_info_rows(

@@ -1,8 +1,8 @@
 # KaiBench User Guide
 
-This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintendo Switch 2, running benchmarks, and comparing launch contexts locally.
+This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintendo Switch 2, running benchmarks, and comparing saved runs locally.
 
-> **Verification Notice:** Host tests and `KaiBench.nro` cross-compilation are verified. Real Nintendo Switch 2 console testing (`ns2_native` and `ns1_compat` qualification) is **Pending Console Access**.
+> **Verification Notice:** NS2 native Docked runs have produced complete reports. Full hardware acceptance, repeatability gates, and the new host-comparison UI still require console validation. Host report replay is not a new hardware run. NS1 compatibility-context qualification remains on the roadmap and is not required for the current release.
 
 ## 1. Installation (`hbmenu`)
 
@@ -11,7 +11,7 @@ This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintend
    sdmc:/switch/KaiBench/KaiBench.nro
    ```
    (If using a release archive `KaiBench-v*-ns2.tar.gz`, extract `sdmc/` onto the root of your SD card.)
-2. Launch `KaiBench` from `hbmenu` inside your target homebrew launch context (Switch 2 native title or 64-bit Switch 1 compatibility title).
+2. Launch `KaiBench` from `hbmenu` inside your Switch 2 native title homebrew context. NS1 compatibility-context qualification remains on the roadmap.
 3. KaiBench writes saved JSON v1 reports **only** under:
    ```text
    sdmc:/config/KaiBench/
@@ -23,20 +23,32 @@ This guide covers installing `KaiBench.nro`, navigating the dashboard on Nintend
 - **D-Pad / Left Stick:** Move focus between sidebar items or content controls, and scroll detail lists.
 - **A:** Open focused sidebar tab, toggle run selection `[A]`/`[B]` in History, or start the focused benchmark action.
 - **B:** Return focus to sidebar, back out of Comparison view, or **Cancel** an active benchmark (`<= 1 s` unwind).
-- **X:** On **Overview**, toggle Full Benchmark profile between `Standard (2w / 5s)` and `Quick (1w / 3s)`. In **History**, assign Run `A`.
-- **Y:** In **History**, assign Run `B`.
+- **X:** On **Overview**, toggle the performance benchmark profile between `Standard (2w / 5s)` and `Quick (1w / 3s)`. In **History**, assign Run `A`.
+- **Y:** On **Overview**, open saved-run comparison. In **History**, assign Run `B` (the reference).
 - **+ (Plus):** Exit cleanly when idle (disabled while a benchmark is actively running).
 - **Touchscreen:** Tap sidebar tabs, context strip, profile buttons, History rows, or drag vertically to scroll.
 
 ## 3. Pages & Workflows
 
-- **Overview:** Shows device/operation mode (`Handheld` / `Docked`), inferred `Launch context` (`Switch 2 native title`, `Switch 1 compatibility title`, or `Unknown`), subsystem summary cards (`Single-Core`, `Multi-Core`, `GPU Vulkan`), and the **Run Full Benchmark** button.
+- **Overview:** Shows current host Program ID, operation mode, launch context, and actual median throughput: `CPU Single-Core` = Integer ALU `cpu.int.single` in GOPS, `CPU Multi-Core` = Integer ALU `cpu.int.mt.max` in GOPS with the measured thread count, and `GPU Compute` = FP32 FMA `gpu.compute.fp32.fma` in GFLOP/s. These are named measurements, not composite scores. Saved results must match the current host ID, launch context, and known operation/performance modes; launching under a different host does not relabel the previous host's results. Each suite's source profile/status appears below the cards. **Run Performance Benchmark** runs CPU, memory and GPU only. Storage and Stress Test remain separate, opt-in planned suites.
 - **CPU / Memory / GPU:** Run individual subsystem suites with either `Run Quick (1w / 3s)` or `Run Standard (2w / 5s)` and inspect canonical raw units (`GOPS`, `GFLOP/s`, `MiB/s`, `ns`, `MTris/s`, `MPix/s`, `MTex/s`, `FPS`, `KDraws/s`), CV%, and skipped/unsupported reasons.
 - **Storage & Stress Test:** Listed in the approved navigation and clearly marked **Planned for P1 (unavailable in P0)** with zero fabricated metrics.
-- **History & Comparison:** Lists saved JSON v1 runs newest-first. Select two distinct runs (`A` and `B`) and press **Compare A vs B** to inspect deltas, lower-is-better latency ratios, environment differences, and comparability guards.
+- **History & Comparison:** Open **Compare saved runs** (or press **Y**) from Overview. History shows each run's host Program ID, timestamp, suite, profile, context, mode and status. Select two distinct runs (`A` and reference `B`) and press **Compare A vs B**. The first rows show CPU, GPU and memory headline metrics, raw values, deltas, ratios and sample CV where available. Positive normalized gain means A is faster, including reversed ratios for lower-is-better latency. Scroll for the remaining metrics and environment differences. Different profiles, GPU timing methods, datasets or workload definitions do not receive a misleading percentage.
 - **System Info:** Inspects read-only probes (Program ID, HOS/firmware, process memory budget vs usage, NRO heap override vs allocator stats, allowed core mask vs observed CPU, clocks, temperatures, Vulkan availability, and launch-context evidence).
+
+### Comparing two title-swap hosts
+
+1. Launch the same `KaiBench.nro` under host A. Note its Program ID on Overview and run **Standard**.
+2. Exit, switch to host B, check that Program ID changed, and run **Standard** again. Reports stay on the SD card across launches.
+3. Open **Compare saved runs**. Select one result for each host, then **Compare A vs B**. B is the reference, not necessarily the earlier run.
+4. Keep firmware, NRO, Handheld/Docked mode, power conditions and cooldown comparable. Repeat at least three times per host; compare the pattern across runs, not just the best result or a difference smaller than the observed variation.
+
+Program ID is the current process identity reported by `svcGetInfo`, not a resolved game name or proof of a donor's resource policy. If both launches report the same ID, the app cannot distinguish those donors from this probe. Differences are observations, not proof that the host caused them. Core masks, memory budgets, clocks, performance configuration, temperature, firmware and build differences are shown when the saved probes provide them; unavailable probes remain unknown.
 
 ## 4. Known Scope & Limitations (P0)
 
-- **Score Pending:** P0 reports raw measured units (`Measured` / `Partial`); normalized category scores (`1000`-scale) are deferred to P1 (`KB-013`) until a real NS2 native baseline is measured.
-- **Unsupported Capabilities:** If Vulkan (`OunceVK`) or sensors (`clkrst`, `ts`) are unavailable in a launch context (such as an NS1 compatibility title), KaiBench records the raw `Result`/`VkResult` and disables affected workloads without silently substituting CPU or fake values.
+- **No composite score yet:** Raw measurements and two-run percentage comparisons work without a universal baseline. Normalized category scores (`1000`-scale) remain deferred to P1 (`KB-013`) until a real NS2 native baseline is measured.
+- **Unsupported Capabilities:** If Vulkan (`OunceVK`) or sensors (`clkrst`, `ts`) are unavailable, KaiBench records the raw `Result`/`VkResult` and disables affected workloads without silently substituting CPU or fake values. NS1 compatibility-context behavior has not been qualified on hardware.
+- **System Clock:** Run IDs and report timestamps use the console clock. KaiBench stays offline and does not synchronize or change system time; correct the console date and time in System Settings if they are inaccurate.
+- **GPU Display Handoff:** Before each performance or GPU-only run, a confirmation page explains the temporary black screen and defaults to **Back**. Choose **Start benchmark** explicitly to continue. These runs close the software framebuffer so Vulkan can exclusively use the GSV GPU session. The screen may go blank until the run ends; wait without powering off or restarting. **B** still requests cancellation; wait for the screen to return. CPU/Memory-only runs retain their progress UI. Performance/GPU live progress is a known limitation of this handoff, not a completed visual acceptance gate.
+- **Startup Diagnostics:** If KaiBench returns to `hbmenu` before showing its dashboard, retrieve `sdmc:/config/KaiBench/lifecycle.log` along with any JSON reports. The log records graphics initialization stages and raw results.

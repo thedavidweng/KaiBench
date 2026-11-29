@@ -231,6 +231,7 @@ KB_TEST(full_benchmark_executes_cpu_memory_and_gpu_and_persists_distinct_reports
     bool saw_mem = false;
     bool saw_gpu = false;
     for (const auto& r : rep1.results) {
+        KB_EXPECT_TRUE(r.suite == "cpu" || r.suite == "memory" || r.suite == "gpu");
         KB_EXPECT_EQ(r.status, SubtestStatus::Completed);
         KB_EXPECT_TRUE(r.comparable);
         KB_EXPECT_TRUE(r.metrics.warmup_count >= 1U);

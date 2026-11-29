@@ -123,6 +123,7 @@ std::vector<CpuWorkloadOps> build_suite_for_config(const std::string& suite_id,
         return build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
     }
     if (suite_id == "full") {
+        // Legacy report ID for CPU/Memory/GPU performance, never opt-in Storage/Stress.
         auto cpu = build_p0_cpu_suite(profile, permitted_cores);
         auto mem = build_p0_memory_suite(profile, permitted_cores);
         auto gpu = build_p0_gpu_full_suite(profile, gpu_backend, gpu_backend);
@@ -306,23 +307,18 @@ std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSna
 
 std::optional<std::uint64_t> compute_available_memory_bytes(
     const platform::SystemProbeSnapshot& snap) {
-    std::optional<std::uint64_t> avail;
+    // The NS2 process memory counter includes the heap pre-reserved by hbloader.
+    // Workload allocations come from that heap, so its free-space counter is authoritative.
+    if (snap.allocator_free_bytes.ok()) {
+        return *snap.allocator_free_bytes.value;
+    }
+
     if (snap.total_memory_bytes.ok() && snap.used_memory_bytes.ok()) {
         const std::uint64_t tot = *snap.total_memory_bytes.value;
         const std::uint64_t used = *snap.used_memory_bytes.value;
-        avail = (tot > used) ? (tot - used) : 0ULL;
+        return (tot > used) ? (tot - used) : 0ULL;
     }
-    if (snap.allocator_free_bytes.ok()) {
-        if (avail.has_value()) {
-            avail = std::min(*avail, *snap.allocator_free_bytes.value);
-        } else {
-            avail = *snap.allocator_free_bytes.value;
-        }
-    }
-    if (!avail.has_value() && snap.heap_override_size_bytes.ok()) {
-        avail = *snap.heap_override_size_bytes.value;
-    }
-    return avail;
+    return std::nullopt;
 }
 
 BenchmarkRunner::~BenchmarkRunner() {

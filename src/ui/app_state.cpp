@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 
 namespace kaibench::ui {
 
@@ -92,16 +93,36 @@ void toggle_overview_profile(AppState& state) {
                                  ? bench::RunProfile::Quick
                                  : bench::RunProfile::Standard;
     state.cta_notice = (state.overview_profile == bench::RunProfile::Quick)
-                           ? "Full Benchmark profile: Quick (1w / 3s)"
-                           : "Full Benchmark profile: Standard (2w / 5s)";
+                           ? "Performance profile: Quick (1w / 3s)"
+                           : "Performance profile: Standard (2w / 5s)";
 }
 
-void start_full_benchmark(AppState& state) {
-    state.pending_run_suite = "full";
-    state.pending_run_request = state.overview_profile;
-    state.cta_notice = (state.overview_profile == bench::RunProfile::Quick)
-                           ? "Starting Quick CPU + Memory + GPU suites"
-                           : "Starting Standard CPU + Memory + GPU suites";
+void open_history(AppState& state) {
+    activate_page(state, PageId::History);
+    state.focus_zone = FocusZone::Content;
+}
+
+void request_benchmark(AppState& state, const char* suite, bench::RunProfile profile,
+                        const char* label) {
+    if (std::string_view(suite) == "full" || std::string_view(suite) == "gpu") {
+        state.benchmark_confirmation = BenchmarkConfirmation{suite, profile};
+        state.cta_notice = "Review the screen notice before starting";
+        return;
+    }
+    state.pending_run_suite = suite;
+    state.pending_run_request = profile;
+    state.cta_notice = std::string("Starting ") + label +
+                       (profile == bench::RunProfile::Quick ? " Quick" : " Standard") +
+                       " benchmark...";
+}
+
+void close_benchmark_confirmation(AppState& state, bool start) {
+    if (start) {
+        state.pending_run_suite = state.benchmark_confirmation->suite;
+        state.pending_run_request = state.benchmark_confirmation->profile;
+    }
+    state.benchmark_confirmation.reset();
+    state.cta_notice = start ? "Starting benchmark..." : "Benchmark not started";
 }
 
 void toggle_history_slot(AppState& state, const std::string& id) {
@@ -196,13 +217,9 @@ void handle_suite_buttons(AppState& state,
     }
     if ((buttons_pressed & NavButton::A) != 0U) {
         if (focus_item == SuiteFocusItem::RunQuick) {
-            state.pending_run_suite = suite_id;
-            state.pending_run_request = bench::RunProfile::Quick;
-            state.cta_notice = std::string("Starting ") + suite_label + " Quick benchmark...";
+            request_benchmark(state, suite_id, bench::RunProfile::Quick, suite_label);
         } else if (focus_item == SuiteFocusItem::RunStandard) {
-            state.pending_run_suite = suite_id;
-            state.pending_run_request = bench::RunProfile::Standard;
-            state.cta_notice = std::string("Starting ") + suite_label + " Standard benchmark...";
+            request_benchmark(state, suite_id, bench::RunProfile::Standard, suite_label);
         }
     }
 }
@@ -215,17 +232,13 @@ bool handle_suite_touch(AppState& state,
     if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, kBtnY0, kBtnLeftX1, kBtnY1)) {
         state.focus_zone = FocusZone::Content;
         focus_item = SuiteFocusItem::RunQuick;
-        state.pending_run_suite = suite_id;
-        state.pending_run_request = bench::RunProfile::Quick;
-        state.cta_notice = std::string("Starting ") + suite_label + " Quick benchmark...";
+        request_benchmark(state, suite_id, bench::RunProfile::Quick, suite_label);
         return true;
     }
     if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, kBtnY0, kBtnRightX1, kBtnY1)) {
         state.focus_zone = FocusZone::Content;
         focus_item = SuiteFocusItem::RunStandard;
-        state.pending_run_suite = suite_id;
-        state.pending_run_request = bench::RunProfile::Standard;
-        state.cta_notice = std::string("Starting ") + suite_label + " Standard benchmark...";
+        request_benchmark(state, suite_id, bench::RunProfile::Standard, suite_label);
         return true;
     }
     return false;
@@ -484,6 +497,22 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         return;
     }
 
+    if (benchmark_confirmation) {
+        if ((buttons_pressed & NavButton::B) != 0U) {
+            close_benchmark_confirmation(*this, false);
+            return;
+        }
+        if ((buttons_pressed & (NavButton::Left | NavButton::Up)) != 0U) {
+            benchmark_confirmation->start_focused = false;
+        } else if ((buttons_pressed & (NavButton::Right | NavButton::Down)) != 0U) {
+            benchmark_confirmation->start_focused = true;
+        }
+        if ((buttons_pressed & NavButton::A) != 0U) {
+            close_benchmark_confirmation(*this, benchmark_confirmation->start_focused);
+        }
+        return;
+    }
+
     if ((buttons_pressed & NavButton::Plus) != 0U) {
         should_exit = true;
         return;
@@ -528,6 +557,11 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         return;
     }
 
+    if (active_page == PageId::Overview && overview_focus == OverviewFocusItem::Compare &&
+        (buttons_pressed & NavButton::Left) != 0U) {
+        overview_focus = OverviewFocusItem::BenchmarkCta;
+        return;
+    }
     if ((buttons_pressed & NavButton::Left) != 0U || (buttons_pressed & NavButton::B) != 0U) {
         focus_zone = FocusZone::Sidebar;
         focused_nav_index = static_cast<std::size_t>(active_page);
@@ -535,6 +569,13 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
     }
 
     if (active_page == PageId::Overview) {
+        if ((buttons_pressed & NavButton::Y) != 0U) {
+            open_history(*this);
+            return;
+        }
+        if ((buttons_pressed & NavButton::Right) != 0U) {
+            overview_focus = OverviewFocusItem::Compare;
+        }
         if ((buttons_pressed & NavButton::Up) != 0U) {
             overview_focus = OverviewFocusItem::ContextStrip;
         }
@@ -547,8 +588,10 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         if ((buttons_pressed & NavButton::A) != 0U) {
             if (overview_focus == OverviewFocusItem::ContextStrip) {
                 activate_page(*this, PageId::SystemInfo);
+            } else if (overview_focus == OverviewFocusItem::Compare) {
+                open_history(*this);
             } else {
-                start_full_benchmark(*this);
+                request_benchmark(*this, "full", overview_profile, "Performance");
             }
         }
         return;
@@ -577,6 +620,17 @@ void AppState::apply_touch(const TouchInput& touch) {
                 pending_cancel_request = true;
                 cta_notice = "Cancelling benchmark...";
             }
+        }
+        return;
+    }
+
+    if (benchmark_confirmation) {
+        if (prev_touch_active) return;
+        prev_touch_active = true;
+        if (in_rect(touch.x_logical, touch.y_logical, kBtnLeftX0, 266, kBtnLeftX1, 300)) {
+            close_benchmark_confirmation(*this, false);
+        } else if (in_rect(touch.x_logical, touch.y_logical, kBtnRightX0, 266, kBtnRightX1, 300)) {
+            close_benchmark_confirmation(*this, true);
         }
         return;
     }
@@ -633,9 +687,14 @@ void AppState::apply_touch(const TouchInput& touch) {
                     kCtaY0,
                     kContentX1,
                     kCtaY1)) {
+            if (touch.x_logical >= 485) {
+                open_history(*this);
+                return;
+            }
+            if (touch.x_logical > 475) return;
             focus_zone = FocusZone::Content;
             overview_focus = OverviewFocusItem::BenchmarkCta;
-            start_full_benchmark(*this);
+            request_benchmark(*this, "full", overview_profile, "Performance");
             return;
         }
         if (in_rect(touch.x_logical,
@@ -677,6 +736,9 @@ std::vector<FooterHint> footer_hints(const AppState& state) {
     if (state.benchmark_running) {
         return {{K::B, "Cancel Benchmark"}};
     }
+    if (state.benchmark_confirmation) {
+        return {{K::Dpad, "Choose"}, {K::A, "Select"}, {K::B, "Back"}};
+    }
     if (state.focus_zone == FocusZone::Sidebar) {
         if (state.focused_nav_index != static_cast<std::size_t>(state.active_page)) {
             return {{K::A, "Open"}, {K::B, "Back"}, {K::Plus, "Exit"}};
@@ -692,7 +754,8 @@ std::vector<FooterHint> footer_hints(const AppState& state) {
         if (state.overview_focus == OverviewFocusItem::ContextStrip) {
             return {{K::A, "System Info"}, {K::B, "Sidebar"}, {K::Plus, "Exit"}};
         }
-        return {{K::A, "Run"}, {K::X, "Profile"}, {K::B, "Sidebar"}};
+        return {{K::A, state.overview_focus == OverviewFocusItem::Compare ? "Compare" : "Run"},
+                {K::X, "Profile"}, {K::Y, "Compare"}, {K::B, "Sidebar"}};
     }
     if (state.active_page == PageId::Cpu) {
         if (state.cpu_focus == CpuFocusItem::ResultsList) return scroll;

@@ -132,11 +132,11 @@ public:
     ~IGpuBackend() override = default;
 };
 
-/// Creates the platform default GPU backend (OunceVK on Switch 2; explicit unavailable on host).
+/// Creates and initializes the platform GPU backend. The UI framebuffer must be closed first.
 [[nodiscard]] std::shared_ptr<IGpuBackend> create_default_gpu_backend(
     const VulkanCapabilityReport& caps);
 
-/// Probes default Vulkan capabilities and creates a GPU backend for the process lifetime.
+/// Probes and initializes Vulkan while the UI framebuffer is closed.
 [[nodiscard]] std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(
     VulkanCapabilityReport& out_caps);
 

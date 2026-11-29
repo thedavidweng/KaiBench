@@ -324,6 +324,9 @@ KB_TEST(memory_detail_rows_and_chart_render_bandwidth_latency_and_skip) {
     KB_EXPECT_TRUE(saw_lowmem_skip);
     KB_EXPECT_TRUE(saw_inference);
 
+    rep.probes = snap;
+    rep.environment.operation_mode = OperationMode::Handheld;
+    rep.environment.performance_mode = PerformanceMode::Normal;
     // Render Memory page with latency chart at 1280x720 and verify chart bars appear
     constexpr int kW = 1280;
     constexpr int kH = 720;

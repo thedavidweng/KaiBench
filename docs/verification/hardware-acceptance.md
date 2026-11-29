@@ -1,7 +1,7 @@
-# Dual-Context Hardware Acceptance Checklist (P0-08 / KB-011)
+# NS2 Native Hardware Acceptance Checklist (P0-08 / KB-011)
 
 > **Current Verification Status: PENDING CONSOLE ACCESS**
-> Host unit tests, ASan+UBSan, SPIR-V compilation checks, `1280×720`/`1920×1080` host UI parity captures, and `KaiBench.nro` cross-compilation have passed. **No real Nintendo Switch 2 hardware runs have been executed yet.** Do **not** mark P0 as `hardware verified` until all required gates below are completed with real console reports, NRO checksums, and capture evidence.
+> NS2 native Docked reports have completed on one host; full acceptance, repeatability gates, and the new host-comparison UI remain pending console validation. Host unit tests, ASan+UBSan, SPIR-V checks, host UI captures and NRO cross-compilation do not complete those hardware gates. NS1 compatibility-context qualification is roadmap work, not a release gate. Do **not** mark P0 as `hardware verified` until the NS2 gates below are completed with real console reports, NRO checksums, and capture evidence.
 
 ---
 
@@ -23,53 +23,28 @@ Before running any test on console, record the exact artifact identity and envir
 
 ## 2. Thermal & Run-Order Hygiene Rules
 
-1. **Identical binary & settings:** Use the **exact same `KaiBench.nro` binary**, firmware, HEN build, and `Standard` profile (`2 warmups / 5 timed samples`) across both Context A and Context B.
-2. **Minimum 3 repeats per context:** Execute at least **3 complete `Standard` profile Full Benchmark runs** in Context A and at least **3 complete `Standard` profile Full Benchmark runs** in Context B.
+For cross-host acceptance, also follow the [two-title workflow](../user-guide.md#comparing-two-title-swap-hosts): verify distinct observed Program IDs, use the same NRO/profile/mode, retain at least three runs per host, and confirm that switching hosts never labels the previous host's measurements as current. Verify numeric Overview cards, Y/touch comparison navigation, and A/B values/percentages on console. A same-ID pair or host-side report replay is not cross-host hardware evidence.
+
+1. **Identical binary & settings:** Use the **exact same `KaiBench.nro` binary**, NS2 native title, firmware, HEN build, and `Standard` profile (`2 warmups / 5 timed samples`) across all required runs.
+2. **Minimum 3 repeats:** Execute at least **3 complete `Standard` profile Performance Benchmark runs** (CPU + memory + GPU only) in Handheld mode. If Docked mode is supported and available, repeat at least 3 runs there as a separate group.
 3. **Cooldown between runs:** Allow **30–60 seconds of idle cooldown** (or verify SoC/PCB temperature returns within `<= 2 °C` of baseline where `ts` sensors are supported) between back-to-back runs.
-4. **Interleaved order (where feasible):** Alternate Context A and Context B runs (e.g., `B1 -> A1 -> B2 -> A2 -> B3 -> A3`) to avoid thermal drift or battery-state bias.
+4. **Mode separation:** Keep Handheld and Docked runs separate; do not combine them into one repeatability group.
 5. **No cherry-picking:** Never discard runs or select a single best run to satisfy CV gates. Record every run ID and investigate outliers.
-6. **Handheld vs. Docked:** Complete the primary 3+3 comparison in **Handheld** mode first, then repeat **Docked** mode separately in both contexts where supported.
 
 ---
 
-## 3. Context A: Working 64-bit NS1 Compatibility Title (e.g., Seedsow Demo)
-
-Launch `KaiBench.nro` via `hbmenu` inside an already-established 64-bit Switch 1 compatibility title context (e.g., Seedsow Demo; optionally test a second owned 64-bit NS1 title to detect title-specific policy variance without generalizing from one title).
-
-### 3.1 Context A Probe Verification (`System Info` & `GPU` views)
-
-- [ ] `Launch Context` classifies as `ns1_compat` (Program ID `0x01...` recorded, evidence array populated).
-- [ ] `Allowed Core Mask` (`InfoType_CoreMask`) and `Observed CPU` recorded: `__________`
-- [ ] `Process Memory` (`Used / Total`) and `NRO Heap Override` recorded: `__________`
-- [ ] `CPU / GPU / EMC Clocks` (`clkrst`) and `SoC / PCB Temp` (`ts`) recorded (or explicit `Result` hex code if unsupported).
-- [ ] `OunceVK` probe outcome recorded:
-  - If available: device name, driver, heaps (`Cap / Budget / Used`), `vk_timestamp` vs `wall_clock_fence`.
-  - If unavailable: exact `VkResult` code (`__________`) verified displayed in UI & JSON without CPU fallback or crash.
-
-### 3.2 Context A Standard Runs (Minimum 3 Repeats — Handheld)
-
-| Run # | `run_id` | Status | Single-Core Median (unit) | Multi-Core Median (unit) | Memory Seq/Chase | GPU Result / `VkResult` | Notes / Cooldown Temp |
-|---|---|---|---|---|---|---|---|
-| A1 | | | | | | | |
-| A2 | | | | | | | |
-| A3 | | | | | | | |
-
-- [ ] Repeat **Docked** (Context A, 3× Standard or explicit unsupported note): Run IDs `______________________`
-
----
-
-## 4. Context B: Nintendo Switch 2 Native Title
+## 3. NS2 Native Title
 
 Launch the **exact same `KaiBench.nro` binary** inside an NS2 native title context on the same HEN/firmware.
 
-### 4.1 Context B Probe Verification (`System Info` & `GPU` views)
+### 3.1 Probe Verification (`System Info` & `GPU` views)
 
 - [ ] `Launch Context` classifies as `ns2_native` (Program ID `0x04...` + `kaiHEN` status recorded).
 - [ ] `Allowed Core Mask` (`InfoType_CoreMask`) and `Observed CPU` recorded: `__________`
 - [ ] `Process Memory` (`Used / Total`) and `NRO Heap Override` recorded: `__________`
 - [ ] `OunceVK` device initialized; heap Capacity vs Budget vs Used recorded; timing method (`vk_timestamp` vs `wall_clock_fence`) recorded.
 
-### 4.2 Context B Standard Runs (Minimum 3 Repeats — Handheld)
+### 3.2 Standard Runs (Minimum 3 Repeats — Handheld)
 
 | Run # | `run_id` | Status | Single-Core Median (unit) | Multi-Core Median (unit) | Memory Seq/Chase | GPU Graphics (`FPS`) & Compute (`GFLOP/s`) | Notes / Cooldown Temp |
 |---|---|---|---|---|---|---|---|
@@ -78,25 +53,28 @@ Launch the **exact same `KaiBench.nro` binary** inside an NS2 native title conte
 | B3 | | | | | | | |
 
 - [ ] Confirm offscreen GPU `FPS` is not throttled by display refresh / VSync (`presentation_mode: "offscreen_only"`).
-- [ ] Repeat **Docked** (Context B, 3× Standard): Run IDs `______________________`
+- [ ] Repeat **Docked** (3× Standard, if supported and available): Run IDs `______________________`
 
 ---
 
-## 5. Calibrated Repeatability (CV) Investigation Gates & Functional Checks
+## 4. Calibrated Repeatability (CV) Investigation Gates
 
-Compute CV across the 3+ `Standard` runs in each context/mode:
+Compute CV across the 3+ `Standard` runs separately for each supported mode:
 
-| Metric Category | CV Gate Target | Context A Observed CV | Context B Observed CV | Gate Status |
-|---|---|---|---|---|
-| **Single-Core CPU** workloads | **`<= 3.0%`** | `___%` | `___%` | `PENDING` |
-| **Multi-Core CPU** workloads | **`<= 5.0%`** | `___%` | `___%` | `PENDING` |
-| **GPU** workloads (Compute & Graphics) | **`<= 5.0%`** | `___%` (or N/A) | `___%` | `PENDING` |
+| Metric Category | CV Gate Target | NS2 Native Observed CV | Gate Status |
+|---|---|---|---|
+| **Single-Core CPU** workloads | **`<= 3.0%`** | `___%` | `PENDING` |
+| **Multi-Core CPU** workloads | **`<= 5.0%`** | `___%` | `PENDING` |
+| **GPU** workloads (Compute & Graphics) | **`<= 5.0%`** | `___%` | `PENDING` |
 
 > *Note:* CV targets are investigation gates, not excuses to drop runs. If hardware scheduling or thermal drift pushes CV above threshold, document the cause (clocks, core migration, thermal rise, background activity) and keep the full dataset.
 
-### Functional & Integrity Checks on Real Console
+---
 
-- [ ] **In-app A/B Comparison (`History -> Compare A vs B`):** Compare a Context B (`ns2_native`) run vs Context A (`ns1_compat`) run; verify `Intentional cross-context/mode` classification, lower-is-better latency direction, and `INCOMPARABLE` guard if `timing_method` or `thread_count` differs.
+## 5. Functional & Integrity Checks on Real Console
+
+- [ ] **Black-screen warning:** Overview **Run Performance Benchmark** and GPU-only runs show the warning before every start. **Back** is initially focused; B dismisses it without running. Explicit Start works with both controller and a fresh touch. No Storage/Stress Test is included in the Overview run.
+- [ ] **In-app A/B Comparison (`History -> Compare A vs B`):** Compare two NS2 native reports from the same mode; verify lower-is-better latency direction and the `INCOMPARABLE` guard if `timing_method` or `thread_count` differs.
 - [ ] **Cancellation Latency:** Press `(B) Cancel` mid-benchmark; confirm transition to `cancelled` in **`<= 1 s`** and partial JSON persisted cleanly without corrupting prior reports.
 - [ ] **Low-Memory Contract:** Verify any subtest exceeding available memory ceiling skips cleanly with `SKIPPED_INSUFFICIENT_MEMORY` (`available_bytes` & `required_bytes` recorded) rather than shrinking working sets or render targets.
 - [ ] **Storage Hygiene:** Verify all saved files reside solely under `sdmc:/config/KaiBench/*.json` (zero `.tmp` leftovers, zero writes outside app-owned directory).
@@ -105,11 +83,17 @@ Compute CV across the 3+ `Standard` runs in each context/mode:
 
 ---
 
-## 6. Release Gate Sign-Off
+## 6. NS1 Compatibility Roadmap
+
+NS1 compatibility-context qualification and cross-context comparisons are deferred until an NS1 CFW test environment is available. This work is not required to sign off the NS2-first release. Keep `ns1_compat` probe behavior labeled as unverified until real hardware evidence exists.
+
+---
+
+## 7. Release Gate Sign-Off
 
 | Gate | Status | Evidence Required |
 |---|---|---|
 | Host Unit Tests + ASan/UBSan + SPIR-V + NRO Cross-Build | **PASSED** (CI / Host) | `ctest`, `compile-shaders.sh --check`, `package-release.sh` |
-| Context A (`ns1_compat`) 3× Standard Runs | **PENDING CONSOLE ACCESS** | JSON reports + `VkResult` / probe evidence |
-| Context B (`ns2_native`) 3× Standard Runs + Validated Vulkan | **PENDING CONSOLE ACCESS** | JSON reports + offscreen Vulkan evidence |
-| Handheld vs Docked Repeats + CV Investigation Gates | **PENDING CONSOLE ACCESS** | Signed summary + capture screenshots |
+| NS2 native 3× Standard Runs + Validated Vulkan | **PENDING CONSOLE ACCESS** | JSON reports + offscreen Vulkan evidence |
+| Handheld/Docked Repeats + CV Investigation Gates | **PENDING CONSOLE ACCESS** | Signed summary + capture screenshots |
+| NS1 compatibility-context qualification | **ROADMAP, NOT A RELEASE GATE** | Requires a supported NS1 CFW test environment |

@@ -64,6 +64,9 @@ SavedReportEntry make_saved_entry(const std::string& run_id,
     rep.probes.performance_mode = ProbeValue<PerformanceMode>::ok(PerformanceMode::Normal, "apm");
     rep.probes.firmware_version = ProbeValue<std::string>::ok("20.0.0", "setsys");
     rep.probes.launch_context.kind = ctx;
+    rep.probes.program_id = ProbeValue<std::uint64_t>::ok(
+        ctx == LaunchContextKind::Ns2Native ? 0x0400000000010000ULL : 0x0100000000010000ULL,
+        "svcGetInfo");
 
     WorkloadResult cpu{};
     cpu.test_id = "cpu.fp32.single";
@@ -129,7 +132,10 @@ KB_TEST(overview_supports_quick_and_standard_full_benchmark_and_honest_partial_c
     AppState state;
     KB_EXPECT_EQ(state.overview_profile, RunProfile::Standard);
 
-    // Default A on Overview CTA triggers Standard full suite
+    // Default A opens the warning; explicit Start queues the performance suite.
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::Right);
     state.apply_buttons(NavButton::A);
     KB_EXPECT_EQ(state.pending_run_suite, "full");
     KB_EXPECT_EQ(state.pending_run_request, std::optional<RunProfile>(RunProfile::Standard));
@@ -138,6 +144,9 @@ KB_TEST(overview_supports_quick_and_standard_full_benchmark_and_honest_partial_c
     // Pressing X toggles Overview profile to Quick
     state.apply_buttons(NavButton::X);
     KB_EXPECT_EQ(state.overview_profile, RunProfile::Quick);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::Right);
     state.apply_buttons(NavButton::A);
     KB_EXPECT_EQ(state.pending_run_suite, "full");
     KB_EXPECT_EQ(state.pending_run_request, std::optional<RunProfile>(RunProfile::Quick));
@@ -178,10 +187,12 @@ KB_TEST(overview_supports_quick_and_standard_full_benchmark_and_honest_partial_c
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
     Canvas canvas(pixels.data(), kW, kH, kW);
     const auto snap = make_ui_snap(/*vk_ok=*/false);
+    partial.probes = snap;
+    partial.environment.operation_mode = OperationMode::Handheld;
+    partial.environment.performance_mode = PerformanceMode::Normal;
     render_app_frame(canvas, state, snap, nullptr, &partial);
 
-    // Single-Core card (card 0, px=350..632) should show green Measured;
-    // GPU Vulkan card (card 2, px=954..1236) must NOT show green Measured
+    // Single-Core shows the numeric result; unsupported GPU never shows a valid number.
     bool card0_green = false;
     bool card2_green = false;
     for (int py = 370; py < 430; ++py) {
@@ -227,6 +238,8 @@ KB_TEST(history_list_selection_comparison_navigation_and_scoped_clear_confirm_wo
     const auto rows = build_history_list_rows(entries, "kb-20261127-120000-0002", "kb-20261127-110000-0001");
     KB_EXPECT_EQ(rows.size(), 2U);
     KB_EXPECT_TRUE(rows[0].label.find("[A]") != std::string::npos);
+    KB_EXPECT_TRUE(rows[0].label.find("0x0400000000010000") != std::string::npos);
+    KB_EXPECT_TRUE(rows[1].label.find("0x0100000000010000") != std::string::npos);
     KB_EXPECT_TRUE(rows[0].value.find("standard") != std::string::npos);
     KB_EXPECT_TRUE(rows[0].value.find("ns2_native") != std::string::npos);
     KB_EXPECT_TRUE(rows[0].value.find("completed") != std::string::npos);
@@ -240,7 +253,7 @@ KB_TEST(history_list_selection_comparison_navigation_and_scoped_clear_confirm_wo
     bool saw_incomparable_gpu = false;
     bool saw_partial_note = false;
     for (const auto& r : cmp_rows) {
-        if (r.label == "Ratio / Direction" &&
+        if (r.label == "Pointer Chase 16 MiB" &&
             r.value.find("lower is better") != std::string::npos &&
             r.value.find("2.00x") != std::string::npos) {
             saw_lower_is_better = true;
@@ -438,6 +451,41 @@ KB_TEST(recent_unsaved_run_stays_visible_after_another_suite_finishes) {
     KB_EXPECT_EQ(recent.cpu.get(), cpu.get());
     KB_EXPECT_EQ(recent.gpu.get(), gpu.get());
     KB_EXPECT_TRUE(recent.memory == nullptr);
+}
+
+KB_TEST(overview_compare_entry_supports_controller_and_touch_without_starting_a_run) {
+    AppState state{};
+    state.apply_buttons(NavButton::Right);
+    KB_EXPECT_EQ(state.overview_focus, OverviewFocusItem::Compare);
+    state.apply_buttons(NavButton::Left);
+    KB_EXPECT_EQ(state.overview_focus, OverviewFocusItem::BenchmarkCta);
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.active_page, PageId::History);
+    KB_EXPECT_EQ(state.focus_zone, FocusZone::Content);
+    KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+
+    state = AppState{};
+    state.apply_buttons(NavButton::Y);
+    KB_EXPECT_EQ(state.active_page, PageId::History);
+    state = AppState{};
+    state.apply_touch({true, 550, 265});
+    KB_EXPECT_EQ(state.active_page, PageId::History);
+    KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
+}
+
+KB_TEST(comparison_starts_with_headline_metrics_and_keeps_actual_gpu_values_ahead_of_caps) {
+    auto a = make_saved_entry("a", "2026-01-01", 1, RunProfile::Standard, RunStatus::Completed,
+                             LaunchContextKind::Ns2Native, OperationMode::Handheld, 20, 50, "vk_timestamp");
+    auto b = a;
+    b.report.run_id = "b";
+    const auto rows = build_comparison_rows(compare_reports(a.report, b.report));
+    KB_EXPECT_EQ(rows.front().label, "GPU Compute FP32 FMA");
+    KB_EXPECT_TRUE(rows.front().value.find("A 350.00 vs B 350.00 GFLOP/s") != std::string::npos);
+    const auto gpu_rows = build_gpu_result_rows(make_ui_snap(true), &a.report);
+    KB_EXPECT_EQ(gpu_rows[0].label, "Last GPU Run");
+    KB_EXPECT_EQ(gpu_rows[1].label, "GPU Compute FP32 FMA");
 }
 
 KB_TEST(reactivating_history_keeps_the_selected_row_visible) {

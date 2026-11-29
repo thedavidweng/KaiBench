@@ -5,6 +5,7 @@
 #include "report/report_store.hpp"
 #include "ui/app_state.hpp"
 #include "ui/canvas.hpp"
+#include "ui/font.hpp"
 #include "ui/renderer.hpp"
 
 #include <algorithm>
@@ -132,6 +133,9 @@ BenchmarkReport make_rich_full_report() {
     rep.build_info.app_version = "0.1.0";
     rep.build_info.target = "ns2";
     rep.build_info.compiler = "GCC 15.2.0";
+    rep.probes = make_ns2_probe_snapshot(OperationMode::Handheld, true);
+    rep.environment.operation_mode = OperationMode::Handheld;
+    rep.environment.performance_mode = PerformanceMode::Normal;
 
     auto add_cpu = [&](const char* id, const char* name, std::uint32_t threads, double val,
                        const char* unit, double cv, std::optional<double> ratio,
@@ -167,7 +171,7 @@ BenchmarkReport make_rich_full_report() {
     add_cpu("cpu.sha256.single", "SHA-256 Digest (1T)", 1U, 1180.0, "MiB/s", 1.1, std::nullopt);
     add_cpu("cpu.zstd.compress.single", "Zstd Compress L3 (1T)", 1U, 0.0, "MiB/s", 0.0, std::nullopt,
             SubtestStatus::SkippedInsufficientMemory);
-    add_cpu("cpu.neon.mt.max", "NEON SIMD Scaling (6T)", 6U, 108.60, "GFLOP/s", 1.8, 5.59);
+    add_cpu("cpu.int.mt.max", "Integer ALU Mix (6T)", 6U, 78.60, "GOPS", 1.8, 5.29);
 
     // Memory bandwidth & 13-point latency sweep
     WorkloadResult mem_bw{};
@@ -490,6 +494,97 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         // Assert zero pixels drawn outside right content boundary x=618 (px=1236)
         KB_EXPECT_FALSE(region_has_non_bg_color(
             px, W, 1242, 100, 1278, 640, pal::kBackground.to_abgr8888()));
+    }
+}
+
+KB_TEST(saved_console_report_replay_when_requested) {
+    const char* directory = std::getenv("KAIBENCH_REPLAY_REPORT_DIR");
+    if (!directory || !directory[0]) return;
+    const auto history = list_saved_reports(directory);
+    KB_EXPECT_TRUE(history.entries.size() >= 2U);
+    const auto& latest = history.entries.front().report;
+    const auto cards = build_overview_metrics(&latest, &latest);
+    KB_EXPECT_TRUE(cards[0].measured && cards[1].measured && cards[2].measured);
+    const auto snap = latest.probes;
+    for (const int scale : {2, 3}) {
+        const int width = 640 * scale, height = 360 * scale;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width * height));
+        Canvas canvas(pixels.data(), width, height, width);
+        AppState state{};
+        std::vector<std::string> ids;
+        for (const auto& entry : history.entries) ids.push_back(entry.report.run_id);
+        state.set_history_run_ids(std::move(ids));
+        render_app_frame(canvas, state, snap, nullptr, &latest, &history.entries);
+        maybe_dump_ppm("19_console_overview_" + std::to_string(width), width, height, pixels);
+        KB_EXPECT_EQ(find_current_host_report("cpu", snap, nullptr, nullptr, &history.entries),
+                     &history.entries.front().report);
+        state.apply_buttons(NavButton::Y);
+        KB_EXPECT_EQ(state.active_page, PageId::History);
+        render_app_frame(canvas, state, snap, nullptr, &latest, &history.entries);
+        maybe_dump_ppm("20_console_history_" + std::to_string(width), width, height, pixels);
+        state.apply_buttons(NavButton::A);
+        state.apply_buttons(NavButton::Down);
+        state.apply_buttons(NavButton::A);
+        state.apply_buttons(NavButton::Up);
+        state.apply_buttons(NavButton::Up);
+        state.apply_buttons(NavButton::A);
+        KB_EXPECT_EQ(state.history_view_mode, HistoryViewMode::Compare);
+        render_app_frame(canvas, state, snap, nullptr, &latest, &history.entries);
+        maybe_dump_ppm("21_console_comparison_" + std::to_string(width), width, height, pixels);
+        KB_EXPECT_FALSE(region_has_non_bg_color(pixels, width, 621 * scale, 105 * scale,
+                                                637 * scale, 318 * scale,
+                                                pal::kBackground.to_abgr8888()));
+        for (int i = 0; i < 8; ++i) state.apply_buttons(NavButton::Down);
+        render_app_frame(canvas, state, snap, nullptr, &latest, &history.entries);
+        maybe_dump_ppm("22_console_conditions_" + std::to_string(width), width, height, pixels);
+        state.apply_buttons(NavButton::B);
+        KB_EXPECT_EQ(state.history_view_mode, HistoryViewMode::List);
+        state.active_page = PageId::Gpu;
+        state.content_scroll = 0U;
+        render_app_frame(canvas, state, snap, nullptr, &latest, &history.entries);
+        maybe_dump_ppm("23_console_gpu_results_" + std::to_string(width), width, height, pixels);
+    }
+}
+
+KB_TEST(black_screen_confirmation_renders_at_both_console_sizes_and_requires_start) {
+    const auto snap = make_ns2_probe_snapshot(OperationMode::Handheld, true);
+    for (const int scale : {2, 3}) {
+        const int width = 640 * scale;
+        const int height = 360 * scale;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width * height));
+        Canvas canvas(pixels.data(), width, height, width);
+        AppState state;
+        state.apply_buttons(NavButton::A);
+        KB_EXPECT_FALSE(state.pending_run_request.has_value());
+        KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+        render_app_frame(canvas, state, snap);
+        maybe_dump_ppm("16_performance_warning_back_" + std::to_string(width), width, height, pixels);
+        KB_EXPECT_EQ(pixels[280 * scale * width + 175 * scale], pal::kHighlight.to_abgr8888());
+        KB_EXPECT_FALSE(region_has_non_bg_color(
+            pixels, width, 621 * scale, 105 * scale, 637 * scale, 318 * scale,
+            pal::kBackground.to_abgr8888()));
+        KB_EXPECT_TRUE(measure_text_width("The screen may go black during this test.", 13) <= 443);
+        KB_EXPECT_TRUE(measure_text_width("Press B to request cancellation and wait for the screen.", 11) <= 443);
+        state.apply_buttons(NavButton::Right);
+        render_app_frame(canvas, state, snap);
+        maybe_dump_ppm("17_performance_warning_start_" + std::to_string(width), width, height, pixels);
+        KB_EXPECT_EQ(pixels[280 * scale * width + 401 * scale], pal::kHighlight.to_abgr8888());
+        state.apply_buttons(NavButton::B);
+        render_app_frame(canvas, state, snap);
+        KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
+        KB_EXPECT_FALSE(state.pending_run_request.has_value());
+
+        state.active_page = PageId::Gpu;
+        state.apply_touch(TouchInput{true, 450, 125});
+        KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+        KB_EXPECT_EQ(state.benchmark_confirmation->suite, "gpu");
+        KB_EXPECT_EQ(state.benchmark_confirmation->profile, RunProfile::Standard);
+        render_app_frame(canvas, state, snap);
+        maybe_dump_ppm("18_gpu_warning_" + std::to_string(width), width, height, pixels);
+        state.apply_touch(TouchInput{false, 0, 0});
+        state.apply_touch(TouchInput{true, 450, 280});
+        KB_EXPECT_EQ(state.pending_run_suite, "gpu");
+        KB_EXPECT_EQ(state.pending_run_request, RunProfile::Standard);
     }
 }
 

@@ -68,6 +68,19 @@ public:
 
     ~OunceVkComputeBackend() override { cleanup(); }
 
+    void initialize() {
+        if (!caps_.available || initialized_) {
+            return;
+        }
+        if (const auto err = ensure_initialized()) {
+            cleanup();
+            init_error_ = *err;
+            caps_.available = false;
+            caps_.init_result = err->vk_result;
+            caps_.fatal_error = *err;
+        }
+    }
+
     const VulkanCapabilityReport& capabilities() const noexcept override { return caps_; }
     bool is_device_lost() const noexcept override { return device_lost_.load(std::memory_order_acquire); }
 
@@ -2557,7 +2570,9 @@ std::string merge_gpu_timing_methods(const std::string& current_method,
 
 std::shared_ptr<IGpuBackend> create_default_gpu_backend(const VulkanCapabilityReport& caps) {
 #if defined(KAIBENCH_TARGET_NS2)
-    return std::make_shared<OunceVkComputeBackend>(caps);
+    auto backend = std::make_shared<OunceVkComputeBackend>(caps);
+    backend->initialize();
+    return backend;
 #else
     return std::make_shared<UnavailableGpuBackend>(caps);
 #endif
@@ -2566,7 +2581,9 @@ std::shared_ptr<IGpuBackend> create_default_gpu_backend(const VulkanCapabilityRe
 std::shared_ptr<IGpuBackend> probe_and_create_default_gpu_backend(
     VulkanCapabilityReport& out_caps) {
     out_caps = probe_default_vulkan_capabilities();
-    return create_default_gpu_backend(out_caps);
+    auto backend = create_default_gpu_backend(out_caps);
+    out_caps = backend->capabilities();
+    return backend;
 }
 
 }  // namespace kaibench::gpu

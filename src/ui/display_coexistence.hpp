@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 namespace kaibench::ui {
 
@@ -26,18 +27,14 @@ enum class CoexistenceStatus {
     VulkanUnavailable,
     RequiresVi2LayerRelease,
     InvalidTransition,
+    PlatformError,
 };
 
 /**
- * Coordinates single-producer Vi2Layer ownership and OunceVK lifecycle.
- *
- * Per libounce's native_window.h:
- * - Only one producer presents to nwindowGetDefault()'s Vi2Layer at a time
- *   (either the linear Framebuffer or a Vulkan swapchain).
- * - P0 offscreen Vulkan benchmarks render to offscreen VkImage/VkBuffer targets
- *   without creating a VkSurfaceKHR/VkSwapchainKHR, so UI Framebuffer stays active.
- * - Vi2Layer holds the process's GSV1 root; if Vulkan is shut down, the layer
- *   must be released (after closing any Framebuffer) before reopening GPU.
+ * Coordinates exclusive framebuffer/OunceVK ownership of the GSV GPU session.
+ * Even offscreen Vulkan needs the GPU worker used by libounce's framebuffer.
+ * Close the framebuffer and release its VI2 layer before opening Vulkan;
+ * destroy Vulkan before reopening the framebuffer.
  */
 class CoexistenceCoordinator {
 public:
@@ -51,6 +48,13 @@ public:
     CoexistenceStatus release_vulkan_swapchain();
 
     CoexistenceStatus release_vi2_layer();
+
+    CoexistenceStatus suspend_ui_for_gpu(const std::function<bool()>& close_framebuffer,
+                                         const std::function<bool()>& release_layer,
+                                         const std::function<std::int32_t()>& initialize_gpu);
+    CoexistenceStatus resume_ui_after_gpu(const std::function<void()>& destroy_gpu,
+                                          const std::function<bool()>& release_layer,
+                                          const std::function<bool()>& open_framebuffer);
 
     [[nodiscard]] LayerOwner layer_owner() const noexcept { return layer_owner_; }
     [[nodiscard]] VulkanContextState vulkan_state() const noexcept { return vulkan_state_; }

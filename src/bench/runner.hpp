@@ -72,7 +72,8 @@ struct RunConfig {
 /// Extracts permitted core IDs from SystemProbeSnapshot::allowed_core_mask (or host concurrency fallback when unavailable).
 [[nodiscard]] std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSnapshot& snap);
 
-/// Computes conservative safe available memory bytes before allocation (nullopt if no memory probe is ok).
+/// Returns allocatable memory: allocator free space when available, else system total minus used.
+/// Returns nullopt when neither probe is available.
 [[nodiscard]] std::optional<std::uint64_t> compute_available_memory_bytes(
     const platform::SystemProbeSnapshot& snap);
 

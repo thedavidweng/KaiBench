@@ -86,11 +86,17 @@ KB_TEST(gpu_page_triggers_quick_and_standard_and_cancel_with_b) {
     state.apply_buttons(NavButton::Right);
     KB_EXPECT_EQ(state.focus_zone, FocusZone::Content);
     state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
     KB_EXPECT_EQ(state.pending_run_request, std::optional<RunProfile>(RunProfile::Quick));
     KB_EXPECT_EQ(state.pending_run_suite, "gpu");
     state.pending_run_request.reset();
 
     // Right -> RunStandard
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
     state.apply_buttons(NavButton::Right);
     state.apply_buttons(NavButton::A);
     KB_EXPECT_EQ(state.pending_run_request, std::optional<RunProfile>(RunProfile::Standard));
@@ -206,6 +212,9 @@ KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_compa
     const auto snap = make_gpu_probe_snapshot(/*vk_ok=*/true, /*timestamps_ok=*/true);
     BenchmarkReport rep{};
     rep.run_id = "gfx-ui-1";
+    rep.probes = snap;
+    rep.environment.operation_mode = OperationMode::Handheld;
+    rep.environment.performance_mode = PerformanceMode::Normal;
     rep.suite = "gpu";
     rep.profile = RunProfile::Standard;
     rep.status = RunStatus::Completed;
@@ -272,7 +281,7 @@ KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_compa
     KB_EXPECT_TRUE(saw_timing_breakdown);
     KB_EXPECT_TRUE(saw_comparability_meta);
 
-    // Overview page renders GPU Vulkan card cleanly at 1280x720 with measured green text
+    // Graphics FPS cannot masquerade as the fixed FP32 compute headline.
     constexpr int kW = 1280;
     constexpr int kH = 720;
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kW * kH), 0U);
@@ -292,6 +301,24 @@ KB_TEST(gpu_detail_rows_and_overview_card_show_graphics_metrics_spread_and_compa
             }
         }
         if (saw_green_measured) break;
+    }
+    KB_EXPECT_FALSE(saw_green_measured);
+    KB_EXPECT_FALSE(build_overview_metrics(nullptr, &rep)[2].measured);
+    WorkloadResult compute{};
+    compute.test_id = "gpu.compute.fp32.fma";
+    compute.suite = "gpu";
+    compute.status = SubtestStatus::Completed;
+    compute.metrics.unit = "GFLOP/s";
+    compute.metrics.median_value = 412.5;
+    rep.results.push_back(compute);
+    KB_EXPECT_EQ(build_overview_metrics(nullptr, &rep)[2].value, "412.50");
+    render_app_frame(canvas, state, snap, nullptr, &rep);
+    saw_green_measured = false;
+    for (int py = 370; py < 430; ++py) {
+        for (int px = 970; px < 1180; ++px) {
+            saw_green_measured |= pixels[static_cast<std::size_t>(py) * kW + px] ==
+                                  palette::kAccent.to_abgr8888();
+        }
     }
     KB_EXPECT_TRUE(saw_green_measured);
 }
