@@ -1,4 +1,5 @@
 #include "bench/gpu_workloads.hpp"
+#include "platform/host_profile.hpp"
 #include "bench/memory_workloads.hpp"
 #include "bench/runner.hpp"
 #include "gpu/vulkan_backend.hpp"
@@ -173,6 +174,10 @@ kaibench::platform::SystemProbeSnapshot refresh_probes(
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
+
+    // svc-only. Captured before pad, language, fonts, and the Vulkan probe.
+    const kaibench::platform::HostObservation startup_host_observation =
+        kaibench::platform::collect_device_host_observation(false);
 
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad{};
@@ -397,6 +402,8 @@ int main(int argc, char* argv[]) {
         if (app_state.pending_run_request.has_value() && !runner.is_running()) {
             const auto profile = *app_state.pending_run_request;
             app_state.pending_run_request.reset();
+            const bool host_map_test = app_state.pending_host_allocation_probe;
+            app_state.pending_host_allocation_probe = false;
             const std::string suite =
                 app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
             gpu_handoff.reset();
@@ -405,6 +412,13 @@ int main(int argc, char* argv[]) {
             probes = refresh_probes(gpu_caps, fb_width, fb_height);
 
             kaibench::bench::PlatformHooks hooks = kaibench::bench::default_platform_hooks();
+            hooks.startup_host_observation = startup_host_observation;
+            hooks.collect_post_init_host_observation = []() {
+                return kaibench::platform::collect_device_host_observation(true);
+            };
+            hooks.host_profile_device_process = true;
+            hooks.console_generation = "ns2";
+            hooks.allocation_attempt = kaibench::platform::device_allocation_attempt;
             hooks.refresh_probes = [&gpu_caps, &fb_width, &fb_height]() {
                 return refresh_probes(gpu_caps, fb_width, fb_height);
             };
@@ -422,6 +436,10 @@ int main(int argc, char* argv[]) {
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
             cfg.suite = suite;
+            if (suite == "host_profile" && host_map_test) {
+                cfg.host_allocation_bytes = kaibench::platform::kHostProfileMapTestBytes;
+                cfg.host_allocation_alignment = kaibench::platform::kHostProfileMapTestAlignment;
+            }
             app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();
             cfg.persist_to_disk = true;

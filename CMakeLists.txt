@@ -61,6 +61,7 @@ add_library(kaibench_core STATIC
     src/gpu/vulkan_probe.cpp
     src/i18n/language.cpp
     src/i18n/strings.cpp
+    src/platform/host_profile.cpp
     src/platform/system_probes.cpp
     src/report/comparison.cpp
     src/report/json_v1.cpp
@@ -119,6 +120,7 @@ if(NINTENDO_SWITCH2)
     add_executable(KaiBench
         src/platform/ns2_fonts.cpp
         src/platform/ns2_main.cpp
+        src/platform/ns2_host_profile.cpp
         src/platform/ns2_probes.cpp
         "${KAIBENCH_THAI_FONT_CPP}"
     )
@@ -212,5 +214,6 @@ else()
         kaibench_add_test(i18n_tests kaibench_i18n_tests tests/i18n_tests.cpp)
         kaibench_add_test(storage_tests kaibench_storage_tests tests/storage_tests.cpp)
         kaibench_add_test(stress_tests kaibench_stress_tests tests/stress_tests.cpp)
+        kaibench_add_test(host_profile_tests kaibench_host_profile_tests tests/host_profile_tests.cpp)
     endif()
 endif()

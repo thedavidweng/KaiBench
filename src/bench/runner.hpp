@@ -3,6 +3,7 @@
 #include "bench/cpu_workloads.hpp"
 #include "bench/types.hpp"
 #include "gpu/vulkan_backend.hpp"
+#include "platform/host_profile.hpp"
 #include "platform/system_probes.hpp"
 
 #include <atomic>
@@ -66,6 +67,16 @@ struct PlatformHooks {
     std::string storage_temp_dir{};
     std::optional<std::uint64_t> stress_duration_ns_override{};
     std::optional<std::uint64_t> stress_sample_interval_ns_override{};
+    std::optional<platform::HostObservation> startup_host_observation{};
+    std::function<platform::HostObservation()> collect_post_init_host_observation{};
+    /// True only for the on-device process. Not a hardware-qualification flag.
+    bool host_profile_device_process{false};
+    /// `unknown`, `ns1`, or `ns2`. Build target or an explicit label, never a Program ID inference.
+    std::string console_generation{"unknown"};
+    std::function<platform::HostAllocationCapability(std::uint64_t bytes, std::uint64_t alignment)>
+        allocation_attempt{};
+    platform::MemoryQueryFn memory_query{};
+    platform::AddressSpaceWalkConfig address_space_walk{};
 };
 
 struct RunConfig {
@@ -74,6 +85,9 @@ struct RunConfig {
     std::string report_dir{};
     std::string run_id_override{};
     bool persist_to_disk{true};
+    /// Set only for an explicit opt-in. The read-only scan leaves this empty.
+    std::optional<std::uint64_t> host_allocation_bytes{};
+    std::uint64_t host_allocation_alignment{platform::kHostProfileMapTestAlignment};
 };
 
 /// Returns default live PlatformHooks for the active target (NS2 SVCs/armGetSystemTick vs host steady_clock).

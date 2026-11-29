@@ -14,8 +14,9 @@ using i18n::Str;
 using i18n::tr;
 
 constexpr std::array<Str, kSidebarItemCount> kPageLabels = {
-    Str::PageOverview, Str::PageCpu,        Str::PageGpu,     Str::PageMemory,
-    Str::PageStorage,  Str::PageStressTest, Str::PageHistory, Str::PageSystemInfo,
+    Str::PageOverview, Str::PageCpu,        Str::PageGpu,         Str::PageMemory,
+    Str::PageStorage,  Str::PageStressTest, Str::PageHistory,     Str::PageSystemInfo,
+    Str::PageHostProfile,
 };
 
 constexpr std::int32_t kStickDeadzone = 16384;
@@ -116,9 +117,10 @@ void request_benchmark(AppState& state, const char* suite, bench::RunProfile pro
 }
 
 void close_benchmark_confirmation(AppState& state, bool start) {
-    if (start) {
+    if (state.benchmark_confirmation && start) {
         state.pending_run_suite = state.benchmark_confirmation->suite;
         state.pending_run_request = state.benchmark_confirmation->profile;
+        state.pending_host_allocation_probe = state.benchmark_confirmation->host_allocation_probe;
     }
     state.benchmark_confirmation.reset();
     state.cta_notice = tr(start ? Str::NoticeStartingBenchmark : Str::NoticeNotStarted);
@@ -401,6 +403,85 @@ void handle_stress_buttons(AppState& state, std::uint32_t buttons_pressed) {
             trigger_stress_target(state, bench::StressTarget::Gpu);
         }
     }
+}
+
+void start_host_profile_scan(AppState& state) {
+    state.pending_host_allocation_probe = false;
+    state.pending_run_suite = "host_profile";
+    state.pending_run_request = bench::RunProfile::Quick;
+    state.cta_notice = tr(Str::NoticeHostScan);
+}
+
+void request_host_map_test(AppState& state) {
+    state.benchmark_confirmation =
+        BenchmarkConfirmation{"host_profile", bench::RunProfile::Quick, false, true};
+    state.cta_notice = tr(Str::NoticeReviewScreen);
+}
+
+void handle_host_profile_buttons(AppState& state, std::uint32_t buttons_pressed) {
+    if ((buttons_pressed & NavButton::B) != 0U) {
+        state.focus_zone = FocusZone::Sidebar;
+        state.focused_nav_index = static_cast<std::size_t>(PageId::HostProfile);
+        return;
+    }
+    if ((buttons_pressed & NavButton::Left) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::MapTest) {
+            state.host_profile_focus = HostProfileFocusItem::Scan;
+        } else {
+            state.focus_zone = FocusZone::Sidebar;
+            state.focused_nav_index = static_cast<std::size_t>(PageId::HostProfile);
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Right) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::Scan) {
+            state.host_profile_focus = HostProfileFocusItem::MapTest;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Down) != 0U) {
+        if (state.host_profile_focus != HostProfileFocusItem::ResultsList) {
+            if (state.max_content_scroll > 0U) {
+                state.host_profile_focus = HostProfileFocusItem::ResultsList;
+            }
+        } else if (state.content_scroll < state.max_content_scroll) {
+            ++state.content_scroll;
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::Up) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::ResultsList) {
+            if (state.content_scroll > 0U) {
+                --state.content_scroll;
+            } else {
+                state.host_profile_focus = HostProfileFocusItem::Scan;
+            }
+        }
+        return;
+    }
+    if ((buttons_pressed & NavButton::A) != 0U) {
+        if (state.host_profile_focus == HostProfileFocusItem::Scan) {
+            start_host_profile_scan(state);
+        } else if (state.host_profile_focus == HostProfileFocusItem::MapTest) {
+            request_host_map_test(state);
+        }
+    }
+}
+
+bool handle_host_profile_touch(AppState& state, const TouchInput& touch) {
+    if (in_rect(touch.x_logical, touch.y_logical, 175, kBtnY0, 391, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.host_profile_focus = HostProfileFocusItem::Scan;
+        start_host_profile_scan(state);
+        return true;
+    }
+    if (in_rect(touch.x_logical, touch.y_logical, 401, kBtnY0, 618, kBtnY1)) {
+        state.focus_zone = FocusZone::Content;
+        state.host_profile_focus = HostProfileFocusItem::MapTest;
+        request_host_map_test(state);
+        return true;
+    }
+    return false;
 }
 
 bool handle_stress_touch(AppState& state, const TouchInput& touch) {
@@ -751,6 +832,10 @@ void AppState::apply_buttons(std::uint32_t buttons_pressed) {
         handle_stress_buttons(*this, buttons_pressed);
         return;
     }
+    if (active_page == PageId::HostProfile) {
+        handle_host_profile_buttons(*this, buttons_pressed);
+        return;
+    }
     if (active_page == PageId::History) {
         handle_history_buttons(*this, buttons_pressed);
         return;
@@ -945,6 +1030,11 @@ void AppState::apply_touch(const TouchInput& touch) {
             return;
         }
     }
+    if (active_page == PageId::HostProfile) {
+        if (handle_host_profile_touch(*this, touch)) {
+            return;
+        }
+    }
     if (active_page == PageId::History) {
         if (handle_history_touch(*this, touch)) {
             return;
@@ -1006,6 +1096,15 @@ std::vector<FooterHint> footer_hints(const AppState& state) {
         return {{K::A, tr(Str::HintSelect)},
                 {K::X, tr(Str::StressHintPreset)},
                 {K::B, tr(Str::HintSidebar)}};
+    }
+    if (state.active_page == PageId::HostProfile) {
+        if (state.host_profile_focus == HostProfileFocusItem::ResultsList) {
+            return scroll;
+        }
+        const Str action = state.host_profile_focus == HostProfileFocusItem::MapTest
+                               ? Str::HostBtnMap
+                               : Str::HostBtnScan;
+        return {{K::A, tr(action)}, {K::B, tr(Str::HintSidebar)}};
     }
     if (state.active_page == PageId::History) {
         if (state.history_view_mode == HistoryViewMode::Compare) {

@@ -335,6 +335,153 @@ void collect_mismatch_reasons(const BenchmarkReport& rep_a,
     }
 }
 
+std::optional<std::uint64_t> ok_probe_u64(const ProbeValue<std::uint64_t>& probe) {
+    if (!probe.ok()) {
+        return std::nullopt;
+    }
+    return *probe.value;
+}
+
+std::optional<std::uint64_t> ok_probe_u32(const ProbeValue<std::uint32_t>& probe) {
+    if (!probe.ok()) {
+        return std::nullopt;
+    }
+    return *probe.value;
+}
+
+bool known_generation(const std::string& generation) noexcept {
+    return generation == "ns1" || generation == "ns2";
+}
+
+void push_host_item(ReportComparison& cmp, SubtestComparison item) {
+    if (item.status == ComparisonStatus::Comparable) {
+        ++cmp.comparable_count;
+    } else if (item.status == ComparisonStatus::MissingInA ||
+               item.status == ComparisonStatus::MissingInB) {
+        ++cmp.missing_count;
+    } else {
+        ++cmp.incomparable_count;
+    }
+    cmp.items.push_back(std::move(item));
+}
+
+void append_host_profile_items(const BenchmarkReport& report_a,
+                               const BenchmarkReport& report_b,
+                               ReportComparison& cmp) {
+    const bool has_a = report_a.host_profile.has_value();
+    const bool has_b = report_b.host_profile.has_value();
+    if (!has_a && !has_b) {
+        return;
+    }
+    if (has_a != has_b) {
+        SubtestComparison item{};
+        item.test_id = "host_profile";
+        item.display_name = "Host Profile";
+        item.suite = "host_profile";
+        item.unit = "profile";
+        item.status = has_a ? ComparisonStatus::MissingInB : ComparisonStatus::MissingInA;
+        item.mismatch_reasons.push_back("missing profile");
+        item.summary_line = has_a ? "Missing in candidate" : "Missing in baseline";
+        push_host_item(cmp, std::move(item));
+        return;
+    }
+
+    const HostProfile& profile_a = *report_a.host_profile;
+    const HostProfile& profile_b = *report_b.host_profile;
+    const bool known_a = known_generation(profile_a.console_generation);
+    const bool known_b = known_generation(profile_b.console_generation);
+    const bool same_generation = known_a && profile_a.console_generation == profile_b.console_generation;
+    const char* generation_reason = (known_a && known_b) ? "generation mismatch" : "generation unknown";
+
+    auto add_identity = [&](const char* test_id, const char* name, const std::string& value_a,
+                            const std::string& value_b, bool known) {
+        SubtestComparison item{};
+        item.test_id = test_id;
+        item.display_name = name;
+        item.suite = "host_profile";
+        item.unit = "id";
+        item.summary_line = value_a + " vs " + value_b;
+        if (!known) {
+            item.status = ComparisonStatus::Incomparable;
+            item.mismatch_reasons.push_back("unknown probe");
+        } else {
+            item.status = ComparisonStatus::Comparable;
+        }
+        push_host_item(cmp, std::move(item));
+    };
+    add_identity("host_profile.program_id", "Program ID",
+                 profile_a.program_id.value_or("unknown"),
+                 profile_b.program_id.value_or("unknown"),
+                 profile_a.program_id.has_value() && profile_b.program_id.has_value());
+    add_identity("host_profile.title_name", "Title", profile_a.title_name, profile_b.title_name,
+                 profile_a.title_identity_status == "ok" && profile_b.title_identity_status == "ok");
+
+    SubtestComparison generation{};
+    generation.test_id = "host_profile.generation";
+    generation.display_name = "Generation";
+    generation.suite = "host_profile";
+    generation.unit = "id";
+    generation.summary_line = profile_a.console_generation + " vs " + profile_b.console_generation;
+    if (!same_generation) {
+        generation.status = ComparisonStatus::Incomparable;
+        generation.mismatch_reasons.push_back(generation_reason);
+    } else {
+        generation.status = ComparisonStatus::Comparable;
+    }
+    push_host_item(cmp, std::move(generation));
+
+    auto add_measure = [&](const char* test_id, const char* name, const char* unit,
+                           const std::optional<std::uint64_t>& value_a,
+                           const std::optional<std::uint64_t>& value_b) {
+        SubtestComparison item{};
+        item.test_id = test_id;
+        item.display_name = name;
+        item.suite = "host_profile";
+        item.unit = unit;
+        item.direction = MetricDirection::HigherIsBetter;
+        if (!same_generation) {
+            item.status = ComparisonStatus::Incomparable;
+            item.mismatch_reasons.push_back(generation_reason);
+        } else if (!value_a.has_value() || !value_b.has_value()) {
+            item.status = ComparisonStatus::Incomparable;
+            item.mismatch_reasons.push_back("unknown probe");
+        } else {
+            item.status = ComparisonStatus::Comparable;
+            item.value_a = static_cast<double>(*value_a);
+            item.value_b = static_cast<double>(*value_b);
+            item.signed_delta = *item.value_a - *item.value_b;
+            if (*value_a > 0ULL && *value_b > 0ULL) {
+                item.b_normalized_ratio = *item.value_a / *item.value_b;
+            }
+            item.summary_line = std::to_string(*value_a) + " vs " + std::to_string(*value_b) + " " + unit;
+        }
+        push_host_item(cmp, std::move(item));
+    };
+
+    const auto space_value = [](const HostAddressSpace& space, const std::optional<std::uint64_t>& value) {
+        if (space.status != ProbeStatus::Ok) {
+            return std::optional<std::uint64_t>{};
+        }
+        return value;
+    };
+    add_measure("host_profile.physical_total", "Physical memory", "bytes",
+                ok_probe_u64(profile_a.post_init.physical_memory_bytes),
+                ok_probe_u64(profile_b.post_init.physical_memory_bytes));
+    add_measure("host_profile.largest_unmapped", "Largest unmapped", "bytes",
+                space_value(profile_a.post_init.address_space,
+                            profile_a.post_init.address_space.largest_contiguous_unmapped_bytes),
+                space_value(profile_b.post_init.address_space,
+                            profile_b.post_init.address_space.largest_contiguous_unmapped_bytes));
+    add_measure("host_profile.aligned_free", "Aligned free", "bytes",
+                space_value(profile_a.post_init.address_space,
+                            profile_a.post_init.address_space.aligned_free_span_bytes),
+                space_value(profile_b.post_init.address_space,
+                            profile_b.post_init.address_space.aligned_free_span_bytes));
+    add_measure("host_profile.free_threads", "Free threads", "count",
+                ok_probe_u32(profile_a.post_init.available_thread_count),
+                ok_probe_u32(profile_b.post_init.available_thread_count));
+}
+
 std::string join_reasons(const std::vector<std::string>& reasons) {
     std::string out;
     for (std::size_t i = 0; i < reasons.size(); ++i) {
@@ -509,6 +656,7 @@ ReportComparison compare_reports(const BenchmarkReport& report_a,
         }
     }
 
+    append_host_profile_items(report_a, report_b, cmp);
     return cmp;
 }
 

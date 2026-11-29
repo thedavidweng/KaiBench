@@ -453,6 +453,8 @@ void draw_progress_view(Canvas& canvas,
         suite_name = Str::SuiteStorageSweep;
     } else if (bench::is_stress_suite_id(state.active_run_suite)) {
         suite_name = Str::PageStressTest;
+    } else if (state.active_run_suite == "host_profile") {
+        suite_name = Str::PageHostProfile;
     } else if (state.active_run_suite == "full") {
         suite_name = Str::SuitePerformance;
     }
@@ -849,6 +851,107 @@ void draw_stress_page(Canvas& canvas,
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
 
+const char* probe_status_id(platform::ProbeStatus status) noexcept {
+    switch (status) {
+        case platform::ProbeStatus::Ok:
+            return "OK";
+        case platform::ProbeStatus::Unsupported:
+            return "UNSUPPORTED";
+        case platform::ProbeStatus::Failed:
+            return "FAILED";
+        case platform::ProbeStatus::Unavailable:
+            return "UNAVAILABLE";
+    }
+    return "UNAVAILABLE";
+}
+
+std::string host_u64_text(const platform::ProbeValue<std::uint64_t>& probe) {
+    if (probe.ok()) {
+        return platform::format_bytes_mib(*probe.value);
+    }
+    return probe_text(probe);
+}
+
+std::string host_space_text(const platform::HostAddressSpace& space,
+                            const std::optional<std::uint64_t>& value) {
+    if (space.status == platform::ProbeStatus::Ok && value.has_value()) {
+        return platform::format_bytes_mib(*value);
+    }
+    return probe_status_id(space.status);
+}
+
+void push_host_phase_rows(std::vector<InfoRow>& rows,
+                          std::string_view phase,
+                          const platform::HostSnapshot& snap) {
+    const auto label = [&](Str row) {
+        return std::string(phase) + " · " + std::string(tr(row));
+    };
+    rows.push_back(InfoRow{label(Str::HostRowPhysical), host_u64_text(snap.physical_memory_bytes),
+                           !snap.physical_memory_bytes.ok(), snap.physical_memory_bytes.ok()});
+    rows.push_back(InfoRow{label(Str::HostRowAllocator), host_u64_text(snap.allocator_free_bytes),
+                           !snap.allocator_free_bytes.ok(), snap.allocator_free_bytes.ok()});
+    rows.push_back(InfoRow{label(Str::HostRowUnmapped),
+                           host_space_text(snap.address_space,
+                                           snap.address_space.largest_contiguous_unmapped_bytes),
+                           snap.address_space.status != platform::ProbeStatus::Ok,
+                           snap.address_space.status == platform::ProbeStatus::Ok});
+    rows.push_back(InfoRow{label(Str::HostRowAligned),
+                           host_space_text(snap.address_space, snap.address_space.aligned_free_span_bytes),
+                           snap.address_space.status != platform::ProbeStatus::Ok,
+                           snap.address_space.status == platform::ProbeStatus::Ok});
+    std::string threads = probe_text(snap.available_thread_count);
+    if (snap.available_thread_count.ok()) {
+        threads = std::to_string(*snap.available_thread_count.value);
+    }
+    rows.push_back(InfoRow{label(Str::HostRowThreads), threads, !snap.available_thread_count.ok(),
+                           snap.available_thread_count.ok()});
+}
+
+void draw_host_profile_page(Canvas& canvas,
+                            AppState& state,
+                            const bench::BenchmarkReport* report) {
+    using namespace palette;
+    std::vector<InfoRow> rows;
+    const platform::HostProfile* profile =
+        (report != nullptr && report->host_profile.has_value()) ? &*report->host_profile : nullptr;
+    if (profile == nullptr) {
+        rows.push_back(InfoRow{tr(Str::RowStatus), tr(Str::HostEmpty), false, false});
+    } else {
+        rows.push_back(InfoRow{tr(Str::HostRowTitle), profile->title_name, false,
+                               profile->title_identity_status == "ok"});
+        rows.push_back(InfoRow{tr(Str::HostRowProgram),
+                               profile->program_id.value_or(std::string(tr(Str::ValUnknown))),
+                               !profile->program_id.has_value(), profile->program_id.has_value()});
+        rows.push_back(InfoRow{tr(Str::HostRowGeneration), profile->console_generation, false, false});
+        rows.push_back(InfoRow{tr(Str::HostRowDevice), profile->is_real_hardware ? "true" : "false",
+                               false, false});
+        const std::string alloc =
+            profile->allocation_capability.has_value()
+                ? platform::allocation_capability_status_id(profile->allocation_capability->status)
+                : "not_tested";
+        rows.push_back(InfoRow{tr(Str::HostRowAllocation), alloc, alloc != "ok" && alloc != "not_tested",
+                               alloc == "ok"});
+        push_host_phase_rows(rows, tr(Str::HostPhaseStartup), profile->startup);
+        push_host_phase_rows(rows, tr(Str::HostPhasePostInit), profile->post_init);
+    }
+    state.max_content_scroll =
+        rows.size() > kMaxVisibleCpuRows ? (rows.size() - kMaxVisibleCpuRows) : 0U;
+    state.content_scroll = std::min(state.content_scroll, state.max_content_scroll);
+
+    const std::string sub = state.cta_notice.empty() ? std::string(tr(Str::HostProfileSubtitle))
+                                                     : state.cta_notice;
+    draw_page_title(canvas, tr(Str::PageHostProfile), sub);
+    const bool scan_focus = state.focus_zone == FocusZone::Content &&
+                            state.host_profile_focus == HostProfileFocusItem::Scan;
+    const bool map_focus = state.focus_zone == FocusZone::Content &&
+                           state.host_profile_focus == HostProfileFocusItem::MapTest;
+    draw_button(canvas, 175, 112, 216, 34, tr(Str::HostBtnScan), scan_focus,
+                scan_focus ? kAccent : kTextPrimary);
+    draw_button(canvas, 401, 112, 217, 34, tr(Str::HostBtnMap), map_focus,
+                map_focus ? kAccent : kTextPrimary);
+    draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
+}
+
 const report::SavedReportEntry* find_saved_entry(
     const std::vector<report::SavedReportEntry>& entries,
     const std::string& run_id) {
@@ -990,6 +1093,29 @@ const bench::BenchmarkReport* find_current_host_report(
     const std::string& suite, const platform::SystemProbeSnapshot& snap,
     const bench::BenchmarkReport* latest, const bench::BenchmarkReport* recent,
     const std::vector<report::SavedReportEntry>* history) {
+    if (suite == "host_profile") {
+        const auto is_profile = [](const bench::BenchmarkReport* report) {
+            return report != nullptr && report->suite == "host_profile" &&
+                   report->host_profile.has_value();
+        };
+        if (is_profile(latest)) {
+            return latest;
+        }
+        if (is_profile(recent)) {
+            return recent;
+        }
+        if (history != nullptr && snap.program_id.ok()) {
+            for (const auto& entry : *history) {
+                if (!is_profile(&entry.report) || !entry.report.probes.program_id.ok()) {
+                    continue;
+                }
+                if (entry.report.probes.program_id.value == snap.program_id.value) {
+                    return &entry.report;
+                }
+            }
+        }
+        return nullptr;
+    }
     const auto matches = [&](const bench::BenchmarkReport& report) {
         if (!snap.program_id.ok() || !report.probes.program_id.ok() ||
             snap.program_id.value != report.probes.program_id.value ||
@@ -1860,6 +1986,7 @@ void RecentSuiteReports::remember(const std::shared_ptr<const bench::BenchmarkRe
     if (report->suite == "full" || report->suite == "memory") memory = report;
     if (report->suite == "storage" || report->suite == "storage_sweep") storage = report;
     if (report->suite == "stress") stress = report;
+    if (report->suite == "host_profile") host_profile = report;
 }
 
 void render_app_frame(Canvas& canvas,
@@ -1920,6 +2047,15 @@ void render_app_frame(Canvas& canvas,
                 canvas, 175, 266, 216, 34, tr(Str::HintBack), !confirmation.start_focused, kTextPrimary);
             draw_button(
                 canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
+            return;
+        }
+        if (confirmation.suite == "host_profile") {
+            draw_page_title(canvas, tr(Str::ConfirmTitle), tr(Str::ConfirmSubHostMap));
+            draw_text_clipped(canvas, kContentX, 122, kContentW, tr(Str::HostMapLine1), 11, kTextPrimary);
+            draw_text_clipped(canvas, kContentX, 154, kContentW, tr(Str::HostMapLine2), 11, kTextPrimary);
+            draw_text_clipped(canvas, kContentX, 208, kContentW, tr(Str::HostProfileSubtitle), 10, kTextSecondary);
+            draw_button(canvas, 175, 266, 216, 34, tr(Str::HintBack), !confirmation.start_focused, kTextPrimary);
+            draw_button(canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
             return;
         }
         if (confirmation.suite == "storage" || confirmation.suite == "storage_sweep") {
@@ -2074,6 +2210,15 @@ void render_app_frame(Canvas& canvas,
             break;
         case PageId::SystemInfo:
             draw_system_info_page(canvas, state, snap);
+            break;
+        case PageId::HostProfile:
+            draw_host_profile_page(canvas,
+                                   state,
+                                   find_current_host_report("host_profile",
+                                                            snap,
+                                                            latest_report,
+                                                            recent ? recent->host_profile.get() : nullptr,
+                                                            history_entries));
             break;
     }
 }

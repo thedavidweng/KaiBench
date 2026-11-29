@@ -426,6 +426,11 @@ KB_TEST(visual_parity_captures_all_states_at_720p_and_1080p_without_overflow) {
         st.active_page = PageId::SystemInfo;
         render_app_frame(canvas, st, ns2_handheld);
         maybe_dump_ppm("12_system_info", W, H, px);
+
+        st.active_page = PageId::HostProfile;
+        st.cta_notice.clear();
+        render_app_frame(canvas, st, ns2_handheld);
+        maybe_dump_ppm("24_host_profile", W, H, px);
     }
 
     // 6. History List + A/B Compare View
@@ -635,6 +640,12 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         sidebar.focused_nav_index = 2U;
         render_app_frame(canvas, sidebar, snap);
         capture("sidebar_hints");
+
+        AppState host_page;
+        host_page.active_page = PageId::HostProfile;
+        host_page.focus_zone = FocusZone::Content;
+        render_app_frame(canvas, host_page, snap);
+        capture("host_profile");
     }
 }
 KB_TEST(saved_console_report_replay_when_requested) {

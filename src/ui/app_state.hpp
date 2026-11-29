@@ -20,9 +20,10 @@ enum class PageId : std::size_t {
     StressTest = 5,
     History = 6,
     SystemInfo = 7,
+    HostProfile = 8,
 };
 
-inline constexpr std::size_t kSidebarItemCount = 8U;
+inline constexpr std::size_t kSidebarItemCount = 9U;
 
 enum class FocusZone {
     Sidebar,
@@ -59,6 +60,12 @@ enum class StressFocusItem {
     ResultsList = 3,
 };
 
+enum class HostProfileFocusItem {
+    Scan = 0,
+    MapTest = 1,
+    ResultsList = 2,
+};
+
 enum class HistoryViewMode {
     List = 0,
     Compare = 1,
@@ -92,6 +99,7 @@ struct BenchmarkConfirmation {
     std::string suite;
     bench::RunProfile profile;
     bool start_focused{false};
+    bool host_allocation_probe{false};
 };
 
 struct GpuHandoffNotice {
@@ -109,6 +117,7 @@ struct AppState {
     MemoryFocusItem memory_focus{MemoryFocusItem::RunQuick};
     StorageFocusItem storage_focus{StorageFocusItem::RunQuick};
     StressFocusItem stress_focus{StressFocusItem::RunCpu};
+    HostProfileFocusItem host_profile_focus{HostProfileFocusItem::Scan};
     bench::StressPreset stress_preset{bench::StressPreset::Min5};
     bool thermal_sensor_available{false};
     std::size_t content_scroll{0U};
@@ -124,6 +133,7 @@ struct AppState {
     std::optional<bench::RunProfile> pending_run_request{};
     std::string pending_run_suite{"cpu"};
     std::string active_run_suite{"cpu"};
+    bool pending_host_allocation_probe{false};
     bool pending_cancel_request{false};
 
     // History & Comparison UI state

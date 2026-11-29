@@ -15,7 +15,7 @@ using kaibench::ui::page_label;
 using kaibench::ui::translate_left_stick;
 
 KB_TEST(sidebar_order_and_initial_focus_match_spec) {
-    KB_EXPECT_EQ(kSidebarItemCount, 8U);
+    KB_EXPECT_EQ(kSidebarItemCount, 9U);
     KB_EXPECT_EQ(std::string(page_label(PageId::Overview)), "Overview");
     KB_EXPECT_EQ(std::string(page_label(PageId::Cpu)), "CPU");
     KB_EXPECT_EQ(std::string(page_label(PageId::Gpu)), "GPU");
@@ -24,6 +24,7 @@ KB_TEST(sidebar_order_and_initial_focus_match_spec) {
     KB_EXPECT_EQ(std::string(page_label(PageId::StressTest)), "Stress Test");
     KB_EXPECT_EQ(std::string(page_label(PageId::History)), "History");
     KB_EXPECT_EQ(std::string(page_label(PageId::SystemInfo)), "System Info");
+    KB_EXPECT_EQ(std::string(page_label(PageId::HostProfile)), "Host Profile");
 
     AppState state;
     KB_EXPECT_EQ(state.active_page, PageId::Overview);
@@ -67,6 +68,35 @@ KB_TEST(active_tab_and_sidebar_focus_stay_distinct_until_a_pressed) {
     state.apply_buttons(NavButton::B);
     KB_EXPECT_EQ(state.active_page, PageId::Overview);
     KB_EXPECT_EQ(state.focused_nav_index, 0U);
+}
+
+KB_TEST(host_profile_scan_starts_immediately_and_map_test_confirms) {
+    AppState state;
+    state.apply_buttons(NavButton::Left);
+    for (int i = 0; i < 8; ++i) {
+        state.apply_buttons(NavButton::Down);
+    }
+    KB_EXPECT_EQ(state.focused_nav_index, 8U);
+    KB_EXPECT_EQ(state.active_page, PageId::Overview);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.active_page, PageId::HostProfile);
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_EQ(state.pending_run_suite, "host_profile");
+    KB_EXPECT_TRUE(state.pending_run_request.has_value());
+    KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_FALSE(state.pending_host_allocation_probe);
+
+    state.pending_run_request.reset();
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
+    KB_EXPECT_TRUE(state.benchmark_confirmation->host_allocation_probe);
+    KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::Right);
+    state.apply_buttons(NavButton::A);
+    KB_EXPECT_TRUE(state.pending_host_allocation_probe);
+    KB_EXPECT_EQ(state.pending_run_suite, "host_profile");
 }
 
 KB_TEST(overview_cta_and_plus_exit_behave_honestly) {

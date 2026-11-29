@@ -83,6 +83,7 @@ struct RecentSuiteReports {
     std::shared_ptr<const bench::BenchmarkReport> memory;
     std::shared_ptr<const bench::BenchmarkReport> storage;
     std::shared_ptr<const bench::BenchmarkReport> stress;
+    std::shared_ptr<const bench::BenchmarkReport> host_profile;
 
     void remember(const std::shared_ptr<const bench::BenchmarkReport>& report);
 };

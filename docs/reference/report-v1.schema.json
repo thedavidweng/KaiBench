@@ -1262,6 +1262,7 @@
         "program_id",
         "title_name",
         "title_identity_status",
+        "console_generation",
         "is_real_hardware",
         "startup",
         "post_init"
@@ -1276,6 +1277,11 @@
         "title_identity_status": {
           "type": "string",
           "enum": ["ok", "unknown", "unavailable"]
+        },
+        "console_generation": {
+          "description": "KaiBench build target or an explicitly recorded label. Never inferred from Program ID. unknown is not evidence of a console generation.",
+          "type": "string",
+          "enum": ["unknown", "ns1", "ns2"]
         },
         "is_real_hardware": { "type": "boolean" },
         "startup": { "$ref": "#/$defs/HostSnapshot" },

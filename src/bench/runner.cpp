@@ -859,6 +859,8 @@ void BenchmarkRunner::execute_run(RunConfig config,
         rep.build_info.workload_catalog_version = "stress-v1.0";
     } else if (config.suite == "full") {
         rep.build_info.workload_catalog_version = "cpu-v1.0+mem-v1.0+gpu-v1.0";
+    } else if (config.suite == "host_profile") {
+        rep.build_info.workload_catalog_version = "host-profile-v1";
     }
     rep.probes = initial_probes;
 
@@ -965,10 +967,102 @@ void BenchmarkRunner::execute_run(RunConfig config,
     running_.store(false, std::memory_order_release);
 }
 
+void run_host_profile_scan(const RunConfig& config,
+                           const platform::SystemProbeSnapshot& initial_probes,
+                           const PlatformHooks& hooks,
+                           BenchmarkReport& rep,
+                           const std::atomic<bool>& cancel_flag) {
+    rep.started_at_ns = hooks.now_ns();
+    rep.environment = build_environment_info(initial_probes, extract_permitted_cores(initial_probes));
+    if (cancel_flag.load(std::memory_order_acquire)) {
+        rep.status = RunStatus::Cancelled;
+        rep.errors.push_back(
+            {"runner", "CANCELLED", "Host profile scan cancelled before collection", "host_profile"});
+        rep.finished_at_ns = hooks.now_ns();
+        return;
+    }
+
+    platform::HostObservation startup =
+        hooks.startup_host_observation.has_value()
+            ? *hooks.startup_host_observation
+            : platform::unavailable_host_observation(
+                  "Startup snapshot was not captured before initialization");
+    platform::HostObservation post_init = hooks.collect_post_init_host_observation
+                                              ? hooks.collect_post_init_host_observation()
+                                              : platform::observation_from_probes(initial_probes);
+    if (hooks.memory_query) {
+        post_init.snapshot.address_space =
+            platform::walk_address_space(hooks.memory_query, hooks.address_space_walk);
+    }
+
+    platform::HostProfile profile{};
+    profile.profile_version = "1";
+    profile.console_generation = platform::is_known_console_generation(hooks.console_generation)
+                                     ? hooks.console_generation
+                                     : "unknown";
+    profile.is_real_hardware = hooks.host_profile_device_process;
+    profile.program_id = post_init.program_id.has_value() ? post_init.program_id : startup.program_id;
+    profile.title_name = post_init.title_name.empty() ? "unknown" : post_init.title_name;
+    profile.title_identity_status = post_init.title_identity_status;
+    if (profile.title_identity_status != "ok" && profile.title_identity_status != "unknown" &&
+        profile.title_identity_status != "unavailable") {
+        profile.title_identity_status = "unknown";
+    }
+    profile.syscall_observations = std::move(post_init.syscall_observations);
+    profile.syscall_observations.insert(profile.syscall_observations.end(),
+                                        startup.syscall_observations.begin(),
+                                        startup.syscall_observations.end());
+    profile.service_observations = std::move(post_init.service_observations);
+    profile.service_observations.insert(profile.service_observations.end(),
+                                        startup.service_observations.begin(),
+                                        startup.service_observations.end());
+    profile.service_observations.push_back(
+        {"host_profile",
+         "BUILD_TARGET",
+         "console_generation is the KaiBench build target or an explicit label, not a Program ID inference and not a measured hardware limit.",
+         "console_generation"});
+    profile.startup = std::move(startup.snapshot);
+    profile.post_init = std::move(post_init.snapshot);
+    if (config.host_allocation_bytes.has_value()) {
+        profile.allocation_capability =
+            hooks.allocation_attempt
+                ? hooks.allocation_attempt(*config.host_allocation_bytes, config.host_allocation_alignment)
+                : platform::host_anonymous_mapping_attempt(*config.host_allocation_bytes,
+                                                           config.host_allocation_alignment);
+        profile.service_observations.push_back(
+            {"allocation",
+             "ATTEMPTED",
+             "Opt-in allocation attempt ran and released its block. This is not svcMapPhysicalMemory and not an application compatibility result.",
+             hooks.allocation_attempt ? "allocation_attempt" : "mmap"});
+    } else {
+        profile.allocation_capability = platform::allocation_not_tested();
+        profile.service_observations.push_back(
+            {"allocation",
+             "NOT_TESTED",
+             "Read-only scan did not call a mapping or allocation API.",
+             "allocation_capability"});
+    }
+    rep.host_profile = std::move(profile);
+    rep.finished_at_ns = hooks.now_ns();
+    if (cancel_flag.load(std::memory_order_acquire)) {
+        rep.status = RunStatus::Cancelled;
+        rep.errors.push_back(
+            {"runner", "CANCELLED", "Host profile scan cancelled", "host_profile"});
+        return;
+    }
+    rep.status = RunStatus::Completed;
+}
+
 void BenchmarkRunner::execute_workloads(const RunConfig& config,
                                         const platform::SystemProbeSnapshot& initial_probes,
                                         const PlatformHooks& hooks, BenchmarkReport& rep,
                                         std::uint32_t& total_steps, std::uint32_t& completed_steps) {
+    if (config.suite == "host_profile") {
+        run_host_profile_scan(config, initial_probes, hooks, rep, cancel_requested_);
+        total_steps = 1U;
+        completed_steps = rep.status == RunStatus::Cancelled ? 0U : 1U;
+        return;
+    }
     rep.started_at_ns = hooks.now_ns();
     rep.finished_at_ns = rep.started_at_ns;
     const std::vector<std::int32_t> permitted_cores = extract_permitted_cores(initial_probes);

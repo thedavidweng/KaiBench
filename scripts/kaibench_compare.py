@@ -458,6 +458,162 @@ def _collect_mismatch_reasons(
     return reasons
 
 
+def _known_generation(generation: object) -> bool:
+    return generation in {"ns1", "ns2"}
+
+
+def _post_probe(profile: dict[str, Any], key: str) -> int | None:
+    post = profile.get("post_init")
+    if not isinstance(post, dict):
+        return None
+    probe = post.get(key)
+    if not isinstance(probe, dict) or probe.get("status") != "OK":
+        return None
+    value = probe.get("value")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _post_space(profile: dict[str, Any], key: str) -> int | None:
+    post = profile.get("post_init")
+    if not isinstance(post, dict):
+        return None
+    space = post.get("address_space")
+    if not isinstance(space, dict) or space.get("status") != "OK":
+        return None
+    value = space.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _host_row(
+    test_id: str,
+    name: str,
+    unit: str,
+    status: str,
+    reason: str | None,
+    baseline: int | None = None,
+    candidate: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "test_id": test_id,
+        "display_name": name,
+        "suite": "host_profile",
+        "unit": unit,
+        "direction": "higher_is_better",
+        "status": status,
+        "baseline_median": baseline,
+        "candidate_median": candidate,
+        "baseline_cv_percent": None,
+        "candidate_cv_percent": None,
+        "signed_delta": None,
+        "speedup_ratio": None,
+        "raw_percent_delta": None,
+        "normalized_gain_percent": None,
+        "regression_percent": None,
+        "regressed": False,
+        "mismatch_reasons": [reason] if reason else [],
+    }
+
+
+def _host_profile_items(
+    base_rep: dict[str, Any], cand_rep: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int, int]:
+    base = base_rep.get("host_profile")
+    cand = cand_rep.get("host_profile")
+    has_base = isinstance(base, dict)
+    has_cand = isinstance(cand, dict)
+    if not has_base and not has_cand:
+        return [], 0, 0, 0
+    if has_base != has_cand:
+        status = "missing_in_candidate" if has_base else "missing_in_baseline"
+        return [_host_row("host_profile", "Host Profile", "profile", status, "missing profile")], 0, 0, 1
+
+    assert isinstance(base, dict) and isinstance(cand, dict)
+    gen_a = str(base.get("console_generation", "unknown"))
+    gen_b = str(cand.get("console_generation", "unknown"))
+    known_a = _known_generation(gen_a)
+    known_b = _known_generation(gen_b)
+    same_generation = known_a and gen_a == gen_b
+    generation_reason = "generation mismatch" if known_a and known_b else "generation unknown"
+    rows: list[dict[str, Any]] = []
+    comparable = 0
+    incomparable = 0
+
+    def add_identity(test_id: str, name: str, known: bool) -> None:
+        nonlocal comparable, incomparable
+        if known:
+            comparable += 1
+            rows.append(_host_row(test_id, name, "id", "comparable", None))
+        else:
+            incomparable += 1
+            rows.append(_host_row(test_id, name, "id", "incomparable", "unknown probe"))
+
+    add_identity(
+        "host_profile.program_id",
+        "Program ID",
+        isinstance(base.get("program_id"), str) and isinstance(cand.get("program_id"), str),
+    )
+    add_identity(
+        "host_profile.title_name",
+        "Title",
+        base.get("title_identity_status") == "ok" and cand.get("title_identity_status") == "ok",
+    )
+    if same_generation:
+        comparable += 1
+        rows.append(_host_row("host_profile.generation", "Generation", "id", "comparable", None))
+    else:
+        incomparable += 1
+        rows.append(
+            _host_row("host_profile.generation", "Generation", "id", "incomparable", generation_reason)
+        )
+
+    def add_measure(test_id: str, name: str, unit: str, left: int | None, right: int | None) -> None:
+        nonlocal comparable, incomparable
+        if not same_generation:
+            incomparable += 1
+            rows.append(_host_row(test_id, name, unit, "incomparable", generation_reason, left, right))
+            return
+        if left is None or right is None:
+            incomparable += 1
+            rows.append(_host_row(test_id, name, unit, "incomparable", "unknown probe", left, right))
+            return
+        comparable += 1
+        rows.append(_host_row(test_id, name, unit, "comparable", None, left, right))
+
+    add_measure(
+        "host_profile.physical_total",
+        "Physical memory",
+        "bytes",
+        _post_probe(base, "physical_memory_bytes"),
+        _post_probe(cand, "physical_memory_bytes"),
+    )
+    add_measure(
+        "host_profile.largest_unmapped",
+        "Largest unmapped",
+        "bytes",
+        _post_space(base, "largest_contiguous_unmapped_bytes"),
+        _post_space(cand, "largest_contiguous_unmapped_bytes"),
+    )
+    add_measure(
+        "host_profile.aligned_free",
+        "Aligned free",
+        "bytes",
+        _post_space(base, "aligned_free_span_bytes"),
+        _post_space(cand, "aligned_free_span_bytes"),
+    )
+    add_measure(
+        "host_profile.free_threads",
+        "Free threads",
+        "count",
+        _post_probe(base, "available_thread_count"),
+        _post_probe(cand, "available_thread_count"),
+    )
+    return rows, comparable, incomparable, 0
+
+
 def compare_reports(
     base_rep: dict[str, Any],
     cand_rep: dict[str, Any],
@@ -613,6 +769,12 @@ def compare_reports(
                 "mismatch_reasons": ["Missing in baseline"],
             }
         )
+
+    host_items, host_comparable, host_incomparable, host_missing = _host_profile_items(base_rep, cand_rep)
+    items.extend(host_items)
+    comparable_count += host_comparable
+    incomparable_count += host_incomparable
+    missing_count += host_missing
 
     return {
         "schema_version": "1.0",

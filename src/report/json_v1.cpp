@@ -1,4 +1,5 @@
 #include "report/json_v1.hpp"
+#include "platform/host_profile.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -1310,6 +1311,376 @@ bool validate_structured_error_value(const StructuredError& se,
     return true;
 }
 
+void append_nullable_u64(std::string& out, const std::optional<std::uint64_t>& value) {
+    if (value.has_value()) {
+        out += std::to_string(*value);
+    } else {
+        out += "null";
+    }
+}
+
+void append_host_region(std::string& out, const char* key, const HostVirtualRegion& region) {
+    out += ",\"";
+    out += key;
+    out += "\":{\"base\":";
+    append_nullable_u64(out, region.status == ProbeStatus::Ok ? region.base : std::nullopt);
+    out += ",\"size\":";
+    append_nullable_u64(out, region.status == ProbeStatus::Ok ? region.size : std::nullopt);
+    out += ",\"status\":";
+    append_escaped(out, probe_status_str(region.status));
+    out += ",\"raw_result\":" + std::to_string(region.raw_result);
+    out += "}";
+}
+
+void append_host_snapshot(std::string& out, const HostSnapshot& snap) {
+    out += "{";
+    append_probe_field(out, "physical_memory_bytes", snap.physical_memory_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "physical_memory_used_bytes", snap.physical_memory_used_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "allocator_free_bytes", snap.allocator_free_bytes, "bytes");
+    out += ",";
+    append_probe_field(out, "allocator_largest_free_block_bytes",
+                       snap.allocator_largest_free_block_bytes, "bytes");
+    append_host_region(out, "stack", snap.stack);
+    append_host_region(out, "alias", snap.alias);
+    append_host_region(out, "heap", snap.heap);
+    append_host_region(out, "aslr", snap.aslr);
+    const auto& space = snap.address_space;
+    out += ",\"address_space\":{\"total_bytes\":";
+    append_nullable_u64(out, space.total_bytes);
+    out += ",\"mapped_bytes\":";
+    append_nullable_u64(out, space.mapped_bytes);
+    out += ",\"unmapped_bytes\":";
+    append_nullable_u64(out, space.unmapped_bytes);
+    out += ",\"largest_contiguous_unmapped_bytes\":";
+    append_nullable_u64(out, space.largest_contiguous_unmapped_bytes);
+    out += ",\"aligned_free_span_bytes\":";
+    append_nullable_u64(out, space.aligned_free_span_bytes);
+    out += ",\"alignment_bytes\":" + std::to_string(space.alignment_bytes);
+    out += ",\"margin_bytes\":" + std::to_string(space.margin_bytes);
+    out += ",\"status\":";
+    append_escaped(out, probe_status_str(space.status));
+    out += ",\"raw_result\":" + std::to_string(space.raw_result);
+    out += "}";
+    out += ",";
+    append_probe_field(out, "kernel_resource_limit", snap.kernel_resource_limit, "bytes");
+    out += ",";
+    append_probe_field(out, "kernel_resource_used", snap.kernel_resource_used, "bytes");
+    out += ",";
+    append_probe_field(out, "available_thread_count", snap.available_thread_count, "count");
+    out += ",";
+    append_probe_field(out, "core_mask", snap.core_mask, "bitmask");
+    out += ",";
+    append_probe_field(out, "priority_mask", snap.priority_mask, "bitmask");
+    out += "}";
+}
+
+void append_host_observations(std::string& out,
+                              const char* key,
+                              const std::vector<StructuredError>& rows) {
+    out += ",\"";
+    out += key;
+    out += "\":[";
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (i > 0U) {
+            out += ",";
+        }
+        append_structured_error(out, rows[i]);
+    }
+    out += "]";
+}
+
+void append_host_profile(std::string& out, const HostProfile& profile) {
+    out += "{\"profile_version\":";
+    append_escaped(out, profile.profile_version);
+    out += ",\"program_id\":";
+    if (profile.program_id.has_value()) {
+        append_escaped(out, *profile.program_id);
+    } else {
+        out += "null";
+    }
+    out += ",\"title_name\":";
+    append_escaped(out, profile.title_name);
+    out += ",\"title_identity_status\":";
+    append_escaped(out, profile.title_identity_status);
+    out += ",\"console_generation\":";
+    append_escaped(out, profile.console_generation);
+    out += ",\"is_real_hardware\":";
+    out += profile.is_real_hardware ? "true" : "false";
+    out += ",\"startup\":";
+    append_host_snapshot(out, profile.startup);
+    out += ",\"post_init\":";
+    append_host_snapshot(out, profile.post_init);
+    append_host_observations(out, "syscall_observations", profile.syscall_observations);
+    append_host_observations(out, "service_observations", profile.service_observations);
+    out += ",\"allocation_capability\":";
+    if (!profile.allocation_capability.has_value()) {
+        out += "null";
+    } else {
+        const auto& cap = *profile.allocation_capability;
+        out += "{\"tested\":";
+        out += cap.tested ? "true" : "false";
+        out += ",\"status\":";
+        append_escaped(out, allocation_capability_status_id(cap.status));
+        out += ",\"requested_bytes\":";
+        append_nullable_u64(out, cap.requested_bytes);
+        out += ",\"mapped_bytes\":";
+        append_nullable_u64(out, cap.mapped_bytes);
+        out += ",\"raw_result\":" + std::to_string(cap.raw_result);
+        out += "}";
+    }
+    out += "}";
+}
+
+bool parse_nullable_u64_field(const JsonObject& obj,
+                              const char* key,
+                              std::optional<std::uint64_t>& out,
+                              std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr) {
+        err = std::string("Missing ") + key;
+        return false;
+    }
+    if (value->is_null()) {
+        out.reset();
+        return true;
+    }
+    const auto parsed = value->as_u64();
+    if (!parsed.has_value()) {
+        err = std::string(key) + " must be an unsigned integer or null";
+        return false;
+    }
+    out = *parsed;
+    return true;
+}
+
+bool require_probe_field(const JsonObject& obj,
+                         const char* key,
+                         auto& probe,
+                         std::string& err) {
+    if (find_key(obj, key) == nullptr) {
+        err = std::string("Missing host probe ") + key;
+        return false;
+    }
+    return parse_probe_field_strict(obj, key, probe, err);
+}
+
+bool parse_host_region(const JsonObject& obj, const char* key, HostVirtualRegion& out, std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr || value->as_obj() == nullptr) {
+        err = std::string("Missing host region ") + key;
+        return false;
+    }
+    const JsonObject& region = *value->as_obj();
+    std::string status;
+    if (!require_nonempty_str_field(region, "status", status, err) ||
+        !parse_probe_status_strict(status, out.status)) {
+        err = std::string("Invalid host region status for ") + key;
+        return false;
+    }
+    if (!require_u32_field(region, "raw_result", out.raw_result, err)) {
+        return false;
+    }
+    if (!parse_nullable_u64_field(region, "base", out.base, err) ||
+        !parse_nullable_u64_field(region, "size", out.size, err)) {
+        return false;
+    }
+    if (out.status != ProbeStatus::Ok) {
+        out.base.reset();
+        out.size.reset();
+    }
+    return true;
+}
+
+bool parse_host_snapshot(const JsonObject& obj, HostSnapshot& out, std::string& err) {
+    if (!require_probe_field(obj, "physical_memory_bytes", out.physical_memory_bytes, err) ||
+        !require_probe_field(obj, "allocator_free_bytes", out.allocator_free_bytes, err) ||
+        !require_probe_field(obj, "allocator_largest_free_block_bytes",
+                             out.allocator_largest_free_block_bytes, err) ||
+        !parse_host_region(obj, "stack", out.stack, err) ||
+        !parse_host_region(obj, "alias", out.alias, err) ||
+        !parse_host_region(obj, "heap", out.heap, err) ||
+        !parse_host_region(obj, "aslr", out.aslr, err)) {
+        return false;
+    }
+    if (find_key(obj, "physical_memory_used_bytes") != nullptr &&
+        !parse_probe_field_strict(obj, "physical_memory_used_bytes", out.physical_memory_used_bytes, err)) {
+        return false;
+    }
+    if (find_key(obj, "kernel_resource_limit") != nullptr &&
+        !parse_probe_field_strict(obj, "kernel_resource_limit", out.kernel_resource_limit, err)) {
+        return false;
+    }
+    if (find_key(obj, "kernel_resource_used") != nullptr &&
+        !parse_probe_field_strict(obj, "kernel_resource_used", out.kernel_resource_used, err)) {
+        return false;
+    }
+    if (find_key(obj, "available_thread_count") != nullptr &&
+        !parse_probe_field_strict(obj, "available_thread_count", out.available_thread_count, err)) {
+        return false;
+    }
+    if (find_key(obj, "core_mask") != nullptr &&
+        !parse_probe_field_strict(obj, "core_mask", out.core_mask, err)) {
+        return false;
+    }
+    if (find_key(obj, "priority_mask") != nullptr &&
+        !parse_probe_field_strict(obj, "priority_mask", out.priority_mask, err)) {
+        return false;
+    }
+    const auto* space_value = find_key(obj, "address_space");
+    if (space_value == nullptr || space_value->as_obj() == nullptr) {
+        err = "Missing host address_space";
+        return false;
+    }
+    const JsonObject& space = *space_value->as_obj();
+    if (!parse_nullable_u64_field(space, "total_bytes", out.address_space.total_bytes, err) ||
+        !parse_nullable_u64_field(space, "mapped_bytes", out.address_space.mapped_bytes, err) ||
+        !parse_nullable_u64_field(space, "unmapped_bytes", out.address_space.unmapped_bytes, err) ||
+        !parse_nullable_u64_field(space, "largest_contiguous_unmapped_bytes",
+                                  out.address_space.largest_contiguous_unmapped_bytes, err) ||
+        !parse_nullable_u64_field(space, "aligned_free_span_bytes",
+                                  out.address_space.aligned_free_span_bytes, err)) {
+        return false;
+    }
+    if (!require_u64_field(space, "alignment_bytes", out.address_space.alignment_bytes, err) ||
+        out.address_space.alignment_bytes == 0ULL) {
+        err = "address_space.alignment_bytes must be >= 1";
+        return false;
+    }
+    if (!require_u64_field(space, "margin_bytes", out.address_space.margin_bytes, err)) {
+        return false;
+    }
+    std::string status;
+    if (!require_nonempty_str_field(space, "status", status, err) ||
+        !parse_probe_status_strict(status, out.address_space.status)) {
+        err = "Invalid address_space status";
+        return false;
+    }
+    return require_u32_field(space, "raw_result", out.address_space.raw_result, err);
+}
+
+bool parse_observation_array(const JsonObject& obj,
+                             const char* key,
+                             std::vector<StructuredError>& out,
+                             std::string& err) {
+    const auto* value = find_key(obj, key);
+    if (value == nullptr) {
+        return true;
+    }
+    const auto* rows = value->as_arr();
+    if (rows == nullptr) {
+        err = std::string(key) + " must be an array";
+        return false;
+    }
+    for (const auto& row : *rows) {
+        const auto* error_obj = row.as_obj();
+        if (error_obj == nullptr) {
+            err = std::string(key) + " entries must be objects";
+            return false;
+        }
+        StructuredError error{};
+        if (!parse_error_obj_strict(*error_obj, error, err)) {
+            return false;
+        }
+        out.push_back(std::move(error));
+    }
+    return true;
+}
+
+bool valid_program_id_text(std::string_view text) noexcept {
+    if (text.size() != 18U || text[0] != '0' || text[1] != 'x') {
+        return false;
+    }
+    for (std::size_t i = 2U; i < text.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(text[i]);
+        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') ||
+                         (ch >= 'A' && ch <= 'F');
+        if (!hex) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string& err) {
+    if (!require_nonempty_str_field(obj, "profile_version", out.profile_version, err) ||
+        out.profile_version != "1") {
+        err = "host_profile.profile_version must be \"1\"";
+        return false;
+    }
+    const auto* program = find_key(obj, "program_id");
+    if (program == nullptr) {
+        err = "Missing host_profile.program_id";
+        return false;
+    }
+    if (!program->is_null()) {
+        const auto* text = program->as_str();
+        if (text == nullptr || !valid_program_id_text(*text)) {
+            err = "host_profile.program_id must match 0x and 16 hex digits";
+            return false;
+        }
+        out.program_id = *text;
+    }
+    if (!require_str_field(obj, "title_name", out.title_name, err)) {
+        return false;
+    }
+    if (!require_nonempty_str_field(obj, "title_identity_status", out.title_identity_status, err) ||
+        (out.title_identity_status != "ok" && out.title_identity_status != "unknown" &&
+         out.title_identity_status != "unavailable")) {
+        err = "Invalid host_profile.title_identity_status";
+        return false;
+    }
+    if (!require_nonempty_str_field(obj, "console_generation", out.console_generation, err) ||
+        !is_known_console_generation(out.console_generation)) {
+        err = "Invalid host_profile.console_generation";
+        return false;
+    }
+    if (!require_bool_field(obj, "is_real_hardware", out.is_real_hardware, err)) {
+        return false;
+    }
+    const auto* startup = find_key(obj, "startup");
+    const auto* post = find_key(obj, "post_init");
+    if (startup == nullptr || startup->as_obj() == nullptr || post == nullptr ||
+        post->as_obj() == nullptr) {
+        err = "host_profile startup and post_init must be objects";
+        return false;
+    }
+    if (!parse_host_snapshot(*startup->as_obj(), out.startup, err) ||
+        !parse_host_snapshot(*post->as_obj(), out.post_init, err) ||
+        !parse_observation_array(obj, "syscall_observations", out.syscall_observations, err) ||
+        !parse_observation_array(obj, "service_observations", out.service_observations, err)) {
+        return false;
+    }
+    const auto* cap_value = find_key(obj, "allocation_capability");
+    if (cap_value == nullptr || cap_value->is_null()) {
+        out.allocation_capability.reset();
+        return true;
+    }
+    const auto* cap_obj = cap_value->as_obj();
+    if (cap_obj == nullptr) {
+        err = "host_profile.allocation_capability must be an object or null";
+        return false;
+    }
+    HostAllocationCapability cap{};
+    if (!require_bool_field(*cap_obj, "tested", cap.tested, err)) {
+        return false;
+    }
+    std::string status;
+    if (!require_nonempty_str_field(*cap_obj, "status", status, err) ||
+        !parse_allocation_capability_status(status, cap.status)) {
+        err = "Invalid allocation_capability.status";
+        return false;
+    }
+    if (!parse_nullable_u64_field(*cap_obj, "requested_bytes", cap.requested_bytes, err) ||
+        !parse_nullable_u64_field(*cap_obj, "mapped_bytes", cap.mapped_bytes, err) ||
+        !require_u32_field(*cap_obj, "raw_result", cap.raw_result, err)) {
+        return false;
+    }
+    out.allocation_capability = cap;
+    return true;
+}
+
 }  // namespace
 
 std::string serialize_report_json_v1(const BenchmarkReport& report) {
@@ -1871,7 +2242,12 @@ std::string serialize_report_json_v1(const BenchmarkReport& report) {
         out += "\n    ";
         append_structured_error(out, report.errors[i]);
     }
-    out += "\n  ]\n}\n";
+    out += "\n  ]";
+    if (report.host_profile.has_value()) {
+        out += ",\n  \"host_profile\": ";
+        append_host_profile(out, *report.host_profile);
+    }
+    out += "\n}\n";
     return out;
 }
 
@@ -2671,6 +3047,21 @@ bool deserialize_report_json_v1(std::string_view json_text,
         rep.errors.push_back(std::move(se));
     }
 
+    if (const auto* host_profile = find_key(*obj, "host_profile")) {
+        if (!host_profile->is_null()) {
+            const auto* host_obj = host_profile->as_obj();
+            if (host_obj == nullptr) {
+                error_out = "host_profile must be an object or null";
+                return false;
+            }
+            HostProfile profile{};
+            if (!parse_host_profile_obj(*host_obj, profile, error_out)) {
+                return false;
+            }
+            rep.host_profile = std::move(profile);
+        }
+    }
+
     out = std::move(rep);
     return true;
 } catch (const IntegerOutOfRange& error) {
@@ -2822,7 +3213,9 @@ bool validate_report_semantics(const BenchmarkReport& report,
         return false;
     }
 
-    if (options.require_nonempty_results && report.results.empty()) {
+    const bool host_profile_scan =
+        report.suite == "host_profile" && report.host_profile.has_value();
+    if (options.require_nonempty_results && report.results.empty() && !host_profile_scan) {
         error_out = "Report results[] cannot be empty";
         return false;
     }
@@ -3058,8 +3451,14 @@ bool validate_report_semantics(const BenchmarkReport& report,
         }
     }
 
+    const bool host_profile_only =
+        report.suite == "host_profile" && report.host_profile.has_value() &&
+        report.results.empty() && report.errors.empty();
     switch (report.status) {
         case RunStatus::Completed:
+            if (host_profile_only) {
+                break;
+            }
             if (completed_count == 0U || non_completed_count > 0U) {
                 error_out = "Completed run status requires >= 1 COMPLETED subtest and zero non-completed subtests";
                 return false;

@@ -56,6 +56,12 @@ struct StructuredError {
     std::string context{};
 };
 
+}  // namespace kaibench::bench
+
+#include "platform/host_profile_types.hpp"
+
+namespace kaibench::bench {
+
 struct WorkerAffinityObservation {
     std::uint32_t worker_index{0};
     std::optional<std::int32_t> target_core{};
@@ -283,6 +289,8 @@ struct BenchmarkReport {
     std::vector<WorkloadResult> results{};
     std::vector<StructuredError> errors{};
     std::vector<CacheTransitionInference> inferences{};
+    /// Omitted on benchmark-only reports. Present host profiles are not compatibility claims.
+    std::optional<platform::HostProfile> host_profile{};
 };
 
 [[nodiscard]] constexpr const char* run_profile_id(RunProfile p) noexcept {

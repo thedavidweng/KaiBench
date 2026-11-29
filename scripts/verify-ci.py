@@ -324,7 +324,16 @@ def validate_report_semantics_py(doc: dict[str, object], *, real_report: bool) -
                         raise ValueError(f"{tid} uses vk_timestamp when {ts_key}=false")
 
     run_status = str(doc["status"])
-    if run_status == "completed" and (completed_count == 0 or non_completed_count > 0):
+    host_profile = doc.get("host_profile")
+    host_profile_only = (
+        doc.get("suite") == "host_profile"
+        and isinstance(host_profile, dict)
+        and len(results) == 0
+        and not doc["errors"]
+    )
+    if run_status == "completed" and not host_profile_only and (
+        completed_count == 0 or non_completed_count > 0
+    ):
         raise ValueError("completed run must have >= 1 COMPLETED subtest and zero non-completed subtests")
     if run_status == "partial" and (completed_count == 0 or (non_completed_count == 0 and not doc["errors"])):
         raise ValueError("partial run must have >= 1 COMPLETED subtest and a failure/skip/error")
