@@ -74,59 +74,6 @@ struct HostAllocationCapability {
     std::uint32_t raw_result{0};
 };
 
-/// Prerequisite vocabulary for the Chromium-NX profile. Distinct from AllocationCapabilityStatus.
-enum class ChromiumNxStatus {
-    Satisfied,
-    NotSatisfied,
-    Unknown,
-    NotTested,
-};
-
-enum class ChromiumNxCapacity {
-    PhysicalMemory,
-    Allocator,
-    VirtualAddressSpace,
-    ApiMapping,
-};
-
-struct ChromiumNxPrerequisite {
-    std::string id{};
-    ChromiumNxCapacity capacity{ChromiumNxCapacity::PhysicalMemory};
-    ChromiumNxStatus status{ChromiumNxStatus::NotTested};
-    std::optional<std::string> source_symbol{};
-    std::optional<std::uint64_t> source_bytes{};
-    std::optional<std::uint64_t> observed_bytes{};
-    std::string detail{};
-};
-
-/// Basename, size, and digest of an attached log. The log body is not stored or parsed.
-struct ChromiumNxDiagnosticLog {
-    std::string sha256{};
-    std::uint64_t byte_size{0};
-    std::string filename{};
-};
-
-/// Versioned evaluation of pinned chromium-nx source requirements against one Host Profile.
-/// `overall_compatibility` stays `not_claimed`. A passing prerequisite is not an app compatibility claim.
-struct ChromiumNxEvaluation {
-    std::string profile_version{"1"};
-    std::string upstream_repository{"https://github.com/shodowlo/chromium-nx"};
-    std::string upstream_path{"gx/host_nx.c"};
-    std::string upstream_commit{"b76cc0ac638311e4b73c84c3e06bef0f3fac0eed"};
-    std::string source_sha256{"4035244f704460ea02861ed8422d2e8fb5f04e3e01d715cc2ea3333eebcb84df"};
-    std::string applies_to{"ns2"};
-    std::string overall_compatibility{"not_claimed"};
-    std::string launch_outcome{"untested"};
-    std::vector<ChromiumNxPrerequisite> prerequisites{};
-    std::optional<ChromiumNxDiagnosticLog> diagnostic_log{};
-};
-
-/// Manual record supplied beside a scan. It does not change prerequisite statuses.
-struct ChromiumNxManualRecord {
-    std::string launch_outcome{"untested"};
-    std::optional<ChromiumNxDiagnosticLog> diagnostic_log{};
-};
-
 /// Read-only host resource profile. A populated profile is not an application compatibility claim.
 struct HostProfile {
     std::string profile_version{"1"};
@@ -143,9 +90,6 @@ struct HostProfile {
     std::vector<kaibench::bench::StructuredError> syscall_observations{};
     std::vector<kaibench::bench::StructuredError> service_observations{};
     std::optional<HostAllocationCapability> allocation_capability{};
-    /// Present when this profile was evaluated against the pinned chromium-nx requirements.
-    /// Omitted on older reports. Not an application compatibility claim.
-    std::optional<ChromiumNxEvaluation> chromium_nx{};
 };
 
 struct HostObservation {

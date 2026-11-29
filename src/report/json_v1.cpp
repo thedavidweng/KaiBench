@@ -1,5 +1,4 @@
 #include "report/json_v1.hpp"
-#include "platform/chromium_nx_profile.hpp"
 #include "platform/host_profile.hpp"
 
 #include <algorithm>
@@ -1392,68 +1391,6 @@ void append_host_observations(std::string& out,
     out += "]";
 }
 
-void append_chromium_prerequisite(std::string& out, const ChromiumNxPrerequisite& row) {
-    out += "{\"id\":";
-    append_escaped(out, row.id);
-    out += ",\"capacity\":";
-    append_escaped(out, chromium_nx_capacity_id(row.capacity));
-    out += ",\"status\":";
-    append_escaped(out, chromium_nx_status_id(row.status));
-    if (row.source_symbol.has_value()) {
-        out += ",\"source_symbol\":";
-        append_escaped(out, *row.source_symbol);
-    }
-    if (row.source_bytes.has_value()) {
-        out += ",\"source_bytes\":" + std::to_string(*row.source_bytes);
-    }
-    if (row.observed_bytes.has_value()) {
-        out += ",\"observed_bytes\":" + std::to_string(*row.observed_bytes);
-    }
-    out += ",\"detail\":";
-    append_escaped(out, row.detail);
-    out += "}";
-}
-
-void append_chromium_nx(std::string& out, const ChromiumNxEvaluation& eval) {
-    out += ",\"chromium_nx\":{";
-    out += "\"profile_version\":";
-    append_escaped(out, eval.profile_version);
-    out += ",\"upstream_repository\":";
-    append_escaped(out, eval.upstream_repository);
-    out += ",\"upstream_path\":";
-    append_escaped(out, eval.upstream_path);
-    out += ",\"upstream_commit\":";
-    append_escaped(out, eval.upstream_commit);
-    out += ",\"source_sha256\":";
-    append_escaped(out, eval.source_sha256);
-    out += ",\"applies_to\":";
-    append_escaped(out, eval.applies_to);
-    out += ",\"overall_compatibility\":";
-    append_escaped(out, eval.overall_compatibility);
-    out += ",\"launch_outcome\":";
-    append_escaped(out, eval.launch_outcome);
-    out += ",\"prerequisites\":[";
-    for (std::size_t i = 0; i < eval.prerequisites.size(); ++i) {
-        if (i > 0U) {
-            out += ",";
-        }
-        append_chromium_prerequisite(out, eval.prerequisites[i]);
-    }
-    out += "],\"diagnostic_log\":";
-    if (!eval.diagnostic_log.has_value()) {
-        out += "null";
-    } else {
-        const ChromiumNxDiagnosticLog& log = *eval.diagnostic_log;
-        out += "{\"sha256\":";
-        append_escaped(out, log.sha256);
-        out += ",\"byte_size\":" + std::to_string(log.byte_size);
-        out += ",\"filename\":";
-        append_escaped(out, log.filename);
-        out += "}";
-    }
-    out += "}";
-}
-
 void append_host_profile(std::string& out, const HostProfile& profile) {
     out += "{\"profile_version\":";
     append_escaped(out, profile.profile_version);
@@ -1492,9 +1429,6 @@ void append_host_profile(std::string& out, const HostProfile& profile) {
         append_nullable_u64(out, cap.mapped_bytes);
         out += ",\"raw_result\":" + std::to_string(cap.raw_result);
         out += "}";
-    }
-    if (profile.chromium_nx.has_value()) {
-        append_chromium_nx(out, *profile.chromium_nx);
     }
     out += "}";
 }
@@ -1669,8 +1603,6 @@ bool valid_program_id_text(std::string_view text) noexcept {
     return true;
 }
 
-bool parse_chromium_nx_field(const JsonObject& obj, HostProfile& out, std::string& err);
-
 bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string& err) {
     if (!require_nonempty_str_field(obj, "profile_version", out.profile_version, err) ||
         out.profile_version != "1") {
@@ -1746,154 +1678,9 @@ bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string
         }
         out.allocation_capability = cap;
     }
-    return parse_chromium_nx_field(obj, out, err);
-}
-
-bool sha256_hex_text(std::string_view text) noexcept {
-    if (text.size() != 64U) {
-        return false;
-    }
-    for (const char ch : text) {
-        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-        if (!hex) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool log_basename_text(std::string_view name) noexcept {
-    if (name.empty() || name == "." || name == "..") {
-        return false;
-    }
-    return name.find('/') == std::string_view::npos && name.find('\\') == std::string_view::npos;
-}
-
-bool parse_chromium_nx_field(const JsonObject& obj, HostProfile& out, std::string& err) {
-    const auto* value = find_key(obj, "chromium_nx");
-    if (value == nullptr || value->is_null()) {
-        out.chromium_nx.reset();
-        return true;
-    }
-    const auto* cn = value->as_obj();
-    if (cn == nullptr) {
-        err = "host_profile.chromium_nx must be an object or null";
-        return false;
-    }
-    ChromiumNxEvaluation eval{};
-    if (!require_nonempty_str_field(*cn, "profile_version", eval.profile_version, err) ||
-        eval.profile_version != "1") {
-        err = "chromium_nx.profile_version must be \"1\"";
-        return false;
-    }
-    if (!require_nonempty_str_field(*cn, "upstream_repository", eval.upstream_repository, err) ||
-        eval.upstream_repository != kChromiumNxRepository ||
-        !require_nonempty_str_field(*cn, "upstream_path", eval.upstream_path, err) ||
-        eval.upstream_path != kChromiumNxPath ||
-        !require_nonempty_str_field(*cn, "upstream_commit", eval.upstream_commit, err) ||
-        eval.upstream_commit != kChromiumNxCommit ||
-        !require_nonempty_str_field(*cn, "source_sha256", eval.source_sha256, err) ||
-        eval.source_sha256 != kChromiumNxSourceSha256 ||
-        !require_nonempty_str_field(*cn, "applies_to", eval.applies_to, err) ||
-        eval.applies_to != "ns2") {
-        err = "chromium_nx pin does not match the KaiBench requirement profile";
-        return false;
-    }
-    if (!require_nonempty_str_field(*cn, "overall_compatibility", eval.overall_compatibility, err) ||
-        eval.overall_compatibility != "not_claimed") {
-        err = "chromium_nx.overall_compatibility must be \"not_claimed\"";
-        return false;
-    }
-    if (!require_nonempty_str_field(*cn, "launch_outcome", eval.launch_outcome, err) ||
-        (eval.launch_outcome != "launched" && eval.launch_outcome != "failed" &&
-         eval.launch_outcome != "untested")) {
-        err = "Invalid chromium_nx.launch_outcome";
-        return false;
-    }
-    const auto* rows_value = find_key(*cn, "prerequisites");
-    const auto* rows = rows_value == nullptr ? nullptr : rows_value->as_arr();
-    if (rows == nullptr || rows->size() != kChromiumNxPrerequisiteCount) {
-        err = "chromium_nx.prerequisites must contain 10 items";
-        return false;
-    }
-    for (std::size_t i = 0; i < rows->size(); ++i) {
-        const auto* row_obj = (*rows)[i].as_obj();
-        if (row_obj == nullptr) {
-            err = "chromium_nx.prerequisites entries must be objects";
-            return false;
-        }
-        ChromiumNxPrerequisite row{};
-        if (!require_nonempty_str_field(*row_obj, "id", row.id, err) ||
-            row.id != kChromiumNxPrerequisiteIds[i]) {
-            err = "chromium_nx prerequisite id is missing or out of order";
-            return false;
-        }
-        std::string capacity;
-        std::string status;
-        if (!require_nonempty_str_field(*row_obj, "capacity", capacity, err) ||
-            !parse_chromium_nx_capacity(capacity, row.capacity) ||
-            row.capacity != chromium_nx_capacity_at(i)) {
-            err = "chromium_nx prerequisite capacity does not match its id";
-            return false;
-        }
-        if (!require_nonempty_str_field(*row_obj, "status", status, err) ||
-            !parse_chromium_nx_status(status, row.status)) {
-            err = "Invalid chromium_nx prerequisite status";
-            return false;
-        }
-        if (!require_nonempty_str_field(*row_obj, "detail", row.detail, err)) {
-            err = "chromium_nx prerequisite detail must be a non-empty string";
-            return false;
-        }
-        if (find_key(*row_obj, "source_symbol") != nullptr) {
-            const auto* symbol = find_key(*row_obj, "source_symbol");
-            if (symbol->is_null()) {
-                row.source_symbol.reset();
-            } else if (symbol->as_str() == nullptr || symbol->as_str()->empty()) {
-                err = "chromium_nx source_symbol must be a non-empty string or null";
-                return false;
-            } else {
-                row.source_symbol = *symbol->as_str();
-            }
-        }
-        if (find_key(*row_obj, "source_bytes") != nullptr &&
-            !parse_nullable_u64_field(*row_obj, "source_bytes", row.source_bytes, err)) {
-            return false;
-        }
-        if (find_key(*row_obj, "observed_bytes") != nullptr &&
-            !parse_nullable_u64_field(*row_obj, "observed_bytes", row.observed_bytes, err)) {
-            return false;
-        }
-        eval.prerequisites.push_back(std::move(row));
-    }
-    const auto* log_value = find_key(*cn, "diagnostic_log");
-    if (log_value == nullptr) {
-        err = "Missing chromium_nx.diagnostic_log";
-        return false;
-    }
-    if (!log_value->is_null()) {
-        const auto* log_obj = log_value->as_obj();
-        if (log_obj == nullptr) {
-            err = "chromium_nx.diagnostic_log must be an object or null";
-            return false;
-        }
-        ChromiumNxDiagnosticLog log{};
-        if (!require_nonempty_str_field(*log_obj, "sha256", log.sha256, err) ||
-            !sha256_hex_text(log.sha256)) {
-            err = "chromium_nx.diagnostic_log.sha256 must be 64 lowercase hex characters";
-            return false;
-        }
-        if (!require_u64_field(*log_obj, "byte_size", log.byte_size, err)) {
-            return false;
-        }
-        if (!require_nonempty_str_field(*log_obj, "filename", log.filename, err) ||
-            !log_basename_text(log.filename)) {
-            err = "chromium_nx.diagnostic_log.filename must be a basename";
-            return false;
-        }
-        eval.diagnostic_log = std::move(log);
-    }
-    out.chromium_nx = std::move(eval);
+    // Older reports may carry an application-specific evaluation. It is not
+    // interpreted and is not written back.
+    (void)find_key(obj, "chromium_nx");
     return true;
 }
 

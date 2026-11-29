@@ -62,7 +62,6 @@ add_library(kaibench_core STATIC
     src/i18n/language.cpp
     src/i18n/strings.cpp
     src/platform/host_profile.cpp
-    src/platform/chromium_nx_profile.cpp
     src/platform/system_probes.cpp
     src/report/comparison.cpp
     src/report/json_v1.cpp
@@ -216,9 +215,5 @@ else()
         kaibench_add_test(storage_tests kaibench_storage_tests tests/storage_tests.cpp)
         kaibench_add_test(stress_tests kaibench_stress_tests tests/stress_tests.cpp)
         kaibench_add_test(host_profile_tests kaibench_host_profile_tests tests/host_profile_tests.cpp)
-        kaibench_add_test(chromium_nx_profile_tests kaibench_chromium_nx_profile_tests tests/chromium_nx_profile_tests.cpp)
-        target_compile_definitions(kaibench_chromium_nx_profile_tests PRIVATE
-            KAIBENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-        )
     endif()
 endif()

@@ -17,7 +17,7 @@
   "verification_gates": {
     "host_unit_tests": {
       "status": "passed",
-      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, UI rendering, and the Chromium-NX requirement profile"
+      "scope": "Deterministic host runner, CPU/Memory/GPU workload logic, comparison, report store, navigation, UI rendering, and the read-only Host Profile scan"
     },
     "host_sanitizers_asan_ubsan": {
       "status": "passed",
@@ -25,7 +25,7 @@
     },
     "json_v1_schema_and_fixtures": {
       "status": "passed",
-      "scope": "JSON Schema v1.0 round-trip tests, synthetic fixture validation, and Chromium-NX requirement evaluation"
+      "scope": "JSON Schema v1.0 round-trip tests and synthetic fixture validation"
     },
     "spirv_offline_check": {
       "status": "passed",
@@ -80,16 +80,6 @@
       "path": "docs/verification/fixtures/sample_ns2_storage_standard.fixture.json",
       "is_real_hardware": false,
       "context": "ns2_native"
-    },
-    {
-      "path": "docs/verification/fixtures/chromium_nx/brotato.json",
-      "is_real_hardware": false,
-      "context": "synthetic_host_profile"
-    },
-    {
-      "path": "docs/verification/fixtures/chromium_nx/takes_two.json",
-      "is_real_hardware": false,
-      "context": "synthetic_host_profile"
     }
   ]
 }

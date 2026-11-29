@@ -110,22 +110,21 @@ NS1 compatibility-context qualification and cross-context comparisons are deferr
 
 ---
 
-## 8. Host Profile and Chromium-NX logs
+## 8. Host Profile across titles
 
-This procedure collects observations. It does not decide whether Chromium-NX runs, and it does not mark KaiBench hardware-verified. Leave issue `#1` open. Do not copy numbers from `docs/verification/fixtures/chromium_nx/`; those fixtures are synthetic, `is_real_hardware` is false, and their program IDs are not real title IDs.
+This procedure collects observations. It does not decide whether another homebrew application runs, and it does not mark KaiBench hardware-verified. Leave issue `#1` open. Brotato and It Takes Two are examples, not built-in profiles. Do not invent title-specific resource values.
 
-Use the same `KaiBench.nro` under each title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
+Use the same `KaiBench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
 
 Host cross-build identity for this tree (not a console result): `build-ns2/KaiBench.nro` is 13,524,667 bytes, SHA-256 `954c41306aa4743b1536c06e239a32dae9ea0a8266af238a62715dfc3255f740`, NRO0 magic at offset `0x10`. `dist/KaiBench-v0.1.0-ns2.tar.gz` SHA-256 is `64973b18a8ced8821d5269bc27b50cde9b7b1b9017942310e3e9691139b2055d`. `hardware_verified` stays false.
 
-1. Boot the title (Brotato, then It Takes Two, or the reverse). From hbmenu, launch KaiBench.
-2. Open **Host Profile** and run the read-only scan. Leave the opt-in Map Test alone unless you mean to allocate. The read-only scan does not call `memalign` or `svcMapPhysicalMemory`.
+1. Boot the title. From hbmenu, launch KaiBench. Repeat from a fresh title launch.
+2. Open **Host Profile** and run the read-only scan. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.
 3. Copy the new JSON from `sdmc:/config/KaiBench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
-4. Record the Chromium-NX launch yourself as `launched`, `failed`, or `untested`. KaiBench does not infer that outcome from a profile.
-5. The pinned Chromium-NX source opens `sdmc:/switch/chromium-nx/chromium-nx.log` (`GX_DIR "/chromium-nx.log"`). A file header comment also names `sdmc:/gx/gx.log`; that comment is not the `fopen` path in commit `b76cc0ac638311e4b73c84c3e06bef0f3fac0eed`. Copy the log the process actually wrote, if you have one. Keep it next to the JSON. Do not treat the log text as a root cause. An attachment stores only the basename, byte size, and SHA-256.
-6. On a computer, compare the two Host Profile JSON files with `python3 scripts/kaibench_compare.py`. Same-generation numeric rows can differ. That comparison is not an application compatibility result. `host_profile.chromium_nx.overall_compatibility` stays `not_claimed`.
+4. Collect at least three independent scans per title.
+5. On a computer, compare Host Profile JSON files with `python3 scripts/kaibench_compare.py`. A resource difference is not a benchmark regression and not a reason one title is universally better.
+6. Chromium-NX, if you launch it, stays outside KaiBench. Read its own log by hand. Do not infer causation from a correlation.
 
-- [ ] Host Profile JSON copied from Brotato. `run_id`: `______________________________`
-- [ ] Host Profile JSON copied from It Takes Two. `run_id`: `______________________________`
-- [ ] Launch outcome recorded by hand for each title (`launched`, `failed`, or `untested`): `______________________________`
-- [ ] Chromium-NX log copied, or explicitly absent: `______________________________`
+- [ ] Three Host Profile JSON files from the first title. `run_id`s: `______________________________`
+- [ ] Three Host Profile JSON files from the second title. `run_id`s: `______________________________`
+- [ ] Same NRO, firmware, kaiHEN build, and operation mode: `______________________________`

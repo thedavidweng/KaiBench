@@ -242,6 +242,28 @@ KB_TEST(read_only_host_profile_scan_completes_without_calling_the_mapper) {
     KB_EXPECT_TRUE(validate_report_semantics(round, err));
 }
 
+KB_TEST(legacy_host_profile_with_application_evaluation_still_parses) {
+    PlatformHooks hooks = base_hooks();
+    hooks.memory_query = two_span_query();
+    RunConfig cfg{};
+    cfg.suite = "host_profile";
+    cfg.run_id_override = "kb-host-profile-legacy";
+    const BenchmarkReport report = run_scan(make_snap(0x0400000000010000ULL, 4ULL << 30U), std::move(hooks), cfg);
+    std::string json = serialize_report_json_v1(report);
+    const auto marker = json.find("\"allocation_capability\":");
+    KB_EXPECT_TRUE(marker != std::string::npos);
+    json.insert(marker,
+                "\"chromium_nx\":{\"profile_version\":\"1\",\"overall_compatibility\":\"not_claimed\"},");
+    BenchmarkReport round{};
+    std::string err;
+    if (!deserialize_report_json_v1(json, round, err)) {
+        throw std::runtime_error(err.empty() ? "legacy host profile did not parse" : err);
+    }
+    KB_EXPECT_TRUE(round.host_profile.has_value());
+    KB_EXPECT_EQ(round.host_profile->program_id.value_or(""), std::string("0x0400000000010000"));
+    KB_EXPECT_TRUE(serialize_report_json_v1(round).find("\"chromium_nx\"") == std::string::npos);
+}
+
 KB_TEST(opt_in_allocation_failure_stays_on_the_capability_record) {
     PlatformHooks hooks = base_hooks();
     RunConfig cfg{};

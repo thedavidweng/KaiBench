@@ -277,7 +277,7 @@
       "phase": "P0",
       "status": "reference_only",
       "linked_into_kaibench": false,
-      "reuse_decision": "Declarative requirement profile only. KaiBench records pinned source constants from gx/host_nx.c and GX_PAGE from gx/gx.h at the same commit. It does not vendor, compile, or statically link this GPL-2.0-only tree."
+      "reuse_decision": "Reference-only prior art for region-specific virtual address space, heap override, and guest mapping. KaiBench does not vendor, compile, link, or encode this GPL-2.0-only tree's constants as hardware limits or compatibility rules. See docs/explanation/chromium-nx-prior-art.md."
     }
   ]
 }

@@ -735,41 +735,12 @@ def verify_compare_parity() -> None:
     print(f"Shared comparison parity vectors OK ({len(lines)} cases, schema + Python)")
 
 
-def verify_chromium_nx() -> None:
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "chromium_nx_profile", ROOT / "scripts" / "chromium_nx_profile.py"
-    )
-    if spec is None or spec.loader is None:
-        raise ValueError("Unable to load scripts/chromium_nx_profile.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    schema = load_report_schema()
-    defs = schema.get("$defs")
-    if not isinstance(defs, dict) or "ChromiumNxEvaluation" not in defs:
-        raise ValueError("report schema is missing ChromiumNxEvaluation")
-    cn_schema = defs["ChromiumNxEvaluation"]
-    assert isinstance(cn_schema, dict)
-    evaluations = module.self_check(ROOT)
-    if len(evaluations) < 2:
-        raise ValueError("Chromium-NX self-check did not evaluate the synthetic fixtures")
-    for evaluation in evaluations:
-        validate_against_schema(evaluation, cn_schema, schema, "$.chromium_nx")
-        if evaluation.get("overall_compatibility") != "not_claimed":
-            raise ValueError("Chromium-NX evaluation claimed compatibility")
-    print(
-        f"Chromium-NX requirement profile OK ({len(evaluations)} evaluations, schema + fixtures)"
-    )
-
-
 def main() -> int:
     verify_provenance()
     verify_fixtures_and_real_reports()
     verify_docs_and_assets()
     verify_compare_cli()
     verify_compare_parity()
-    verify_chromium_nx()
     return 0
 
 

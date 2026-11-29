@@ -1,5 +1,4 @@
 #include "bench/runner.hpp"
-#include "platform/chromium_nx_profile.hpp"
 #include "bench/gpu_workloads.hpp"
 #include "bench/memory_workloads.hpp"
 #include "bench/stats.hpp"
@@ -1043,7 +1042,6 @@ void run_host_profile_scan(const RunConfig& config,
              "Read-only scan did not call a mapping or allocation API.",
              "allocation_capability"});
     }
-    profile.chromium_nx = platform::evaluate_chromium_nx_profile(profile);
     rep.host_profile = std::move(profile);
     rep.finished_at_ns = hooks.now_ns();
     if (cancel_flag.load(std::memory_order_acquire)) {
