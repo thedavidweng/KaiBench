@@ -484,30 +484,37 @@ KB_TEST(region_walk_clips_merges_aligns_and_keeps_failed_scans_incomplete) {
     KB_EXPECT_FALSE(failed_region.stack.largest_contiguous_unmapped_bytes.has_value());
 }
 
-KB_TEST(mapping_attempt_is_opt_in_and_capped) {
-    const HostAllocationCapability idle = allocation_not_tested();
+KB_TEST(allocation_is_opt_in_and_capped_at_the_implementation) {
+    const auto idle = allocation_not_tested();
     KB_EXPECT_FALSE(idle.tested);
     KB_EXPECT_EQ(idle.status, AllocationCapabilityStatus::NotTested);
     KB_EXPECT_FALSE(idle.requested_bytes.has_value());
 
-    const HostAllocationCapability too_big =
-        host_anonymous_mapping_attempt(kHostAllocationProbeMaxBytes + 1ULL, 4096ULL);
+    AllocationProbeConfig config{};
+    config.cap_bytes = kHostAllocationProbeMaxBytes + 1U;
+    config.alignment_bytes = 4096U;
+    config.steps = {4096U};
+    config.observe_budget = [] { return AllocationBudget{4ULL << 30U}; };
+    const auto too_big = run_bounded_allocation_probe(config);
     KB_EXPECT_TRUE(too_big.tested);
     KB_EXPECT_EQ(too_big.status, AllocationCapabilityStatus::Failed);
     KB_EXPECT_EQ(too_big.raw_result, static_cast<std::uint32_t>(EINVAL));
-    KB_EXPECT_FALSE(too_big.mapped_bytes.has_value());
+    KB_EXPECT_FALSE(too_big.last_attempted_bytes.has_value());
 
-    const HostAllocationCapability mapped = host_anonymous_mapping_attempt(4096ULL, 4096ULL);
-    KB_EXPECT_EQ(mapped.status, AllocationCapabilityStatus::Ok);
-    KB_EXPECT_EQ(*mapped.mapped_bytes, 4096ULL);
+    config.cap_bytes = 4096U;
+    const auto allocated = run_bounded_allocation_probe(config);
+    KB_EXPECT_EQ(allocated.status, AllocationCapabilityStatus::Ok);
+    KB_EXPECT_EQ(*allocated.largest_verified_bytes, 4096ULL);
+    KB_EXPECT_EQ(*allocated.largest_reserved_bytes, 4096ULL);
+    KB_EXPECT_FALSE(allocated.mapped_bytes.has_value());
 }
 
-KB_TEST(read_only_host_profile_scan_completes_without_calling_the_mapper) {
-    bool mapper_called = false;
+KB_TEST(read_only_host_profile_scan_completes_without_allocating) {
+    bool allocation_called = false;
     PlatformHooks hooks = base_hooks();
-    hooks.allocation_attempt = [&](std::uint64_t, std::uint64_t) {
-        mapper_called = true;
-        return allocation_not_tested();
+    hooks.allocation_allocate = [&](std::uint64_t, std::uint64_t) {
+        allocation_called = true;
+        return AllocationBlock{};
     };
     hooks.memory_query = two_span_query();
     RunConfig cfg{};
@@ -517,7 +524,7 @@ KB_TEST(read_only_host_profile_scan_completes_without_calling_the_mapper) {
     KB_EXPECT_EQ(report.status, RunStatus::Completed);
     KB_EXPECT_TRUE(report.results.empty());
     KB_EXPECT_TRUE(report.errors.empty());
-    KB_EXPECT_FALSE(mapper_called);
+    KB_EXPECT_FALSE(allocation_called);
     KB_EXPECT_TRUE(report.host_profile.has_value());
     KB_EXPECT_EQ(report.host_profile->console_generation, std::string("ns2"));
     KB_EXPECT_FALSE(report.host_profile->is_real_hardware);
@@ -570,7 +577,11 @@ KB_TEST(legacy_host_profile_with_application_evaluation_still_parses) {
 
 KB_TEST(opt_in_allocation_failure_stays_on_the_capability_record) {
     PlatformHooks hooks = base_hooks();
-    hooks.allocation_remaining_bytes = 200ULL * kMiB;
+    hooks.refresh_probes = [] {
+        SystemProbeSnapshot live{};
+        live.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(200ULL * kMiB, "test");
+        return live;
+    };
     hooks.allocation_steps = {4096ULL};
     hooks.allocation_allocate = [](std::uint64_t, std::uint64_t) {
         AllocationBlock block{};
@@ -589,6 +600,15 @@ KB_TEST(opt_in_allocation_failure_stays_on_the_capability_record) {
     KB_EXPECT_TRUE(report.host_profile->allocation_capability->tested);
     KB_EXPECT_FALSE(report.host_profile->allocation_capability->largest_verified_bytes.has_value());
     KB_EXPECT_EQ(report.host_profile->allocation_capability->stop_reason, std::string("allocation_failed"));
+    BenchmarkReport decoded{};
+    std::string error;
+    KB_EXPECT_TRUE(deserialize_report_json_v1(serialize_report_json_v1(report), decoded, error));
+    const auto& cap = *decoded.host_profile->allocation_capability;
+    KB_EXPECT_EQ(cap.last_attempted_bytes, std::make_optional<std::uint64_t>(4096U));
+    KB_EXPECT_EQ(cap.preflight_ceiling_bytes, std::make_optional<std::uint64_t>(4096U));
+    KB_EXPECT_FALSE(cap.largest_reserved_bytes.has_value());
+    KB_EXPECT_FALSE(cap.mapped_bytes.has_value());
+    KB_EXPECT_EQ(cap.raw_result, 5U);
 }
 
 KB_TEST(bounded_allocation_ladder_verifies_releases_and_stops) {
@@ -596,7 +616,7 @@ KB_TEST(bounded_allocation_ladder_verifies_releases_and_stops) {
     AllocationProbeConfig cfg{};
     cfg.cap_bytes = 64ULL * 1024ULL;
     cfg.alignment_bytes = 4096ULL;
-    cfg.remaining_budget_bytes = 256ULL * kMiB;
+    cfg.observe_budget = [] { return AllocationBudget{256ULL * kMiB}; };
     cfg.steps = {4096ULL, 8192ULL, 16384ULL};
     cfg.allocate = [](std::uint64_t bytes, std::uint64_t) {
         AllocationBlock block{};
@@ -631,6 +651,10 @@ KB_TEST(bounded_allocation_ladder_verifies_releases_and_stops) {
     const HostAllocationCapability failed = run_bounded_allocation_probe(cfg);
     KB_EXPECT_EQ(failed.status, AllocationCapabilityStatus::Failed);
     KB_EXPECT_EQ(*failed.largest_verified_bytes, 4096ULL);
+    KB_EXPECT_EQ(*failed.largest_reserved_bytes, 4096ULL);
+    KB_EXPECT_EQ(*failed.last_attempted_bytes, 8192ULL);
+    KB_EXPECT_EQ(*failed.preflight_ceiling_bytes, 64ULL * 1024ULL);
+    KB_EXPECT_FALSE(failed.mapped_bytes.has_value());
     KB_EXPECT_EQ(releases, 1);
     KB_EXPECT_EQ(failed.stop_reason, std::string("allocation_failed"));
 
@@ -656,18 +680,120 @@ KB_TEST(bounded_allocation_ladder_verifies_releases_and_stops) {
     KB_EXPECT_EQ(releases, 1);
     KB_EXPECT_FALSE(integrity.largest_verified_bytes.has_value());
 
-    cfg.remaining_budget_bytes.reset();
+    cfg.observe_budget = {};
     cfg.verify = [](void*, std::uint64_t) { return PageCheck::Ok; };
     const HostAllocationCapability unknown_budget = run_bounded_allocation_probe(cfg);
     KB_EXPECT_EQ(unknown_budget.status, AllocationCapabilityStatus::Unavailable);
     KB_EXPECT_EQ(unknown_budget.stop_reason, std::string("preflight_unknown_budget"));
 
-    cfg.remaining_budget_bytes = 32ULL * kMiB;
+    cfg.observe_budget = [] { return AllocationBudget{32ULL * kMiB}; };
     const HostAllocationCapability empty = run_bounded_allocation_probe(cfg);
     KB_EXPECT_EQ(empty.status, AllocationCapabilityStatus::Unavailable);
     KB_EXPECT_EQ(empty.stop_reason, std::string("preflight_empty"));
     KB_EXPECT_TRUE(empty.safety_reserve_bytes.has_value());
     KB_EXPECT_EQ(*empty.preflight_ceiling_bytes, 0ULL);
+}
+
+KB_TEST(resource_limit_queries_use_independent_hints_and_keep_results) {
+    const auto handle = ProbeValue<std::uint64_t>::ok(1U, "svcGetInfo");
+    for (const bool limit_hinted : {false, true}) {
+        for (const bool current_hinted : {false, true}) {
+            std::vector<bool> calls;
+            const auto query = [&](bool current, std::uint64_t used_handle) {
+                KB_EXPECT_EQ(used_handle, 1U);
+                calls.push_back(current);
+                return current ? std::pair{0xE401U, std::int64_t{0}}
+                               : std::pair{0U, std::int64_t{256}};
+            };
+            const auto result = observe_host_kernel_limit(limit_hinted, current_hinted, handle, query);
+            KB_EXPECT_EQ(calls, [&] {
+                std::vector<bool> expected;
+                if (limit_hinted) expected.push_back(false);
+                if (current_hinted) expected.push_back(true);
+                return expected;
+            }());
+            KB_EXPECT_EQ(result.limit.status, limit_hinted ? ProbeStatus::Ok : ProbeStatus::Unsupported);
+            KB_EXPECT_EQ(result.current.status, current_hinted ? ProbeStatus::Failed : ProbeStatus::Unsupported);
+            KB_EXPECT_EQ(result.current.raw_result, current_hinted ? 0xE401U : 0U);
+            if (limit_hinted) KB_EXPECT_EQ(*result.limit.value, 256U);
+
+            const auto unavailable = ProbeValue<std::uint64_t>::failed(
+                ProbeStatus::Failed, 0xE201U, "svcGetInfo", "test");
+            calls.clear();
+            const auto without_handle = observe_host_kernel_limit(limit_hinted, current_hinted, unavailable, query);
+            KB_EXPECT_TRUE(calls.empty());
+            KB_EXPECT_EQ(without_handle.limit.raw_result, limit_hinted ? 0xE201U : 0U);
+            KB_EXPECT_EQ(without_handle.current.raw_result, current_hinted ? 0xE201U : 0U);
+        }
+    }
+}
+
+KB_TEST(runner_uses_committed_allocator_free_space_and_rechecks_before_each_step) {
+    for (const std::uint64_t uncommitted : {0ULL, 4096ULL}) {
+        int observed = 0;
+        std::vector<std::uint64_t> attempted;
+        auto context = make_snap(0x0400000000010000ULL, 4ULL << 30U);
+        context.remaining_memory_bytes = ProbeValue<std::uint64_t>::ok(uncommitted, "test");
+        context.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(1024ULL * kMiB, "test");
+        context.heap_override_size_bytes = ProbeValue<std::uint64_t>::ok(4ULL << 30U, "test");
+        auto hooks = base_hooks();
+        hooks.refresh_probes = [&] {
+            auto live = context;
+            if (++observed == 2) {
+                live.allocator_free_bytes = ProbeValue<std::uint64_t>::ok(384ULL * kMiB, "test");
+            }
+            return live;
+        };
+        int fake_block = 0;
+        hooks.allocation_allocate = [&](std::uint64_t bytes, std::uint64_t) {
+            attempted.push_back(bytes);
+            return AllocationBlock{true, &fake_block, 0U};
+        };
+        hooks.allocation_release = [](void*, std::uint64_t) {};
+        hooks.allocation_verify = [](void*, std::uint64_t) { return PageCheck::Ok; };
+        hooks.allocation_steps = {256ULL * kMiB, 512ULL * kMiB};
+        RunConfig config{};
+        config.suite = "host_profile";
+        config.host_allocation_bytes = 512ULL * kMiB;
+        const auto report = run_scan(context, std::move(hooks), config);
+        const auto& cap = *report.host_profile->allocation_capability;
+        KB_EXPECT_EQ(observed, 2);
+        KB_EXPECT_EQ(attempted.size(), 1U);
+        KB_EXPECT_EQ(cap.status, AllocationCapabilityStatus::Ok);
+        KB_EXPECT_EQ(cap.stop_reason, std::string("preflight_ceiling"));
+        KB_EXPECT_EQ(*cap.last_attempted_bytes, 256ULL * kMiB);
+        KB_EXPECT_EQ(*cap.largest_verified_bytes, 256ULL * kMiB);
+        KB_EXPECT_TRUE(*cap.preflight_ceiling_bytes < 256ULL * kMiB);
+    }
+}
+
+KB_TEST(large_alignment_uses_the_allocator_pool_and_partial_verification_survives_cancel) {
+    AllocationProbeConfig config{};
+    config.cap_bytes = 64ULL * kMiB;
+    config.alignment_bytes = kHostAllocationLargeAlignment;
+    config.steps = {2ULL * kMiB, 4ULL * kMiB, 8ULL * kMiB};
+    config.observe_budget = [] { return AllocationBudget{2ULL << 30U, 12ULL * kMiB}; };
+    int fake_block = 0;
+    int releases = 0;
+    config.allocate = [&](std::uint64_t, std::uint64_t) { return AllocationBlock{true, &fake_block, 0U}; };
+    config.release = [&](void*, std::uint64_t) { ++releases; };
+    config.verify = [](void*, std::uint64_t) { return PageCheck::Ok; };
+    auto cap = run_bounded_allocation_probe(config);
+    KB_EXPECT_EQ(cap.stop_reason, std::string("preflight_ceiling"));
+    KB_EXPECT_EQ(*cap.largest_verified_bytes, 4ULL * kMiB);
+    KB_EXPECT_EQ(*cap.alignment_pool_safety_reserve_bytes, kHostAllocationPoolReserveBytes);
+    KB_EXPECT_TRUE(*cap.preflight_ceiling_bytes < 8ULL * kMiB);
+
+    releases = 0;
+    config.verify = [&](void*, std::uint64_t) {
+        return releases == 0 ? PageCheck::Ok : PageCheck::Cancelled;
+    };
+    cap = run_bounded_allocation_probe(config);
+    KB_EXPECT_EQ(cap.status, AllocationCapabilityStatus::Cancelled);
+    KB_EXPECT_EQ(*cap.largest_verified_bytes, 2ULL * kMiB);
+    KB_EXPECT_EQ(*cap.largest_reserved_bytes, 4ULL * kMiB);
+    KB_EXPECT_EQ(*cap.last_attempted_bytes, 4ULL * kMiB);
+    KB_EXPECT_EQ(releases, 2);
 }
 
 KB_TEST(host_profile_cancel_persists_without_a_fake_workload) {

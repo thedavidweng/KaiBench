@@ -22,19 +22,50 @@ struct AllocationBlock {
     std::uint32_t raw_result{0};
 };
 
+struct AllocationBudget {
+    std::optional<std::uint64_t> allocator_free_bytes{};
+    /// Free non-arena pages when the selected alignment requires the libounce page pool.
+    std::optional<std::uint64_t> alignment_pool_free_bytes{};
+};
+
 /// Injectable allocate / touch / release seam. Empty callbacks use aligned_alloc.
 /// The ladder never calls svcSetHeapSize and never changes the loader heap.
 struct AllocationProbeConfig {
     std::uint64_t cap_bytes{kHostAllocationDefaultCapBytes};
     std::uint64_t alignment_bytes{kHostAllocationDefaultAlignment};
-    std::optional<std::uint64_t> remaining_budget_bytes{};
-    /// Empty selects 16, 32, 64, 128, 256, 512, 1024 MiB, clamped by the preflight ceiling.
+    std::function<AllocationBudget()> observe_budget{};
+    /// Empty selects powers of two from 2 MiB through the configured ceiling.
     std::vector<std::uint64_t> steps{};
     std::function<AllocationBlock(std::uint64_t bytes, std::uint64_t alignment)> allocate{};
     std::function<void(void* ptr, std::uint64_t bytes)> release{};
     std::function<PageCheck(void* ptr, std::uint64_t bytes)> verify{};
     std::function<bool()> cancelled{};
 };
+
+// The two resource queries have separate loader hints and Results.
+template <typename Query>
+[[nodiscard]] HostKernelLimit observe_host_kernel_limit(
+    bool limit_hinted, bool current_hinted, const ProbeValue<std::uint64_t>& handle, Query query) {
+    const auto observe = [&](bool hinted, bool current, const char* hint_name, const char* svc_name) {
+        using Probe = ProbeValue<std::uint64_t>;
+        if (!hinted) {
+            return Probe::failed(ProbeStatus::Unsupported, 0U, hint_name, "SVC not hinted");
+        }
+        if (!handle.ok()) {
+            return handle;
+        }
+        const auto [result, value] = query(current, *handle.value);
+        if (result != 0U || value < 0) {
+            return Probe::failed(ProbeStatus::Failed, result, svc_name,
+                                 result != 0U ? "Resource query failed" : "Negative resource value");
+        }
+        return Probe::ok(static_cast<std::uint64_t>(value), svc_name);
+    };
+    return {
+        observe(limit_hinted, false, "envIsSyscallHinted(0x30)", "svcGetResourceLimitLimitValue"),
+        observe(current_hinted, true, "envIsSyscallHinted(0x31)", "svcGetResourceLimitCurrentValue"),
+    };
+}
 
 [[nodiscard]] const char* allocation_capability_status_id(AllocationCapabilityStatus status) noexcept;
 [[nodiscard]] bool parse_allocation_capability_status(std::string_view text,
@@ -63,13 +94,10 @@ void apply_profile_context(HostProfile& profile,
 
 [[nodiscard]] HostAllocationCapability run_bounded_allocation_probe(const AllocationProbeConfig& config);
 
-/// One aligned_alloc, page touch, and free. Rejects sizes above the software cap.
-[[nodiscard]] HostAllocationCapability host_anonymous_mapping_attempt(std::uint64_t bytes,
-                                                                     std::uint64_t alignment);
-
 [[nodiscard]] HostAllocationCapability allocation_not_tested();
 
 #if defined(KAIBENCH_TARGET_NS2)
+[[nodiscard]] AllocationBudget observe_device_allocation_budget(std::uint64_t alignment);
 /// `query_title` reads control data. Startup collection passes false so it stays svc-only.
 [[nodiscard]] HostObservation collect_device_host_observation(bool query_title);
 #endif

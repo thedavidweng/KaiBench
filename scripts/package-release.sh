@@ -90,6 +90,10 @@ rel_status = json.loads((root / "provenance" / "release-status.json").read_text(
 if "hardware_verified" not in rel_status:
     raise SystemExit("provenance/release-status.json missing hardware_verified field")
 
+build = rel_status.get("host_cross_build", {})
+if build.get("nro_bytes") != len(nro_bytes) or build.get("nro_sha256") != hashlib.sha256(nro_bytes).hexdigest():
+    raise SystemExit("Release status does not match the bundled NRO")
+
 archive_sum_line = pathlib.Path(str(archive) + ".sha256").read_text(encoding="utf-8").strip()
 expected_archive_hash = archive_sum_line.split()[0]
 actual_archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -129,6 +133,18 @@ cp "${ROOT_DIR}/provenance/licenses/"* "${STAGE_DIR}/provenance/licenses/"
 
 (
     cd "${STAGE_DIR}"
+    python3 - << 'PY'
+import hashlib
+import json
+import pathlib
+
+path = pathlib.Path("provenance/release-status.json")
+status = json.loads(path.read_text(encoding="utf-8"))
+nro = pathlib.Path("sdmc/switch/KaiBench/KaiBench.nro").read_bytes()
+status["host_cross_build"].update(nro_bytes=len(nro), nro_sha256=hashlib.sha256(nro).hexdigest())
+path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+PY
+
     python3 - << 'PY' > SHA256SUMS
 import hashlib
 import pathlib

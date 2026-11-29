@@ -700,6 +700,15 @@ std::vector<std::int32_t> extract_permitted_cores(const platform::SystemProbeSna
     return cores;
 }
 
+static std::optional<std::uint64_t> allocator_available_bytes(
+    const platform::ProbeValue<std::uint64_t>& free,
+    const platform::ProbeValue<std::uint64_t>& largest_block) {
+    if (free.ok() && largest_block.ok()) {
+        return std::min(*free.value, *largest_block.value);
+    }
+    return free.ok() ? free.value : (largest_block.ok() ? largest_block.value : std::nullopt);
+}
+
 std::optional<std::uint64_t> compute_available_memory_bytes_for_suite(
     const platform::SystemProbeSnapshot& snap,
     std::string_view suite) {
@@ -722,16 +731,9 @@ std::optional<std::uint64_t> compute_available_memory_bytes_for_suite(
     // CPU / Memory allocations use the C/C++ heap (mimalloc in libounce).
     // Under hbloader envHasHeapOverride(), the heap override is already mapped in UsedMemorySize,
     // so allocator_free_bytes is the authoritative CPU/Memory budget rather than min(Total - Used, free).
-    std::optional<std::uint64_t> heap_avail;
-    if (snap.allocator_free_bytes.ok()) {
-        heap_avail = *snap.allocator_free_bytes.value;
-        if (snap.allocator_largest_free_block_bytes.ok()) {
-            heap_avail = std::min(*heap_avail, *snap.allocator_largest_free_block_bytes.value);
-        }
+    if (const auto heap_avail = allocator_available_bytes(
+            snap.allocator_free_bytes, snap.allocator_largest_free_block_bytes)) {
         return heap_avail;
-    }
-    if (snap.allocator_largest_free_block_bytes.ok()) {
-        return *snap.allocator_largest_free_block_bytes.value;
     }
     if (proc_remaining.has_value()) {
         return proc_remaining;
@@ -1051,11 +1053,17 @@ void run_host_profile_scan(const RunConfig& config,
         platform::AllocationProbeConfig probe{};
         probe.cap_bytes = *config.host_allocation_bytes;
         probe.alignment_bytes = config.host_allocation_alignment;
-        if (hooks.allocation_remaining_bytes.has_value()) {
-            probe.remaining_budget_bytes = hooks.allocation_remaining_bytes;
-        } else if (profile.post_init.physical_memory_remaining_bytes.ok()) {
-            probe.remaining_budget_bytes = *profile.post_init.physical_memory_remaining_bytes.value;
-        }
+#if defined(KAIBENCH_TARGET_NS2)
+        probe.observe_budget = [&] { return platform::observe_device_allocation_budget(probe.alignment_bytes); };
+#else
+        probe.observe_budget = [&]() -> platform::AllocationBudget {
+            const auto free_bytes = [&](const auto& snapshot) {
+                return allocator_available_bytes(snapshot.allocator_free_bytes,
+                                                 snapshot.allocator_largest_free_block_bytes);
+            };
+            return {hooks.refresh_probes ? free_bytes(hooks.refresh_probes()) : free_bytes(profile.post_init)};
+        };
+#endif
         probe.steps = hooks.allocation_steps;
         probe.allocate = hooks.allocation_allocate;
         probe.release = hooks.allocation_release;
@@ -1066,8 +1074,8 @@ void run_host_profile_scan(const RunConfig& config,
         profile.allocation_capability = platform::run_bounded_allocation_probe(probe);
         profile.service_observations.push_back(
             {"allocation",
-             "ATTEMPTED",
-             "Opt-in ladder allocates, touches pages, checks the readback, and releases each size. It does not verify JIT, executable mapping, GPU allocation, or svcMapPhysicalMemory.",
+             profile.allocation_capability->last_attempted_bytes ? "ATTEMPTED" : "NO_ATTEMPT",
+             "aligned_alloc reserves a block in the committed heap. The page-touch check verifies readback separately. Physical mapping was not tested.",
              "allocation_ladder"});
     } else {
         profile.allocation_capability = platform::allocation_not_tested();

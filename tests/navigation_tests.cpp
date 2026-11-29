@@ -85,17 +85,25 @@ KB_TEST(host_profile_scan_starts_immediately_and_map_test_confirms) {
     KB_EXPECT_EQ(state.pending_run_suite, "host_profile");
     KB_EXPECT_TRUE(state.pending_run_request.has_value());
     KB_EXPECT_FALSE(state.benchmark_confirmation.has_value());
-    KB_EXPECT_FALSE(state.pending_host_allocation_probe);
+    KB_EXPECT_FALSE(state.pending_host_allocation.has_value());
 
     state.pending_run_request.reset();
     state.apply_buttons(NavButton::Right);
     state.apply_buttons(NavButton::A);
     KB_EXPECT_TRUE(state.benchmark_confirmation.has_value());
-    KB_EXPECT_TRUE(state.benchmark_confirmation->host_allocation_probe);
+    KB_EXPECT_TRUE(state.benchmark_confirmation->host_allocation.has_value());
     KB_EXPECT_FALSE(state.pending_run_request.has_value());
+    state.apply_buttons(NavButton::X);
+    state.apply_buttons(NavButton::Y);
+    state.apply_touch({true, 220, kaibench::ui::kHostAllocationOptionsY + 5});
+    state.apply_touch({false});
+    state.apply_touch({true, 450, kaibench::ui::kHostAllocationOptionsY + 5});
+    state.apply_touch({false});
     state.apply_buttons(NavButton::Right);
     state.apply_buttons(NavButton::A);
-    KB_EXPECT_TRUE(state.pending_host_allocation_probe);
+    KB_EXPECT_TRUE(state.pending_host_allocation.has_value());
+    KB_EXPECT_EQ(state.pending_host_allocation->ceiling_bytes, 512ULL * 1024ULL * 1024ULL);
+    KB_EXPECT_EQ(state.pending_host_allocation->alignment_bytes, 4096ULL);
     KB_EXPECT_EQ(state.pending_run_suite, "host_profile");
 }
 

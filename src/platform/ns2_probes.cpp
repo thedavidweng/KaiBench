@@ -201,12 +201,12 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
     if (envIsSyscallHinted(0x30U)) {
         const auto reslimit =
             probe_svc_u64(InfoType_ResourceLimit, INVALID_HANDLE, 0, "InfoType_ResourceLimit");
-        if (reslimit.ok()) {
+        if (reslimit.ok() && *reslimit.value != INVALID_HANDLE) {
             s64 mem_limit = 0;
             const Result rc = svcGetResourceLimitLimitValue(
                 &mem_limit, static_cast<Handle>(*reslimit.value), LimitableResource_Memory);
             svcCloseHandle(static_cast<Handle>(*reslimit.value));
-            if (R_SUCCEEDED(rc)) {
+            if (R_SUCCEEDED(rc) && mem_limit >= 0) {
                 snap.resource_limit_memory_bytes = ProbeValue<std::uint64_t>::ok(
                     static_cast<std::uint64_t>(mem_limit), "svcGetResourceLimitLimitValue");
             } else {
@@ -216,6 +216,9 @@ SystemProbeSnapshot collect_system_probes(bool vulkan_available,
                     "svcGetResourceLimitLimitValue",
                     "ResourceLimit memory query failed");
             }
+        } else if (reslimit.ok()) {
+            snap.resource_limit_memory_bytes = ProbeValue<std::uint64_t>::failed(
+                ProbeStatus::Unavailable, reslimit.raw_result, "svcGetInfo", "No process resource limit handle");
         } else {
             snap.resource_limit_memory_bytes = reslimit;
         }

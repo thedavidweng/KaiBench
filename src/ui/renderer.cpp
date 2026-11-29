@@ -1000,6 +1000,13 @@ void push_host_startup(std::vector<InfoRow>& rows, const platform::HostSnapshot&
     }
 }
 
+std::string host_allocation_alignment_text(std::uint64_t bytes) {
+    if (bytes == platform::kHostAllocationLargeAlignment) {
+        return "2 MiB";
+    }
+    return std::to_string(bytes / 1024U) + " KiB";
+}
+
 std::vector<InfoRow> host_profile_detail_rows(const platform::HostProfile* profile) {
     std::vector<InfoRow> rows;
     if (profile == nullptr) {
@@ -1065,6 +1072,13 @@ std::vector<InfoRow> host_profile_detail_rows(const platform::HostProfile* profi
     push_host_section(rows, Str::HostCatGraphics);
     push_host_status(rows, tr(Str::HostRowVulkan), profile->graphics.vulkan_status,
                      profile->graphics.device_name);
+    const auto graphics_size = [&](Str label, const std::string& status, std::optional<std::uint64_t> bytes) {
+        push_host_status(rows, tr(label), bytes ? status : (status == "ok" ? "unavailable" : status),
+                         bytes ? platform::format_bytes_mib(*bytes) : std::string{});
+    };
+    graphics_size(Str::HostCmpGpuCapacity, profile->graphics.vulkan_status, profile->graphics.device_local_bytes);
+    graphics_size(Str::HostCmpGpuBudget, profile->graphics.memory_budget_status,
+                  profile->graphics.device_local_budget_bytes);
     push_host_status(rows, tr(Str::HostRowEgl), profile->graphics.egl_gles_status);
     push_host_status(rows, tr(Str::HostRowJit), profile->graphics.jit_status);
     push_host_status(rows, tr(Str::HostRowVideo), profile->graphics.video_decoder_status);
@@ -1075,20 +1089,30 @@ std::vector<InfoRow> host_profile_detail_rows(const platform::HostProfile* profi
             ? platform::allocation_capability_status_id(profile->allocation_capability->status)
             : "not_tested";
     push_host_status(rows, tr(Str::HostRowAllocation), alloc);
-    if (profile->allocation_capability.has_value() &&
-        profile->allocation_capability->largest_verified_bytes.has_value()) {
-        rows.push_back(InfoRow{
-            tr(Str::HostRowLargestTested),
-            platform::format_bytes_mib(*profile->allocation_capability->largest_verified_bytes),
-            false, alloc == "ok"});
-    } else {
-        push_host_status(rows, tr(Str::HostRowLargestTested), alloc);
-    }
-    if (profile->allocation_capability.has_value() && profile->allocation_capability->tested &&
-        profile->allocation_capability->alignment_bytes != 0U) {
-        rows.push_back(InfoRow{
-            tr(Str::HostRowAlignment),
-            platform::format_bytes_mib(profile->allocation_capability->alignment_bytes), false, true});
+    if (const auto& cap = profile->allocation_capability; cap && cap->tested) {
+        const auto add_size = [&](Str label, std::optional<std::uint64_t> bytes, bool warn = false) {
+            if (bytes) {
+                rows.push_back(InfoRow{tr(label), platform::format_bytes_mib(*bytes), warn, false});
+            }
+        };
+        const bool integrity_failed = cap->status == platform::AllocationCapabilityStatus::IntegrityFailed;
+        const auto verified = cap->largest_verified_bytes ? cap->largest_verified_bytes
+            : (cap->status == platform::AllocationCapabilityStatus::Ok ? cap->mapped_bytes : std::nullopt);
+        add_size(Str::HostRowLargestTested, verified, integrity_failed);
+        add_size(Str::HostRowAllocationReserved, cap->largest_reserved_bytes);
+        const Str attempt = cap->stop_reason == "allocation_failed" ? Str::HostRowAllocationFailed
+                           : integrity_failed                      ? Str::HostRowAllocationIntegrity
+                                                                   : Str::HostRowAllocationAttempt;
+        add_size(attempt, cap->last_attempted_bytes, attempt != Str::HostRowAllocationAttempt);
+        add_size(Str::HostRowAllocationCeiling, cap->requested_bytes);
+        add_size(Str::HostRowPreflightCeiling, cap->preflight_ceiling_bytes);
+        add_size(Str::HostCmpReserve, cap->safety_reserve_bytes);
+        add_size(Str::HostCmpPoolReserve, cap->alignment_pool_safety_reserve_bytes);
+        push_host_status(rows, tr(Str::HostCmpStop), "ok", cap->stop_reason);
+        if (cap->alignment_bytes != 0U) {
+            rows.push_back(InfoRow{tr(Str::HostRowAlignment),
+                                   host_allocation_alignment_text(cap->alignment_bytes), false, false});
+        }
     }
 
     push_host_section(rows, Str::HostCatStartup);
@@ -1123,10 +1147,10 @@ void draw_host_profile_page(Canvas& canvas,
     const bool scan_focus = state.focus_zone == FocusZone::Content &&
                             state.host_profile_focus == HostProfileFocusItem::Scan;
     const bool map_focus = state.focus_zone == FocusZone::Content &&
-                           state.host_profile_focus == HostProfileFocusItem::MapTest;
+                           state.host_profile_focus == HostProfileFocusItem::AllocationTest;
     draw_button(canvas, 175, 112, 216, 34, tr(Str::HostBtnScan), scan_focus,
                 scan_focus ? kAccent : kTextPrimary);
-    draw_button(canvas, 401, 112, 217, 34, tr(Str::HostBtnMap), map_focus,
+    draw_button(canvas, 401, 112, 217, 34, tr(Str::HostBtnAllocation), map_focus,
                 map_focus ? kAccent : kTextPrimary);
     draw_info_rows(canvas, 158, rows, state.content_scroll, kMaxVisibleCpuRows);
 }
@@ -1904,7 +1928,11 @@ std::vector<InfoRow> build_comparison_rows(const report::ReportComparison& cmp) 
             label += " \xC2\xB7 CV A " + format_double_1(*item.cv_percent_a) +
                      "% / B " + format_double_1(*item.cv_percent_b) + "%";
         }
-        rows.push_back(InfoRow{label, item.summary_line, !comparable, comparable});
+        const bool host_observation = item.direction == report::MetricDirection::Neutral;
+        const bool integrity_warning = item.observation_status_a == "integrity_failed" ||
+                                       item.observation_status_b == "integrity_failed";
+        rows.push_back(InfoRow{label, item.summary_line, !comparable || integrity_warning,
+                               comparable && !host_observation});
     };
     constexpr std::array<const char*, 6> headlines = {
         "cpu.int.single", "cpu.int.mt.max", "gpu.compute.fp32.fma",
@@ -2232,11 +2260,16 @@ void render_app_frame(Canvas& canvas,
                 canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
             return;
         }
-        if (confirmation.suite == "host_profile") {
+        if (const auto& options = confirmation.host_allocation; options) {
             draw_page_title(canvas, tr(Str::ConfirmTitle), tr(Str::ConfirmSubHostMap));
             draw_text_clipped(canvas, kContentX, 122, kContentW, tr(Str::HostMapLine1), 11, kTextPrimary);
             draw_text_clipped(canvas, kContentX, 154, kContentW, tr(Str::HostMapLine2), 11, kTextPrimary);
-            draw_text_clipped(canvas, kContentX, 208, kContentW, tr(Str::HostProfileSubtitle), 10, kTextSecondary);
+            const std::string ceiling = "(X) " + std::string(tr(Str::HostRowAllocationCeiling)) + "  " +
+                std::to_string(options->ceiling_bytes / (1024U * 1024U)) + " MiB";
+            const std::string alignment = "(Y) " + std::string(tr(Str::HostRowAlignment)) + "  " +
+                host_allocation_alignment_text(options->alignment_bytes);
+            draw_button(canvas, 175, kHostAllocationOptionsY, 216, 34, ceiling, false, kTextPrimary);
+            draw_button(canvas, 401, kHostAllocationOptionsY, 217, 34, alignment, false, kTextPrimary);
             draw_button(canvas, 175, 266, 216, 34, tr(Str::HintBack), !confirmation.start_focused, kTextPrimary);
             draw_button(canvas, 401, 266, 217, 34, tr(Str::ConfirmStart), confirmation.start_focused, kAccent);
             return;

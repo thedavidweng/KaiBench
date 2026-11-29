@@ -10,9 +10,7 @@
   "hardware_verified": false,
   "host_cross_build": {
     "nro_path": "build-ns2/KaiBench.nro",
-    "nro_bytes": 13610683,
-    "nro_sha256": "6c2ca75b2d15885afff8969cd1cac9757f4e64cb4a33ef2a3318b6ba9a12f60d",
-    "note": "Host cross-build only. Not a console measurement and not hardware qualification. The install-archive SHA-256 is the dist file written by scripts/package-release.sh; it is not stored here because this file is inside the archive."
+    "note": "The packaged copy records the exact NRO size and SHA-256. The archive checksum is in its .sha256 sidecar. Hardware qualification remains pending."
   },
   "verification_gates": {
     "host_unit_tests": {

@@ -74,6 +74,20 @@ add_library(kaibench_core STATIC
     src/ui/renderer.cpp
 )
 
+# Record the source identity for clean Git builds. Source archives and modified
+# checkouts carry the app version with an unavailable source-identity status.
+# Trust only this configured source path when it is bind-mounted into the SDK.
+execute_process(COMMAND git -c "safe.directory=${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --verify HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE KAIBENCH_SOURCE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git -c "safe.directory=${CMAKE_CURRENT_SOURCE_DIR}" status --porcelain --untracked-files=no
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE KAIBENCH_TRACKED_CHANGES RESULT_VARIABLE KAIBENCH_GIT_STATUS ERROR_QUIET)
+if(KAIBENCH_GIT_STATUS EQUAL 0 AND KAIBENCH_SOURCE_REVISION MATCHES "^[0-9a-f]+$"
+   AND KAIBENCH_TRACKED_CHANGES STREQUAL "")
+    target_compile_definitions(kaibench_core PRIVATE KAIBENCH_SOURCE_REVISION="${KAIBENCH_SOURCE_REVISION}")
+endif()
+
 target_include_directories(kaibench_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/generated"

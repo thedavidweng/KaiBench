@@ -404,8 +404,8 @@ int main(int argc, char* argv[]) {
         if (app_state.pending_run_request.has_value() && !runner.is_running()) {
             const auto profile = *app_state.pending_run_request;
             app_state.pending_run_request.reset();
-            const bool host_map_test = app_state.pending_host_allocation_probe;
-            app_state.pending_host_allocation_probe = false;
+            const auto host_allocation = app_state.pending_host_allocation;
+            app_state.pending_host_allocation.reset();
             const std::string suite =
                 app_state.pending_run_suite.empty() ? "cpu" : app_state.pending_run_suite;
             gpu_handoff.reset();
@@ -437,9 +437,9 @@ int main(int argc, char* argv[]) {
             kaibench::bench::RunConfig cfg{};
             cfg.profile = profile;
             cfg.suite = suite;
-            if (suite == "host_profile" && host_map_test) {
-                cfg.host_allocation_bytes = kaibench::platform::kHostAllocationDefaultCapBytes;
-                cfg.host_allocation_alignment = kaibench::platform::kHostAllocationDefaultAlignment;
+            if (suite == "host_profile" && host_allocation) {
+                cfg.host_allocation_bytes = host_allocation->ceiling_bytes;
+                cfg.host_allocation_alignment = host_allocation->alignment_bytes;
             }
             app_state.active_run_suite = cfg.suite;
             cfg.report_dir = kaibench::report::default_report_directory();

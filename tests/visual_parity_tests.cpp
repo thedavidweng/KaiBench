@@ -674,6 +674,17 @@ KB_TEST(every_language_renders_every_state_without_overflowing_the_right_margin)
         host_page.focus_zone = FocusZone::Content;
         render_app_frame(canvas, host_page, snap);
         capture("host_profile");
+        host_page.apply_buttons(NavButton::Right);
+        host_page.apply_buttons(NavButton::A);
+        host_page.apply_buttons(NavButton::X);
+        host_page.apply_buttons(NavButton::Y);
+        KB_EXPECT_TRUE(host_page.benchmark_confirmation.has_value());
+        KB_EXPECT_TRUE(host_page.benchmark_confirmation->host_allocation.has_value());
+        render_app_frame(canvas, host_page, snap);
+        const auto button_fill = pal::kButtonBg.to_abgr8888();
+        KB_EXPECT_EQ(px[(2 * (kHostAllocationOptionsY + 5)) * W + 2 * 180], button_fill);
+        KB_EXPECT_EQ(px[(2 * (kHostAllocationOptionsY + 5)) * W + 2 * 406], button_fill);
+        capture("host_allocation_confirm");
     }
 }
 KB_TEST(saved_console_report_replay_when_requested) {

@@ -1344,8 +1344,10 @@ void append_host_region(std::string& out, const char* key, const HostVirtualRegi
     append_nullable_u64(out, region.aligned_free_span_bytes);
     out += ",\"unmapped_span_count\":";
     append_optional_u32(out, region.unmapped_span_count);
-    out += ",\"alignment_bytes\":" + std::to_string(region.alignment_bytes == 0ULL ? 1ULL : region.alignment_bytes);
-    out += ",\"margin_bytes\":" + std::to_string(region.margin_bytes);
+    if (region.alignment_parameters_known) {
+        out += ",\"alignment_bytes\":" + std::to_string(region.alignment_bytes == 0ULL ? 1ULL : region.alignment_bytes);
+        out += ",\"margin_bytes\":" + std::to_string(region.margin_bytes);
+    }
     out += ",\"probe_complete\":";
     out += region.probe_complete ? "true" : "false";
     out += ",\"status\":";
@@ -1550,6 +1552,12 @@ void append_host_profile(std::string& out, const HostProfile& profile) {
         append_nullable_u64(out, cap.requested_bytes);
         out += ",\"mapped_bytes\":";
         append_nullable_u64(out, cap.mapped_bytes);
+        out += ",\"last_attempted_bytes\":";
+        append_nullable_u64(out, cap.last_attempted_bytes);
+        out += ",\"largest_reserved_bytes\":";
+        append_nullable_u64(out, cap.largest_reserved_bytes);
+        out += ",\"alignment_pool_safety_reserve_bytes\":";
+        append_nullable_u64(out, cap.alignment_pool_safety_reserve_bytes);
         out += ",\"largest_verified_bytes\":";
         append_nullable_u64(out, cap.largest_verified_bytes);
         out += ",\"safety_reserve_bytes\":";
@@ -1674,6 +1682,8 @@ bool parse_host_region(const JsonObject& obj, const char* key, HostVirtualRegion
         !parse_optional_u32_field(region, "unmapped_span_count", out.unmapped_span_count, err)) {
         return false;
     }
+    out.alignment_parameters_known = find_key(region, "alignment_bytes") != nullptr &&
+                                     find_key(region, "margin_bytes") != nullptr;
     if (find_key(region, "alignment_bytes") != nullptr) {
         if (!require_u64_field(region, "alignment_bytes", out.alignment_bytes, err) ||
             out.alignment_bytes == 0ULL) {
@@ -1926,6 +1936,18 @@ bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string
             !require_u32_field(*cap_obj, "raw_result", cap.raw_result, err)) {
             return false;
         }
+        if (find_key(*cap_obj, "last_attempted_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "last_attempted_bytes", cap.last_attempted_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "largest_reserved_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "largest_reserved_bytes", cap.largest_reserved_bytes, err)) {
+            return false;
+        }
+        if (find_key(*cap_obj, "alignment_pool_safety_reserve_bytes") != nullptr &&
+            !parse_nullable_u64_field(*cap_obj, "alignment_pool_safety_reserve_bytes", cap.alignment_pool_safety_reserve_bytes, err)) {
+            return false;
+        }
         if (find_key(*cap_obj, "largest_verified_bytes") != nullptr &&
             !parse_nullable_u64_field(*cap_obj, "largest_verified_bytes", cap.largest_verified_bytes, err)) {
             return false;
@@ -1942,9 +1964,12 @@ bool parse_host_profile_obj(const JsonObject& obj, HostProfile& out, std::string
             !require_u64_field(*cap_obj, "alignment_bytes", cap.alignment_bytes, err)) {
             return false;
         }
-        if (find_key(*cap_obj, "stop_reason") != nullptr &&
-            !require_str_field(*cap_obj, "stop_reason", cap.stop_reason, err)) {
-            return false;
+        if (find_key(*cap_obj, "stop_reason") != nullptr) {
+            if (!require_str_field(*cap_obj, "stop_reason", cap.stop_reason, err)) {
+                return false;
+            }
+        } else if (cap.tested) {
+            cap.stop_reason = "unknown";
         }
         if (find_key(*cap_obj, "detail") != nullptr &&
             !require_str_field(*cap_obj, "detail", cap.detail, err)) {

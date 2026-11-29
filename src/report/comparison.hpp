@@ -13,6 +13,7 @@ namespace kaibench::report {
 enum class MetricDirection {
     HigherIsBetter,
     LowerIsBetter,
+    Neutral,
 };
 
 enum class ComparisonStatus {
@@ -73,6 +74,14 @@ struct SubtestComparison {
     std::string workload_mode_b{};
     std::string timing_method_a{};
     std::string timing_method_b{};
+
+    // Host resource observations preserve exact display values, including 64-bit masks.
+    std::string observed_a{};
+    std::string observed_b{};
+    std::string observation_status_a{};
+    std::string observation_status_b{};
+    std::optional<bool> observation_differs{};
+    std::string observation_note{};
 
     std::vector<std::string> mismatch_reasons{};
     std::string summary_line{};

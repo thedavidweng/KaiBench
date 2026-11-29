@@ -62,7 +62,7 @@ enum class StressFocusItem {
 
 enum class HostProfileFocusItem {
     Scan = 0,
-    MapTest = 1,
+    AllocationTest = 1,
     ResultsList = 2,
 };
 
@@ -95,11 +95,18 @@ struct TouchInput {
     std::int32_t y_logical{0};
 };
 
+struct HostAllocationOptions {
+    std::uint64_t ceiling_bytes{platform::kHostAllocationDefaultCapBytes};
+    std::uint64_t alignment_bytes{platform::kHostAllocationDefaultAlignment};
+};
+
+inline constexpr std::int32_t kHostAllocationOptionsY = 176;
+
 struct BenchmarkConfirmation {
     std::string suite;
     bench::RunProfile profile;
     bool start_focused{false};
-    bool host_allocation_probe{false};
+    std::optional<HostAllocationOptions> host_allocation{};
 };
 
 struct GpuHandoffNotice {
@@ -133,7 +140,7 @@ struct AppState {
     std::optional<bench::RunProfile> pending_run_request{};
     std::string pending_run_suite{"cpu"};
     std::string active_run_suite{"cpu"};
-    bool pending_host_allocation_probe{false};
+    std::optional<HostAllocationOptions> pending_host_allocation{};
     bool pending_cancel_request{false};
 
     // History & Comparison UI state

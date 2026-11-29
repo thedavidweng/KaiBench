@@ -19,11 +19,11 @@ inline constexpr std::uint32_t kHostAddressMaxSpans = 4096U;
 /// Opt-in allocation ceiling. The read-only scan does not allocate.
 inline constexpr std::uint64_t kHostAllocationDefaultCapBytes = 1024ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint64_t kHostAllocationSafetyFloorBytes = 128ULL * 1024ULL * 1024ULL;
-inline constexpr std::uint64_t kHostAllocationDefaultAlignment = 2ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint64_t kHostAllocationDefaultAlignment = 64ULL * 1024ULL;
 inline constexpr std::uint64_t kHostAllocationPageBytes = 4096ULL;
 inline constexpr std::uint64_t kHostAllocationProbeMaxBytes = kHostAllocationDefaultCapBytes;
-inline constexpr std::uint64_t kHostProfileMapTestBytes = 1ULL * 1024ULL * 1024ULL;
-inline constexpr std::uint64_t kHostProfileMapTestAlignment = 4096ULL;
+inline constexpr std::uint64_t kHostAllocationLargeAlignment = 2ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint64_t kHostAllocationPoolReserveBytes = 4ULL * 1024ULL * 1024ULL;
 
 /// One kernel memory region, or the whole process address space clipped to that region.
 /// `probe_complete` is false when the bounds or the walk did not cover the region.
@@ -40,6 +40,8 @@ struct HostVirtualRegion {
     std::optional<std::uint32_t> unmapped_span_count{};
     std::uint64_t alignment_bytes{kHostAddressAlignmentBytes};
     std::uint64_t margin_bytes{kHostAddressMarginBytes};
+    // Legacy reports may omit the aligned-span parameters.
+    bool alignment_parameters_known{true};
     bool probe_complete{false};
 };
 
@@ -59,7 +61,7 @@ struct HostAddressSpace {
     std::uint32_t spans_visited{0};
 };
 
-/// Limit and current value of one LimitableResource. Unsupported when SVC 0x30 is not hinted.
+/// Limit and current value of one LimitableResource, guarded by separate SVC hints.
 struct HostKernelLimit {
     ProbeValue<std::uint64_t> limit{};
     ProbeValue<std::uint64_t> current{};
@@ -111,10 +113,16 @@ struct HostAllocationCapability {
     AllocationCapabilityStatus status{AllocationCapabilityStatus::NotTested};
     /// Configured ceiling. Not the largest size that succeeded.
     std::optional<std::uint64_t> requested_bytes{};
-    /// Largest size that was allocated, touched, checked, and released.
+    /// Legacy field. The allocation ladder does not test physical mapping.
     std::optional<std::uint64_t> mapped_bytes{};
+    std::optional<std::uint64_t> last_attempted_bytes{};
+    /// Largest successful aligned_alloc request, including blocks with incomplete page checks.
+    std::optional<std::uint64_t> largest_reserved_bytes{};
+    /// Largest request whose page-touch readback passed and whose block was released.
     std::optional<std::uint64_t> largest_verified_bytes{};
     std::optional<std::uint64_t> safety_reserve_bytes{};
+    std::optional<std::uint64_t> alignment_pool_safety_reserve_bytes{};
+    /// Most recent preflight ceiling, before rounding down to ladder steps.
     std::optional<std::uint64_t> preflight_ceiling_bytes{};
     std::uint64_t alignment_bytes{0};
     std::uint32_t raw_result{0};

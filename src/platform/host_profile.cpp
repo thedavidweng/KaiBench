@@ -1,5 +1,6 @@
 #include "platform/host_profile.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -311,7 +312,7 @@ void publish_process(HostAddressSpace& out,
 }
 
 std::vector<std::uint64_t> default_allocation_steps() {
-    return {16ULL * kMiB, 32ULL * kMiB, 64ULL * kMiB, 128ULL * kMiB, 256ULL * kMiB, 512ULL * kMiB,
+    return {2ULL * kMiB, 4ULL * kMiB, 8ULL * kMiB, 16ULL * kMiB, 32ULL * kMiB, 64ULL * kMiB, 128ULL * kMiB, 256ULL * kMiB, 512ULL * kMiB,
             1024ULL * kMiB};
 }
 
@@ -336,17 +337,18 @@ PageCheck touch_pages(void* block, std::uint64_t bytes, const std::function<bool
         return PageCheck::IntegrityFailed;
     }
     auto* bytes_ptr = static_cast<unsigned char*>(block);
-    for (std::uint64_t off = 0ULL; off < bytes; off += kHostAllocationPageBytes) {
-        if ((off / kHostAllocationPageBytes) % 32ULL == 0ULL && cancelled && cancelled()) {
-            return PageCheck::Cancelled;
-        }
-        volatile std::uint32_t* word = reinterpret_cast<volatile std::uint32_t*>(bytes_ptr + off);
-        const std::uint32_t pattern =
-            static_cast<std::uint32_t>(off / kHostAllocationPageBytes) ^ 0xA5A5A5A5U;
-        *word = pattern;
-        const std::uint32_t readback = *word;
-        if (readback != pattern) {
-            return PageCheck::IntegrityFailed;
+    for (const bool write : {true, false}) {
+        for (std::uint64_t off = 0ULL; off < bytes; off += kHostAllocationPageBytes) {
+            if ((off / kHostAllocationPageBytes) % 32ULL == 0ULL && cancelled && cancelled()) {
+                return PageCheck::Cancelled;
+            }
+            auto* word = reinterpret_cast<volatile std::uint32_t*>(bytes_ptr + off);
+            const auto pattern = static_cast<std::uint32_t>(off / kHostAllocationPageBytes) ^ 0xA5A5A5A5U;
+            if (write) {
+                *word = pattern;
+            } else if (*word != pattern) {
+                return PageCheck::IntegrityFailed;
+            }
         }
     }
     return PageCheck::Ok;
@@ -410,8 +412,8 @@ bool is_known_console_generation(std::string_view generation) noexcept {
 }
 
 bool is_allowed_allocation_alignment(std::uint64_t alignment) noexcept {
-    return alignment == kHostAllocationPageBytes || alignment == (64ULL * 1024ULL) ||
-           alignment == kHostAllocationDefaultAlignment;
+    return alignment == kHostAllocationPageBytes || alignment == kHostAllocationDefaultAlignment ||
+           alignment == kHostAllocationLargeAlignment;
 }
 
 std::optional<std::string> format_program_id_hex(std::uint64_t program_id) {
@@ -685,7 +687,12 @@ void apply_profile_context(HostProfile& profile,
                                              ? "unknown"
                                              : post.application_version_status;
     profile.kaibench_build_version = build_version.empty() ? "unknown" : std::string(build_version);
-    profile.kaibench_build_status = build_version.empty() ? "unknown" : "ok";
+#ifdef KAIBENCH_SOURCE_REVISION
+    profile.kaibench_build_version += " @" KAIBENCH_SOURCE_REVISION;
+    profile.kaibench_build_status = "ok";
+#else
+    profile.kaibench_build_status = "unavailable";
+#endif
     profile.launch_context = launch_kind_id(snap.launch_context.kind);
     profile.launch_context_status =
         snap.launch_context.kind == LaunchContextKind::Unknown ? "unknown" : "ok";
@@ -698,14 +705,7 @@ void apply_profile_context(HostProfile& profile,
     }
     if (snap.kaihen_status.ok()) {
         const auto& hen = *snap.kaihen_status.value;
-        char buf[96];
-        std::snprintf(buf,
-                      sizeof(buf),
-                      "pid=0x%llX protocol=%u init=0x%X",
-                      static_cast<unsigned long long>(hen.hen_process_id),
-                      hen.protocol_version,
-                      hen.initialization_result);
-        profile.hen_identity = buf;
+        profile.hen_identity = "kaihen protocol=" + std::to_string(hen.protocol_version);
         profile.hen_identity_status = "ok";
     } else if (snap.hos_is_kaihen) {
         profile.hen_identity = "kaihen";
@@ -797,129 +797,94 @@ HostAllocationCapability run_bounded_allocation_probe(const AllocationProbeConfi
                             "invalid_alignment",
                             "Alignment must be 4 KiB, 64 KiB, or 2 MiB.");
     }
-    if (config.cap_bytes == 0ULL) {
-        return failed_probe(config.cap_bytes,
-                            config.alignment_bytes,
-                            static_cast<std::uint32_t>(EINVAL),
-                            "invalid_cap",
-                            "Allocation ceiling is zero.");
-    }
-    if (!config.remaining_budget_bytes.has_value()) {
-        cap.status = AllocationCapabilityStatus::Unavailable;
-        cap.stop_reason = "preflight_unknown_budget";
-        cap.detail = "Remaining process budget is unknown. The ladder did not run.";
-        return cap;
-    }
-    const std::uint64_t remaining = *config.remaining_budget_bytes;
-    const std::uint64_t percent = remaining / 5ULL;
-    const std::uint64_t safety =
-        percent > kHostAllocationSafetyFloorBytes ? percent : kHostAllocationSafetyFloorBytes;
-    cap.safety_reserve_bytes = safety;
-    std::uint64_t ceiling = 0ULL;
-    if (remaining > safety) {
-        const std::uint64_t headroom = remaining - safety;
-        ceiling = config.cap_bytes < headroom ? config.cap_bytes : headroom;
-    }
-    cap.preflight_ceiling_bytes = ceiling;
-
-    const std::vector<std::uint64_t> planned =
-        config.steps.empty() ? default_allocation_steps() : config.steps;
-    std::vector<std::uint64_t> steps{};
-    steps.reserve(planned.size());
-    for (const std::uint64_t step : planned) {
-        if (step == 0ULL || step > ceiling || (step % config.alignment_bytes) != 0ULL) {
-            continue;
-        }
-        steps.push_back(step);
-    }
-    if (steps.empty()) {
-        cap.status = AllocationCapabilityStatus::Unavailable;
-        cap.stop_reason = "preflight_empty";
-        cap.detail = "No ladder step fits under the preflight ceiling.";
-        return cap;
+    if (config.cap_bytes == 0ULL || config.cap_bytes > kHostAllocationProbeMaxBytes) {
+        return failed_probe(config.cap_bytes, config.alignment_bytes,
+                            static_cast<std::uint32_t>(EINVAL), "invalid_cap",
+                            "Allocation ceiling must be within the software cap.");
     }
 
+    auto steps = config.steps.empty() ? default_allocation_steps() : config.steps;
+    std::sort(steps.begin(), steps.end());
     const auto allocate = config.allocate ? config.allocate : default_allocate;
     const auto release = config.release ? config.release : default_release;
-    std::uint64_t largest = 0ULL;
-    bool any = false;
     for (const std::uint64_t step : steps) {
+        if (step == 0ULL || step > config.cap_bytes || step % config.alignment_bytes != 0ULL) {
+            continue;
+        }
         if (config.cancelled && config.cancelled()) {
             cap.status = AllocationCapabilityStatus::Cancelled;
             cap.stop_reason = "cancelled";
             cap.detail = "Cancelled before the next allocation.";
-            if (any) {
-                cap.mapped_bytes = largest;
-                cap.largest_verified_bytes = largest;
-            }
             return cap;
         }
+
+        const AllocationBudget budget = config.observe_budget ? config.observe_budget() : AllocationBudget{};
+        if (!budget.allocator_free_bytes.has_value()) {
+            cap.status = AllocationCapabilityStatus::Unavailable;
+            cap.stop_reason = "preflight_unknown_budget";
+            cap.detail = "Live allocator free space is unknown.";
+            cap.preflight_ceiling_bytes.reset();
+            cap.safety_reserve_bytes.reset();
+            cap.alignment_pool_safety_reserve_bytes.reset();
+            return cap;
+        }
+        const std::uint64_t free_bytes = *budget.allocator_free_bytes;
+        const std::uint64_t reserve = std::max(free_bytes / 5U, kHostAllocationSafetyFloorBytes);
+        cap.safety_reserve_bytes = reserve;
+        const auto after_reserve = [](std::uint64_t available, std::uint64_t reserved) {
+            return available > reserved ? available - reserved : std::uint64_t{0};
+        };
+        // Allow for aligned_alloc padding and an allocator metadata slice.
+        const std::uint64_t overhead = config.alignment_bytes + kHostAllocationDefaultAlignment;
+        std::uint64_t headroom = after_reserve(free_bytes, reserve);
+        if (budget.alignment_pool_free_bytes.has_value()) {
+            cap.alignment_pool_safety_reserve_bytes = kHostAllocationPoolReserveBytes;
+            headroom = std::min(headroom, after_reserve(*budget.alignment_pool_free_bytes,
+                                                                 kHostAllocationPoolReserveBytes));
+        }
+        cap.preflight_ceiling_bytes = std::min(config.cap_bytes, after_reserve(headroom, overhead));
+        if (step > *cap.preflight_ceiling_bytes) {
+            cap.status = cap.largest_verified_bytes ? AllocationCapabilityStatus::Ok
+                                                    : AllocationCapabilityStatus::Unavailable;
+            cap.stop_reason = cap.largest_verified_bytes ? "preflight_ceiling" : "preflight_empty";
+            cap.detail = "The next ladder step exceeds the live preflight ceiling.";
+            return cap;
+        }
+
+        cap.last_attempted_bytes = step;
         const AllocationBlock block = allocate(step, config.alignment_bytes);
         if (!block.ok || block.ptr == nullptr) {
             cap.status = AllocationCapabilityStatus::Failed;
             cap.raw_result = block.raw_result;
             cap.stop_reason = "allocation_failed";
-            cap.detail = any ? "A larger size failed. The largest verified size was released."
-                             : "The first ladder size failed. Nothing was verified.";
-            if (any) {
-                cap.mapped_bytes = largest;
-                cap.largest_verified_bytes = largest;
-            }
+            cap.detail = "aligned_alloc failed at the last attempted size.";
             return cap;
         }
-        PageCheck checked = PageCheck::Ok;
-        if (config.verify) {
-            checked = config.verify(block.ptr, step);
-        } else {
-            checked = touch_pages(block.ptr, step, config.cancelled);
-        }
+        cap.largest_reserved_bytes = step;
+        const PageCheck checked = config.verify ? config.verify(block.ptr, step)
+                                                : touch_pages(block.ptr, step, config.cancelled);
         release(block.ptr, step);
-        if (checked == PageCheck::Cancelled) {
-            cap.status = AllocationCapabilityStatus::Cancelled;
-            cap.stop_reason = "cancelled";
-            cap.detail = "Cancelled during the page-touch check. The block was released.";
-            if (any) {
-                cap.mapped_bytes = largest;
-                cap.largest_verified_bytes = largest;
-            }
-            return cap;
-        }
         if (checked != PageCheck::Ok) {
-            cap.status = AllocationCapabilityStatus::IntegrityFailed;
-            cap.stop_reason = "integrity_failed";
-            cap.detail = "Page-touch readback did not match. The block was released.";
-            if (any) {
-                cap.mapped_bytes = largest;
-                cap.largest_verified_bytes = largest;
-            }
+            const bool cancelled = checked == PageCheck::Cancelled;
+            cap.status = cancelled ? AllocationCapabilityStatus::Cancelled
+                                   : AllocationCapabilityStatus::IntegrityFailed;
+            cap.stop_reason = cancelled ? "cancelled" : "integrity_failed";
+            cap.detail = cancelled ? "Cancelled during page verification. The block was released."
+                                   : "Page-touch readback did not match. The block was released.";
             return cap;
         }
-        largest = step;
-        any = true;
+        cap.largest_verified_bytes = step;
+    }
+    if (!cap.largest_verified_bytes) {
+        cap.status = AllocationCapabilityStatus::Unavailable;
+        cap.stop_reason = "preflight_empty";
+        cap.detail = "No ladder step fits the configured ceiling and alignment.";
+        return cap;
     }
     cap.status = AllocationCapabilityStatus::Ok;
     cap.stop_reason = "completed";
-    cap.detail = "Every ladder step that fit the ceiling was allocated, touched, checked, and released.";
-    cap.mapped_bytes = largest;
-    cap.largest_verified_bytes = largest;
-    cap.raw_result = 0U;
+    cap.detail = "All configured ladder steps were allocated, page-checked, and released.";
     return cap;
-}
-
-HostAllocationCapability host_anonymous_mapping_attempt(std::uint64_t bytes, std::uint64_t alignment) {
-    if (bytes > kHostAllocationDefaultCapBytes) {
-        return failed_probe(bytes,
-                            alignment,
-                            static_cast<std::uint32_t>(EINVAL),
-                            "invalid_cap",
-                            "Single allocation is above the software cap.");
-    }
-    AllocationProbeConfig config{};
-    config.cap_bytes = bytes;
-    config.alignment_bytes = alignment;
-    config.remaining_budget_bytes = bytes + kHostAllocationSafetyFloorBytes + (bytes / 4ULL) + 1ULL;
-    config.steps = {bytes};
-    return run_bounded_allocation_probe(config);
 }
 
 }  // namespace kaibench::platform

@@ -736,6 +736,11 @@ def verify_compare_parity() -> None:
     if len(lines) < 8:
         raise ValueError("parity/cases.txt must list the shared comparison vectors")
 
+    observations = [
+        line.split("\t")
+        for line in (parity / "host-observations.tsv").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
     for line in lines:
         case_id, base_name, cand_name, exp_class, partial, differs, intentional, item_spec = line.split(" ", 7)
         base_doc = json.loads((parity / base_name).read_text(encoding="utf-8"))
@@ -746,19 +751,47 @@ def verify_compare_parity() -> None:
         validate_draft_202012(cand_doc, schema)
         validate_report_semantics_py(base_doc, real_report=False)
         validate_report_semantics_py(cand_doc, real_report=False)
-        compared = compare_mod.compare_reports(base_doc, cand_doc)
+        compared = compare_mod.compare_reports(base_doc, cand_doc, fail_on_regression_pct=0.0)
         ctx = compared["context"]
         host = next(item for item in ctx["env_items"] if item["label"] == "Host Program ID")
         got_items = {item["test_id"]: item["status"] for item in compared["items"]}
-        expect_items = dict(part.split("=", 1) for part in item_spec.split(","))
+        item_specs = item_spec.split(",")
+        expect_items = dict(part.split("=", 1) for part in item_specs if part != "*")
         if ctx["experiment_class"] != exp_class:
             raise ValueError(f"{case_id}: experiment class {ctx['experiment_class']} != {exp_class}")
         if bool(ctx["has_partial_or_cancelled_run"]) != bool(int(partial)):
             raise ValueError(f"{case_id}: partial flag mismatch")
         if bool(host["differs"]) != bool(int(differs)) or bool(host["intentional_axis"]) != bool(int(intentional)):
             raise ValueError(f"{case_id}: host identity axis mismatch")
+        if "*" in item_specs:
+            got_items = {key: got_items.get(key) for key in expect_items}
         if got_items != expect_items:
             raise ValueError(f"{case_id}: item statuses {got_items} != {expect_items}")
+
+        for case, key, status, va, vb, sa, sb, differs, *notes in observations:
+            if case != case_id:
+                continue
+            row = next(item for item in compared["items"] if item["test_id"] == f"host_profile.{key}")
+            actual = (
+                row["status"], row["observed_baseline"], row["observed_candidate"],
+                row["observation_status_baseline"], row["observation_status_candidate"],
+                row["observation_differs"], next(iter(row["mismatch_reasons"]), row["observation_note"]),
+            )
+            expected = (status, va, vb, sa, sb, {"-": None, "true": True, "false": False}[differs],
+                        notes[0] if notes else "")
+            if actual != expected:
+                raise ValueError(f"{case_id} {key}: {actual} != {expected}")
+            if (row["direction"] != "neutral" or row["speedup_ratio"] is not None or
+                    row["normalized_gain_percent"] is not None or row["regressed"]):
+                raise ValueError(f"{case_id} {key}: resource observation treated as a benchmark")
+        if case_id.startswith("host_allocation_"):
+            if compared["regression_count"] or compared["regression_failed"]:
+                raise ValueError(f"{case_id}: host observations must not trigger the regression gate")
+            for render in (compare_mod.format_text, compare_mod.format_markdown):
+                rendered = render(compared)
+                for expected in ("536870912", "1073741824", "allocation_failed", "0x8000000000000004"):
+                    if expected not in rendered:
+                        raise ValueError(f"{case_id}: missing {expected} in {render.__name__}")
     print(f"Shared comparison parity vectors OK ({len(lines)} cases, schema + Python)")
 
 

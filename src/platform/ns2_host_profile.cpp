@@ -9,6 +9,11 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
+
+// Exported by the pinned libounce allocator. The public free counter combines
+// this page pool with arena slices and cannot characterize >64 KiB alignment.
+extern "C" u64 _heapPagesGetFreeSize(void);
 
 namespace kaibench::platform {
 namespace {
@@ -72,28 +77,23 @@ MemoryQuerySpan query_device_memory(std::uint64_t address) {
     return span;
 }
 
-void observe_svc_permission(std::vector<kaibench::bench::StructuredError>& out,
-                            std::uint64_t svc_id,
-                            const char* name) {
+void observe_svc_hint(std::vector<kaibench::bench::StructuredError>& out,
+                      unsigned svc_id, const char* name) {
+    const bool hinted = envIsSyscallHinted(svc_id);
+    out.push_back({"syscall_hint", hinted ? "HINTED" : "NOT_HINTED",
+                   "Runtime environment hint; does not establish kernel permission or execution.",
+                   name});
+}
+
+void observe_preemption_permission(std::vector<kaibench::bench::StructuredError>& out) {
+    // The pinned SDK documents this InfoType only for svcSynchronizePreemptionState.
     u64 value = 0;
-    const Result rc = svcGetInfo(&value,
-                                 static_cast<u32>(InfoType_IsSvcPermitted),
-                                 CUR_PROCESS_HANDLE,
-                                 svc_id);
-    const std::string context = std::string(name) + " svc=0x" +
-                                std::to_string(svc_id);
-    if (R_FAILED(rc)) {
-        out.push_back({"syscall",
-                       std::to_string(static_cast<std::uint32_t>(rc)),
-                       "InfoType_IsSvcPermitted failed. This is not proof the syscall is forbidden.",
-                       context});
-        return;
-    }
-    out.push_back({"syscall",
-                   "OK",
-                   "InfoType_IsSvcPermitted returned " + std::to_string(value) +
-                       ". The raw value is not interpreted as compatibility.",
-                   context});
+    const Result rc = svcGetInfo(&value, InfoType_IsSvcPermitted, INVALID_HANDLE, 0x36U);
+    out.push_back({"kernel_permission", std::to_string(static_cast<std::uint32_t>(rc)),
+                   R_SUCCEEDED(rc) ? "InfoType_IsSvcPermitted returned " + std::to_string(value)
+                                     + "; the target syscall was not executed."
+                                   : "InfoType_IsSvcPermitted failed; permission is unknown.",
+                   "svcSynchronizePreemptionState"});
 }
 
 void fill_allocator(HostSnapshot& snap) {
@@ -133,65 +133,41 @@ RegionBounds bounds_from(const HostVirtualRegion& region) {
     return bounds;
 }
 
-void assign_failed_limit(HostKernelLimit& out, const ProbeValue<std::uint64_t>& failed) {
-    out.limit = failed;
-    out.current = failed;
-}
-
-void query_one_limit(HostKernelLimit& out, Handle handle, LimitableResource which, const char* name) {
-    s64 limit = 0;
-    s64 current = 0;
-    const Result limit_rc = svcGetResourceLimitLimitValue(&limit, handle, which);
-    const Result current_rc = svcGetResourceLimitCurrentValue(&current, handle, which);
-    if (R_SUCCEEDED(limit_rc) && limit >= 0) {
-        out.limit = ProbeValue<std::uint64_t>::ok(
-            static_cast<std::uint64_t>(limit), "svcGetResourceLimitLimitValue");
-    } else {
-        out.limit = ProbeValue<std::uint64_t>::failed(
-            ProbeStatus::Failed, static_cast<std::uint32_t>(limit_rc), "svcGetResourceLimitLimitValue", name);
-    }
-    if (R_SUCCEEDED(current_rc) && current >= 0) {
-        out.current = ProbeValue<std::uint64_t>::ok(
-            static_cast<std::uint64_t>(current), "svcGetResourceLimitCurrentValue");
-    } else {
-        out.current = ProbeValue<std::uint64_t>::failed(
-            ProbeStatus::Failed,
-            static_cast<std::uint32_t>(current_rc),
-            "svcGetResourceLimitCurrentValue",
-            name);
-    }
-}
-
 void fill_resource_limits(HostSnapshot& snap) {
-    if (!envIsSyscallHinted(0x30U)) {
-        const auto unsupported = ProbeValue<std::uint64_t>::failed(
-            ProbeStatus::Unsupported, 0U, "envIsSyscallHinted(0x30)", "SVC 0x30 is not hinted");
-        assign_failed_limit(snap.thread_limit, unsupported);
-        assign_failed_limit(snap.event_limit, unsupported);
-        assign_failed_limit(snap.transfer_memory_limit, unsupported);
-        assign_failed_limit(snap.session_limit, unsupported);
-        assign_failed_limit(snap.memory_limit, unsupported);
-        return;
+    constexpr unsigned limit_id = 0x30U;
+    constexpr unsigned current_id = 0x31U;
+    const bool limit_hinted = envIsSyscallHinted(limit_id);
+    const bool current_hinted = envIsSyscallHinted(current_id);
+    // InfoType_ResourceLimit takes INVALID_HANDLE and returns an owned handle.
+    u64 value = 0;
+    const Result handle_rc = limit_hinted || current_hinted
+                                 ? svcGetInfo(&value, InfoType_ResourceLimit, INVALID_HANDLE, 0)
+                                 : 0;
+    const Handle handle = static_cast<Handle>(value);
+    using Probe = ProbeValue<std::uint64_t>;
+    const auto handle_probe = R_FAILED(handle_rc)
+        ? Probe::failed(ProbeStatus::Failed, handle_rc, "svcGetInfo", "InfoType_ResourceLimit")
+        : (handle == INVALID_HANDLE
+            ? Probe::failed(ProbeStatus::Unavailable, handle_rc, "svcGetInfo", "No process resource limit handle")
+            : Probe::ok(value, "svcGetInfo"));
+    const auto observe = [&](HostKernelLimit& out, LimitableResource resource) {
+        out = observe_host_kernel_limit(limit_hinted, current_hinted, handle_probe,
+            [resource](bool current, std::uint64_t resource_handle) {
+                s64 count = 0;
+                const Result rc = current
+                    ? svcGetResourceLimitCurrentValue(&count, static_cast<Handle>(resource_handle), resource)
+                    : svcGetResourceLimitLimitValue(&count, static_cast<Handle>(resource_handle), resource);
+                return std::pair{rc, count};
+            });
+    };
+    observe(snap.memory_limit, LimitableResource_Memory);
+    observe(snap.thread_limit, LimitableResource_Threads);
+    observe(snap.event_limit, LimitableResource_Events);
+    observe(snap.transfer_memory_limit, LimitableResource_TransferMemories);
+    observe(snap.session_limit, LimitableResource_Sessions);
+    if (R_SUCCEEDED(handle_rc) && handle != INVALID_HANDLE) {
+        svcCloseHandle(handle);
     }
-    const auto handle_probe = probe_u64(InfoType_ResourceLimit, "InfoType_ResourceLimit");
-    if (!handle_probe.ok()) {
-        assign_failed_limit(snap.thread_limit, handle_probe);
-        assign_failed_limit(snap.event_limit, handle_probe);
-        assign_failed_limit(snap.transfer_memory_limit, handle_probe);
-        assign_failed_limit(snap.session_limit, handle_probe);
-        assign_failed_limit(snap.memory_limit, handle_probe);
-        return;
-    }
-    const Handle handle = static_cast<Handle>(*handle_probe.value);
-    query_one_limit(snap.memory_limit, handle, LimitableResource_Memory, "LimitableResource_Memory");
-    query_one_limit(snap.thread_limit, handle, LimitableResource_Threads, "LimitableResource_Threads");
-    query_one_limit(snap.event_limit, handle, LimitableResource_Events, "LimitableResource_Events");
-    query_one_limit(snap.transfer_memory_limit,
-                    handle,
-                    LimitableResource_TransferMemories,
-                    "LimitableResource_TransferMemories");
-    query_one_limit(snap.session_limit, handle, LimitableResource_Sessions, "LimitableResource_Sessions");
-    svcCloseHandle(handle);
 }
 
 void derive_remaining(HostSnapshot& snap) {
@@ -298,6 +274,14 @@ void try_read_title(HostObservation& obs, std::uint64_t program_id) {
 
 }  // namespace
 
+AllocationBudget observe_device_allocation_budget(std::uint64_t alignment) {
+    AllocationBudget budget{heapGetFreeSize()};
+    if (alignment > kHostAllocationDefaultAlignment) {
+        budget.alignment_pool_free_bytes = _heapPagesGetFreeSize();
+    }
+    return budget;
+}
+
 HostObservation collect_device_host_observation(bool query_title) {
     HostObservation obs{};
     obs.snapshot = unavailable_host_snapshot("svcGetInfo");
@@ -307,13 +291,11 @@ HostObservation collect_device_host_observation(bool query_title) {
     const auto program = probe_u64(InfoType_ProgramId, "InfoType_ProgramId");
     if (program.ok()) {
         obs.program_id = format_program_id_hex(*program.value);
-    } else {
-        obs.service_observations.push_back(
-            {"syscall",
-             std::to_string(program.raw_result),
-             program.error_reason.empty() ? "Program ID probe failed" : program.error_reason,
-             "InfoType_ProgramId"});
     }
+    obs.syscall_observations.push_back(
+        {"syscall_execution", std::to_string(program.raw_result),
+         program.ok() ? "Process Program ID read succeeded." : "Process Program ID read failed.",
+         "svcGetInfo(InfoType_ProgramId)"});
 
     obs.snapshot.physical_memory_bytes =
         probe_u64(InfoType_TotalMemorySize, "InfoType_TotalMemorySize");
@@ -397,9 +379,18 @@ HostObservation collect_device_host_observation(bool query_title) {
     obs.snapshot.heap = measured.heap;
     obs.snapshot.aslr = measured.aslr;
 
-    observe_svc_permission(obs.syscall_observations, 0x06ULL, "svcQueryMemory");
-    observe_svc_permission(obs.syscall_observations, 0x29ULL, "svcGetInfo");
-    observe_svc_permission(obs.syscall_observations, 0x2CULL, "svcMapPhysicalMemory");
+    if (measured.process.probe_complete) {
+        obs.syscall_observations.push_back(
+            {"syscall_execution", "0", "Address-space traversal completed.", "svcQueryMemory"});
+    }
+
+    observe_svc_hint(obs.syscall_observations, 0x06U, "svcQueryMemory");
+    observe_svc_hint(obs.syscall_observations, 0x29U, "svcGetInfo");
+    observe_svc_hint(obs.syscall_observations, 0x2CU, "svcMapPhysicalMemory");
+    observe_svc_hint(obs.syscall_observations, 0x30U, "svcGetResourceLimitLimitValue");
+    observe_svc_hint(obs.syscall_observations, 0x31U, "svcGetResourceLimitCurrentValue");
+    observe_svc_hint(obs.syscall_observations, 0x36U, "svcSynchronizePreemptionState");
+    observe_preemption_permission(obs.syscall_observations);
 
     if (query_title && program.ok()) {
         try_read_title(obs, *program.value);

@@ -1273,7 +1273,7 @@
       }
     },
     "HostAllocationCapability": {
-      "description": "Opt-in bounded allocation ladder. Separated from the read-only scan. not_tested means the scan did not allocate. mapped_bytes and largest_verified_bytes are the largest size that was allocated, touched, checked, and released, not the maximum the host could allocate.",
+      "description": "Opt-in bounded allocation ladder. Separated from the read-only scan. not_tested means the scan did not allocate. largest_reserved_bytes records allocator success, largest_verified_bytes records a completed page-touch and readback, and last_attempted_bytes records the last aligned_alloc request. mapped_bytes is a legacy field and does not attest to physical mapping.",
       "type": "object",
       "additionalProperties": false,
       "required": ["tested", "status", "requested_bytes", "mapped_bytes", "raw_result"],
@@ -1285,6 +1285,9 @@
         },
         "requested_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "mapped_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "last_attempted_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "largest_reserved_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "alignment_pool_safety_reserve_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "largest_verified_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "safety_reserve_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "preflight_ceiling_bytes": { "type": ["integer", "null"], "minimum": 0 },

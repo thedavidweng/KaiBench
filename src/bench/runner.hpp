@@ -73,14 +73,11 @@ struct PlatformHooks {
     bool host_profile_device_process{false};
     /// `unknown`, `ns1`, or `ns2`. Build target or an explicit label, never a Program ID inference.
     std::string console_generation{"unknown"};
-    std::function<platform::HostAllocationCapability(std::uint64_t bytes, std::uint64_t alignment)>
-        allocation_attempt{};
     /// Opt-in ladder seams. Empty callbacks use aligned_alloc, page touch, and free.
     std::function<platform::AllocationBlock(std::uint64_t bytes, std::uint64_t alignment)>
         allocation_allocate{};
     std::function<void(void* ptr, std::uint64_t bytes)> allocation_release{};
     std::function<platform::PageCheck(void* ptr, std::uint64_t bytes)> allocation_verify{};
-    std::optional<std::uint64_t> allocation_remaining_bytes{};
     std::vector<std::uint64_t> allocation_steps{};
     platform::MemoryQueryFn memory_query{};
     platform::AddressSpaceWalkConfig address_space_walk{};
