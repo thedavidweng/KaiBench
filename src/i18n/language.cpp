@@ -14,6 +14,7 @@ struct CodeMapping {
 // Switch 2 reports regional variants and the legacy Switch 1 tags zh-CN / zh-TW; none are
 // mapped through SetLanguage enum indices, which differ between Switch 1 and Switch 2.
 constexpr CodeMapping kMappings[] = {
+    {pack_language_code("en"), Language::En},
     {pack_language_code("en-US"), Language::En},
     {pack_language_code("en-GB"), Language::En},
     {pack_language_code("zh-Hans"), Language::ZhHans},
@@ -44,6 +45,27 @@ std::atomic<Language> g_language{Language::En};
 
 }  // namespace
 
+std::string unpack_language_code(LanguageCode code) {
+    if (code == 0U) {
+        return {};
+    }
+    std::string out;
+    out.reserve(8U);
+    bool seen_nul = false;
+    for (std::size_t i = 0; i < 8U; ++i) {
+        const auto byte = static_cast<unsigned char>((code >> (i * 8U)) & 0xFFU);
+        if (byte == 0U) {
+            seen_nul = true;
+            continue;
+        }
+        if (seen_nul || byte < 0x21U || byte > 0x7EU) {
+            return {};
+        }
+        out.push_back(static_cast<char>(byte));
+    }
+    return out;
+}
+
 Language language_from_code(LanguageCode code) noexcept {
     for (const auto& mapping : kMappings) {
         if (mapping.code == code) {
@@ -54,7 +76,8 @@ Language language_from_code(LanguageCode code) noexcept {
 }
 
 const char* language_tag(Language lang) noexcept {
-    return kTags[static_cast<std::size_t>(lang)];
+    const auto index = static_cast<std::size_t>(lang);
+    return index < kLanguageCount ? kTags[index] : kTags[0];
 }
 
 Language current_language() noexcept {

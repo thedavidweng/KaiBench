@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "font_backend": "freetype (host: embedded Noto Sans subsets)",
-  "renderer_inputs_sha256": "461013c95a0b123d395514b88ffc14f2688cb74671fd1b3144319ca6d2d4caca",
+  "renderer_inputs_sha256": "4e5f66d6ec862032ad974dcd8c0b25dce9009e553c4c881af6665f9ed5dff1cb",
   "screenshots": {
     "01_overview_idle_1280x720.png": {
       "sha256": "69dcce557c9aa50f387eed2d13550b5720cca4dbd19a26f7f3f46b803f76d372",
@@ -89,7 +89,7 @@
       "height": 720
     },
     "i18n/i18n_zh-Hans_1_overview.png": {
-      "sha256": "4523856012178be1d65c96151aedc42fb71a3fbba3f760ee74b08acbc974a991",
+      "sha256": "a30e8a3e1104b8890f07a7bf6bf74c4c26644166573d573d365a7271c6fbd005",
       "width": 1280,
       "height": 720
     },
@@ -109,12 +109,12 @@
       "height": 720
     },
     "i18n/i18n_ja_16_confirm.png": {
-      "sha256": "9291689a367a1da4404ac40a572bdda5ee24451530cd1a8e8531689a730b3b85",
+      "sha256": "b44c3b66bb59059d570ee0e8ff59948e5e5f231b9a2418855b58333308c399d7",
       "width": 1280,
       "height": 720
     },
     "i18n/i18n_zh-Hans_21_host_profile.png": {
-      "sha256": "920bf69e1472b43df1e898bead6a54a91345aaaa9f18b9d8960d7787db6a8a21",
+      "sha256": "cd00f97b31da61b8f1507700cba3ef58c093dff09ae70396d4c86ceaebd1c1d1",
       "width": 1280,
       "height": 720
     },
@@ -124,7 +124,7 @@
       "height": 720
     },
     "i18n/i18n_zh-Hans_22_host_allocation_confirm.png": {
-      "sha256": "87a5ad16c02589c511366628c897f5233b2a56e08dc28c5e534048460791a85c",
+      "sha256": "1406b85be28ab1f8a5d6dee85b99640d5cb68542dc7a3d2b7be60ebd9eb14cd7",
       "width": 1280,
       "height": 720
     }
