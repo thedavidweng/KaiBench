@@ -334,7 +334,7 @@ int main(int argc, char* argv[]) {
     app_state.thermal_sensor_available = kaibench::bench::is_thermal_sensor_valid(probes);
 
     auto reload_history = [&](std::vector<kaibench::report::SavedReportEntry>& out_entries) {
-        out_entries = kaibench::report::list_saved_reports(report_dir).entries;
+        out_entries = kaibench::report::list_saved_reports(report_dir, kaibench::report::default_legacy_report_directory()).entries;
         std::vector<std::string> ids;
         ids.reserve(out_entries.size());
         for (const auto& e : out_entries) {

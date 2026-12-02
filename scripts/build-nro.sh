@@ -6,7 +6,7 @@ BUILD_DIR="${KAIBENCH_NRO_BUILD_DIR:-build-ns2}"
 DOCKER_IMAGE="${KAIBENCH_DEVKIT_IMAGE:-kaibench-ns2:latest}"
 
 if [[ -n "${DEVKITPRO:-}" && -f "${DEVKITPRO}/libounce/cmake/Switch2.cmake" ]]; then
-    echo "Building KaiBench.nro using local DEVKITPRO=${DEVKITPRO}"
+    echo "Building kaibench.nro using local DEVKITPRO=${DEVKITPRO}"
     "${ROOT_DIR}/scripts/compile-shaders.sh" --check
     cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/${BUILD_DIR}" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="${DEVKITPRO}/libounce/cmake/Switch2.cmake" \
@@ -24,7 +24,7 @@ else
             DOCKER_PLATFORM_ARGS=(--platform linux/amd64)
             ;;
     esac
-    echo "Building KaiBench.nro using Docker image ${DOCKER_IMAGE}"
+    echo "Building kaibench.nro using Docker image ${DOCKER_IMAGE}"
     docker run --rm \
         "${DOCKER_PLATFORM_ARGS[@]}" \
         --user "$(id -u):$(id -g)" \
@@ -42,5 +42,5 @@ else
             cmake --build "$1"' bash "/work/${BUILD_DIR}"
 fi
 
-test -f "${ROOT_DIR}/${BUILD_DIR}/KaiBench.nro"
-echo "Built: ${ROOT_DIR}/${BUILD_DIR}/KaiBench.nro"
+test -f "${ROOT_DIR}/${BUILD_DIR}/kaibench.nro"
+echo "Built: ${ROOT_DIR}/${BUILD_DIR}/kaibench.nro"

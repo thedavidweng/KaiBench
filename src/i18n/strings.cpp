@@ -21,7 +21,12 @@ static_assert(sizeof(kRows) / sizeof(kRows[0]) == kStringCount);
 }  // namespace
 
 const char* tr(Language lang, Str id) noexcept {
-    return kRows[static_cast<std::size_t>(id)].text[static_cast<std::size_t>(lang)];
+    const auto lang_index = static_cast<std::size_t>(lang);
+    const auto str_index = static_cast<std::size_t>(id);
+    if (str_index >= kStringCount) {
+        return "";
+    }
+    return kRows[str_index].text[lang_index < kLanguageCount ? lang_index : 0U];
 }
 
 const char* tr(Str id) noexcept {

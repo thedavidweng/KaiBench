@@ -139,6 +139,89 @@ KB_TEST(font_slot_selection_follows_priority_and_glyph_coverage) {
     KB_EXPECT_TRUE(!select_font_slot('A', Language::En, none).has_value());
 }
 
+KB_TEST(unpack_language_code_round_trips_and_rejects_invalid_packets) {
+    KB_EXPECT_EQ(unpack_language_code(pack_language_code("en")), std::string("en"));
+    KB_EXPECT_EQ(unpack_language_code(pack_language_code("en-US")), std::string("en-US"));
+    KB_EXPECT_EQ(unpack_language_code(pack_language_code("zh-Hans")), std::string("zh-Hans"));
+    KB_EXPECT_EQ(unpack_language_code(pack_language_code("zh-Hant")), std::string("zh-Hant"));
+    KB_EXPECT_EQ(unpack_language_code(pack_language_code("ja")), std::string("ja"));
+    KB_EXPECT_EQ(language_from_code(pack_language_code("en")), Language::En);
+
+    KB_EXPECT_EQ(unpack_language_code(0U), std::string{});
+    // Non-NUL byte after an embedded NUL terminator must be rejected.
+    const LanguageCode trailing_garbage =
+        static_cast<LanguageCode>('e') | (static_cast<LanguageCode>('n') << 8U) |
+        (static_cast<LanguageCode>('x') << 24U);
+    KB_EXPECT_EQ(unpack_language_code(trailing_garbage), std::string{});
+    // Space (0x20) or DEL (0x7F) or high bit byte must be rejected.
+    KB_EXPECT_EQ(unpack_language_code(static_cast<LanguageCode>(' ')), std::string{});
+    KB_EXPECT_EQ(unpack_language_code(static_cast<LanguageCode>(0x7FU)), std::string{});
+    KB_EXPECT_EQ(unpack_language_code(static_cast<LanguageCode>(0x80U)), std::string{});
+}
+
+KB_TEST(out_of_range_language_and_string_enums_fall_back_safely) {
+    const auto bad_lang = static_cast<Language>(250U);
+    const auto bad_str = static_cast<Str>(60000U);
+    KB_EXPECT_EQ(std::string(language_tag(bad_lang)), std::string("en"));
+    KB_EXPECT_EQ(std::string(tr(bad_lang, Str::PageOverview)),
+                 std::string(tr(Language::En, Str::PageOverview)));
+    KB_EXPECT_EQ(std::string(tr(Language::En, bad_str)), std::string{});
+}
+
+KB_TEST(strict_utf8_decoding_handles_valid_and_malformed_sequences) {
+    using kaibench::ui::next_utf8;
+    const std::string sample = "A\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x98\x80";
+    std::size_t pos = 0U;
+    KB_EXPECT_EQ(next_utf8(sample, pos), 0x41U);
+    KB_EXPECT_EQ(next_utf8(sample, pos), 0xE9U);
+    KB_EXPECT_EQ(next_utf8(sample, pos), 0x4E2DU);
+    KB_EXPECT_EQ(next_utf8(sample, pos), 0x1F600U);
+    KB_EXPECT_EQ(pos, sample.size());
+
+    // Overlong 2-byte NUL (C0 80), UTF-16 surrogate (ED A0 80), >U+10FFFF (F4 90 80 80), truncated 3-byte.
+    const std::string bad_overlong("\xC0\x80", 2U);
+    pos = 0U;
+    KB_EXPECT_EQ(next_utf8(bad_overlong, pos), 0xFFFDU);
+    KB_EXPECT_EQ(pos, 1U);
+
+    const std::string bad_surrogate("\xED\xA0\x80", 3U);
+    pos = 0U;
+    KB_EXPECT_EQ(next_utf8(bad_surrogate, pos), 0xFFFDU);
+    KB_EXPECT_EQ(pos, 1U);
+
+    const std::string bad_high("\xF4\x90\x80\x80", 4U);
+    pos = 0U;
+    KB_EXPECT_EQ(next_utf8(bad_high, pos), 0xFFFDU);
+    KB_EXPECT_EQ(pos, 1U);
+
+    const std::string bad_trunc("\xE4\xB8", 2U);
+    pos = 0U;
+    KB_EXPECT_EQ(next_utf8(bad_trunc, pos), 0xFFFDU);
+    KB_EXPECT_EQ(pos, 1U);
+}
+
+KB_TEST(combining_marks_stay_on_active_font_slot_when_covered) {
+    using kaibench::ui::is_combining_mark;
+    using kaibench::ui::select_font_slot;
+
+    KB_EXPECT_TRUE(is_combining_mark(0x0301U));  // Latin combining acute
+    KB_EXPECT_TRUE(is_combining_mark(0x0E34U));  // Thai sara i
+    KB_EXPECT_TRUE(is_combining_mark(0x0E48U));  // Thai mai ek
+    KB_EXPECT_FALSE(is_combining_mark('A'));
+    KB_EXPECT_FALSE(is_combining_mark(0x0E01U));
+
+    // Suppose both Standard and Thai cover Thai combining mark U+0E48, while the base glyph came from Thai.
+    const auto both_cover_mark = [](FontSlot slot, std::uint32_t cp) {
+        if (cp == 0x0E48U) return slot == FontSlot::Standard || slot == FontSlot::Thai;
+        return slot == FontSlot::Thai;
+    };
+    KB_EXPECT_EQ(select_font_slot(0x0E48U, Language::Th, both_cover_mark, FontSlot::Thai),
+                 std::optional{FontSlot::Thai});
+    // Without active_slot, Standard comes first in kDefault.
+    KB_EXPECT_EQ(select_font_slot(0x0E48U, Language::Th, both_cover_mark),
+                 std::optional{FontSlot::Standard});
+}
+
 }  // namespace
 
 int main() {

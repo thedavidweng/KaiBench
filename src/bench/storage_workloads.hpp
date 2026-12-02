@@ -84,8 +84,12 @@ struct StorageSuiteOptions {
 /// is reported as `CLEANUP_FAILED` and is not force-deleted.
 [[nodiscard]] StorageCleanupReport cleanup_stale_storage_runs(const std::string& tmp_root);
 
-/// Resolves `<report_dir>/tmp` ("sdmc:/config/KaiBench/tmp" on NS2).
+/// Resolves `<report_dir>/tmp` ("sdmc:/config/kaibench/tmp" on NS2).
 [[nodiscard]] std::string default_storage_temp_directory(const std::string& report_dir = {});
+
+/// Returns true iff `dir` is strictly inside `allowed_root` without path-traversal escapes.
+[[nodiscard]] bool is_allowed_storage_temp_dir_for_root(std::string_view dir,
+                                                        std::string_view allowed_root) noexcept;
 
 /// Canonical io_path identifier for storage comparability ("hos_fs_cached_possible" on NS2).
 [[nodiscard]] const char* default_storage_io_path() noexcept;

@@ -1725,7 +1725,7 @@ std::vector<InfoRow> build_system_info_rows(const platform::SystemProbeSnapshot&
     });
 
     rows.push_back(InfoRow{
-        "Program ID",
+        tr(Str::HostRowProgram),
         snap.program_id.ok() ? platform::format_hex64(*snap.program_id.value)
                              : probe_text(snap.program_id),
         !snap.program_id.ok(),
@@ -1739,7 +1739,7 @@ std::vector<InfoRow> build_system_info_rows(const platform::SystemProbeSnapshot&
         hos_str += " / " + *snap.firmware_version.value;
     }
     hos_str += snap.hos_is_kaihen ? " [kaiHEN]" : "";
-    rows.push_back(InfoRow{"HOS / Display", hos_str, snap.hos_version_raw == 0U, false});
+    rows.push_back(InfoRow{tr(Str::RowHosDisplay), hos_str, snap.hos_version_raw == 0U, false});
 
     std::string mode_str =
         snap.operation_mode.ok() ? platform::operation_mode_label(*snap.operation_mode.value)
@@ -2134,7 +2134,7 @@ std::vector<InfoRow> build_stress_result_rows(const platform::SystemProbeSnapsho
                         s_val += " (" + format_double_1(*sm.sustained_ratio * 100.0) + "%)";
                     }
                     if (!sm.thermal_sensor_monitored) {
-                        s_val += " [unmonitored]";
+                        s_val += std::string(" [") + tr(Str::ValUnmonitoredTag) + "]";
                     }
                     rows.push_back(InfoRow{tr(Str::RowSustainedRatio),
                                            s_val,

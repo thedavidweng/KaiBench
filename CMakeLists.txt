@@ -165,7 +165,7 @@ if(NINTENDO_SWITCH2)
     )
 
     nx_create_nro(KaiBench
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nro"
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/kaibench.nro"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.jpg"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/KaiBench.nacp"
     )

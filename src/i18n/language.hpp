@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace kaibench::i18n {
@@ -44,6 +45,10 @@ constexpr LanguageCode pack_language_code(std::string_view tag) noexcept {
     }
     return packed;
 }
+
+/// Unpacks a packed little-endian ASCII BCP 47 tag; returns empty for 0, invalid bytes, or
+/// non-NUL bytes after a NUL terminator.
+[[nodiscard]] std::string unpack_language_code(LanguageCode code);
 
 /// Maps a console language code to a UI language; unknown codes select English.
 [[nodiscard]] Language language_from_code(LanguageCode code) noexcept;

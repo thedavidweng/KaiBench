@@ -426,6 +426,127 @@ KB_TEST(diagnostic_file_overwrite_replaces_existing_file_with_zero_leftover_tmp)
     std::filesystem::remove_all(dir);
 }
 
+KB_TEST(report_store_path_confinement_enforces_authoritative_data_root) {
+    KB_EXPECT_EQ(kNs2DataRoot, std::string_view("sdmc:/config/kaibench"));
+    KB_EXPECT_EQ(kNs2LegacyDataRoot, std::string_view("sdmc:/config/KaiBench"));
+
+    KB_EXPECT_TRUE(is_path_within_directory("sdmc:/config/kaibench/tmp", kNs2DataRoot));
+    KB_EXPECT_TRUE(is_path_within_directory("sdmc:/config/kaibench/tmp/run-1", kNs2DataRoot));
+    KB_EXPECT_TRUE(is_path_within_directory("sdmc:/config/kaibench/tmp/run-1/", "sdmc:/config/kaibench/"));
+
+    KB_EXPECT_FALSE(is_path_within_directory("", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench/", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench/.", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench_other/tmp", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/KaiBench/tmp", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench/tmp/../..", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench/tmp/../../switch", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_path_within_directory("sdmc:/config/kaibench\\tmp", kNs2DataRoot));
+}
+
+KB_TEST(report_store_reads_legacy_directory_conservatively_without_duplicates_or_migration) {
+    const auto base = std::filesystem::temp_directory_path() / "kaibench_legacy_layout_test";
+    std::filesystem::remove_all(base);
+
+    // 1. Equivalent directory (same path, and case-alias on case-insensitive FS): zero duplicates, zero migration.
+    const auto primary = base / "kaibench";
+    std::filesystem::create_directories(primary);
+    const auto r_primary = make_history_report("kb-20261129-100000-0001",
+                                               "2026-11-29T10:00:00Z",
+                                               1795946400ULL,
+                                               RunProfile::Standard,
+                                               RunStatus::Completed,
+                                               LaunchContextKind::Ns2Native,
+                                               OperationMode::Docked);
+    KB_EXPECT_TRUE(write_report_atomic(primary.string(), r_primary).ok);
+
+    const auto same_dir_loaded = list_saved_reports(primary.string(), primary.string());
+    KB_EXPECT_EQ(same_dir_loaded.entries.size(), 1U);
+    KB_EXPECT_EQ(same_dir_loaded.errors.size(), 0U);
+
+    // On case-insensitive filesystems (like FAT32/exFAT/APFS), uppercase spelling resolves to the same directory.
+    const auto uppercase_alias = base / "KaiBench";
+    std::error_code eq_ec;
+    if (std::filesystem::exists(uppercase_alias, eq_ec) &&
+        std::filesystem::equivalent(primary, uppercase_alias, eq_ec) && !eq_ec) {
+        const auto alias_loaded = list_saved_reports(primary.string(), uppercase_alias.string());
+        KB_EXPECT_EQ(alias_loaded.entries.size(), 1U);
+        KB_EXPECT_EQ(alias_loaded.errors.size(), 0U);
+        KB_EXPECT_EQ(alias_loaded.skipped_files.size(), 0U);
+    }
+
+    // 2. Genuinely distinct legacy directory (models case-sensitive host or separate legacy folder):
+    //    readable when primary is absent, merged read-only when both exist, primary wins on same run_id,
+    //    and neither write nor clear mutates legacy files.
+    const auto distinct_primary = base / "primary_root";
+    const auto distinct_legacy = base / "legacy_root";
+    std::filesystem::create_directories(distinct_legacy);
+
+    const auto r_legacy_only = make_history_report("kb-20261128-090000-0001",
+                                                   "2026-11-28T09:00:00Z",
+                                                   1795856400ULL,
+                                                   RunProfile::Standard,
+                                                   RunStatus::Completed,
+                                                   LaunchContextKind::Ns2Native,
+                                                   OperationMode::Docked);
+    const auto r_shared_legacy = make_history_report("kb-20261129-110000-0002",
+                                                     "2026-11-29T11:00:00Z",
+                                                     1795950000ULL,
+                                                     RunProfile::Quick,
+                                                     RunStatus::Partial,
+                                                     LaunchContextKind::Ns2Native,
+                                                     OperationMode::Handheld);
+    const auto wr_leg1 = write_report_atomic(distinct_legacy.string(), r_legacy_only);
+    const auto wr_leg2 = write_report_atomic(distinct_legacy.string(), r_shared_legacy);
+    KB_EXPECT_TRUE(wr_leg1.ok);
+    KB_EXPECT_TRUE(wr_leg2.ok);
+
+    // Primary does not exist yet -> legacy reports are still readable.
+    const auto legacy_only_loaded =
+        list_saved_reports(distinct_primary.string(), distinct_legacy.string());
+    KB_EXPECT_EQ(legacy_only_loaded.entries.size(), 2U);
+    KB_EXPECT_EQ(legacy_only_loaded.entries[0].report.run_id, "kb-20261129-110000-0002");
+    KB_EXPECT_EQ(legacy_only_loaded.entries[1].report.run_id, "kb-20261128-090000-0001");
+    KB_EXPECT_FALSE(std::filesystem::exists(distinct_primary));
+
+    // Write a primary report with the same run_id (different status) + a brand new primary report.
+    auto r_shared_primary = r_shared_legacy;
+    r_shared_primary.status = RunStatus::Completed;
+    const auto r_primary_new = make_history_report("kb-20261129-120000-0003",
+                                                   "2026-11-29T12:00:00Z",
+                                                   1795953600ULL,
+                                                   RunProfile::Standard,
+                                                   RunStatus::Completed,
+                                                   LaunchContextKind::Ns2Native,
+                                                   OperationMode::Docked);
+    KB_EXPECT_TRUE(write_report_atomic(distinct_primary.string(), r_shared_primary).ok);
+    KB_EXPECT_TRUE(write_report_atomic(distinct_primary.string(), r_primary_new).ok);
+
+    const auto merged = list_saved_reports(distinct_primary.string(), distinct_legacy.string());
+    KB_EXPECT_EQ(merged.entries.size(), 3U);
+    KB_EXPECT_EQ(merged.entries[0].report.run_id, "kb-20261129-120000-0003");
+    KB_EXPECT_EQ(merged.entries[1].report.run_id, "kb-20261129-110000-0002");
+    KB_EXPECT_EQ(merged.entries[1].report.status, RunStatus::Completed);  // primary preserved
+    KB_EXPECT_EQ(merged.entries[2].report.run_id, "kb-20261128-090000-0001");
+    KB_EXPECT_EQ(merged.errors.size(), 0U);
+
+    // Clearing primary removes only primary reports; legacy files remain untouched on disk.
+    const auto cleared = clear_app_owned_reports(distinct_primary.string());
+    KB_EXPECT_TRUE(cleared.ok);
+    KB_EXPECT_EQ(cleared.removed_count, 2U);
+    KB_EXPECT_TRUE(std::filesystem::exists(wr_leg1.final_path));
+    KB_EXPECT_TRUE(std::filesystem::exists(wr_leg2.final_path));
+
+    // Legacy file content was never overwritten.
+    BenchmarkReport legacy_reloaded{};
+    std::string err;
+    KB_EXPECT_TRUE(read_report_file(wr_leg2.final_path, legacy_reloaded, err));
+    KB_EXPECT_EQ(legacy_reloaded.status, RunStatus::Partial);
+
+    std::filesystem::remove_all(base);
+}
+
 }  // namespace
 
 int main() {

@@ -82,7 +82,7 @@
       "license": "OFL-1.1",
       "phase": "P0",
       "status": "active_bundled_asset",
-      "reuse_decision": "Embed assets/fonts/NotoSans-Latin-Subset.ttf in host builds and tests only, where no Horizon shared fonts exist. It is not linked into KaiBench.nro."
+      "reuse_decision": "Embed assets/fonts/NotoSans-Latin-Subset.ttf in host builds and tests only, where no Horizon shared fonts exist. It is not linked into kaibench.nro."
     },
     {
       "name": "noto-sans-thai-subset",
@@ -94,7 +94,7 @@
       "license": "OFL-1.1",
       "phase": "P0",
       "status": "active_bundled_asset",
-      "reuse_decision": "Embed assets/fonts/NotoSansThai-Subset.ttf in host builds and KaiBench.nro for Thai text; the Horizon shared fonts are not known to cover Thai."
+      "reuse_decision": "Embed assets/fonts/NotoSansThai-Subset.ttf in host builds and kaibench.nro for Thai text; the Horizon shared fonts are not known to cover Thai."
     },
     {
       "name": "horizon-shared-fonts",
@@ -182,7 +182,7 @@
       "license": "ISC",
       "phase": "P0",
       "status": "reference_only",
-      "reuse_decision": "Defines sdmc:/switch/KaiBench/KaiBench.nro installation layout."
+      "reuse_decision": "Defines sdmc:/switch/kaibench/kaibench.nro installation layout."
     },
     {
       "name": "nx-hbloader",
@@ -265,7 +265,7 @@
       "copyright": "Copyright (c) 2026 OverkillLabs3",
       "phase": "P1",
       "status": "reference_selective",
-      "reuse_decision": "Adapted SD sequential/random 4K/small-file matrix and write-sweep block steps in KB-014 with statvfs+512MiB reserve preflight, RAII temp cleanup under sdmc:/config/KaiBench/tmp/, and read-back digest validation."
+      "reuse_decision": "Adapted SD sequential/random 4K/small-file matrix and write-sweep block steps in KB-014 with statvfs+512MiB reserve preflight, RAII temp cleanup under sdmc:/config/kaibench/tmp/, and read-back digest validation."
     },
     {
       "name": "chromium-nx",
