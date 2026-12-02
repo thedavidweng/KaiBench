@@ -5,12 +5,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kaibench::report {
 
-/// Default directory for persistent reports ("sdmc:/config/KaiBench" on NS2, "./kaibench-reports" on host).
+/// Authoritative Switch 2 runtime data root and legacy uppercase spelling.
+inline constexpr std::string_view kNs2DataRoot = "sdmc:/config/kaibench";
+inline constexpr std::string_view kNs2LegacyDataRoot = "sdmc:/config/KaiBench";
+
+/// Default directory for persistent reports ("sdmc:/config/kaibench" on NS2, "./kaibench-reports" on host).
 [[nodiscard]] std::string default_report_directory();
+
+/// Legacy uppercase data root ("sdmc:/config/KaiBench" on NS2, empty on host) used read-only when distinct.
+[[nodiscard]] std::string default_legacy_report_directory();
+
+/// Returns true iff `path` is strictly inside `root` with no `..` traversal, NUL, or backslash escapes.
+[[nodiscard]] bool is_path_within_directory(std::string_view path, std::string_view root) noexcept;
 
 struct WriteReportResult {
     bool ok{false};
@@ -54,8 +65,12 @@ struct ClearHistoryResult {
                                     std::string& error_out);
 
 /// Lists valid KaiBench JSON v1 reports in `directory` sorted deterministically (newest first).
+/// When `legacy_directory` is non-empty and refers to a genuinely distinct directory (not equivalent
+/// on a case-insensitive filesystem), legacy reports are merged read-only without moving, duplicating,
+/// or overwriting entries from `directory`.
 /// Non-KaiBench JSON files, `.tmp` leftovers, and subdirectories are safely ignored.
-[[nodiscard]] HistoryLoadResult list_saved_reports(const std::string& directory);
+[[nodiscard]] HistoryLoadResult list_saved_reports(const std::string& directory,
+                                                   const std::string& legacy_directory = {});
 
 /// Explicitly deletes ONLY app-owned KaiBench JSON v1 report files in `directory`.
 /// Preserves non-KaiBench JSON files, unrelated user files, and subdirectories.

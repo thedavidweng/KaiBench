@@ -131,11 +131,26 @@ bool read_all_fd(int fd, std::uint8_t* data, std::size_t len, int& err_out) noex
 bool is_allowed_storage_temp_dir(const std::string& dir) noexcept {
     if (dir.empty()) return false;
 #if defined(KAIBENCH_TARGET_NS2)
-    constexpr std::string_view kAllowedPrefix = "sdmc:/config/KaiBench/";
-    return std::string_view(dir).substr(0, kAllowedPrefix.size()) == kAllowedPrefix;
+    return is_allowed_storage_temp_dir_for_root(dir, report::kNs2DataRoot);
 #else
+    for (const char ch : dir) {
+        if (ch == '\0' || ch == '\\') return false;
+    }
+    std::string_view view(dir);
+    std::size_t pos = 0U;
+    while (pos < view.size()) {
+        std::size_t next = view.find('/', pos);
+        if (next == std::string_view::npos) next = view.size();
+        if (view.substr(pos, next - pos) == "..") return false;
+        pos = next + 1U;
+    }
     return true;
 #endif
+}
+
+std::string storage_temp_scope_error() {
+    return "Storage temporary directory outside allowed " + report::default_report_directory() +
+           "/ scope";
 }
 
 std::string small_file_path(const std::string& dir, std::uint32_t index) {
@@ -391,7 +406,7 @@ CpuWorkloadOps make_seq_write_op(RunProfile profile,
     op.prepare = [temp_dir, dataset_bytes, block_bytes, do_fsync, do_presize, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
-            err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
+            err_out = storage_temp_scope_error();
             return nullptr;
         }
         std::error_code ec;
@@ -560,7 +575,7 @@ CpuWorkloadOps make_seq_read_op(RunProfile profile,
     op.prepare = [temp_dir, dataset_bytes, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
-            err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
+            err_out = storage_temp_scope_error();
             return nullptr;
         }
         std::error_code ec;
@@ -695,7 +710,7 @@ CpuWorkloadOps make_rand_4k_op(RunProfile profile,
     op.prepare = [temp_dir, dataset_bytes, op_count, is_write, now_fn, owner = opts,
                   corrupt = opts.inject_readback_corruption](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
-            err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
+            err_out = storage_temp_scope_error();
             return nullptr;
         }
         if (dataset_bytes < kRandBlockBytes) {
@@ -890,7 +905,7 @@ CpuWorkloadOps make_small_files_op(RunProfile profile,
 
     op.prepare = [temp_dir, file_count, now_fn, owner = opts](std::string& err_out) -> std::unique_ptr<PreparedWorkload> {
         if (!is_allowed_storage_temp_dir(temp_dir)) {
-            err_out = "Storage temporary directory outside allowed sdmc:/config/KaiBench/ scope";
+            err_out = storage_temp_scope_error();
             return nullptr;
         }
         std::error_code ec;
@@ -1359,6 +1374,11 @@ std::string default_storage_temp_directory(const std::string& report_dir) {
         base.pop_back();
     }
     return base + "/tmp";
+}
+
+bool is_allowed_storage_temp_dir_for_root(std::string_view dir,
+                                          std::string_view allowed_root) noexcept {
+    return report::is_path_within_directory(dir, allowed_root);
 }
 
 const char* default_storage_io_path() noexcept {

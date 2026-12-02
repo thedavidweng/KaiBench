@@ -414,6 +414,12 @@ def verify_provenance() -> None:
 
     if status.get("schema_version") != "1.0":
         raise ValueError("provenance/release-status.json schema_version must be '1.0'")
+    if status.get("release_artifact") != "sdmc:/switch/kaibench/kaibench.nro":
+        raise ValueError("provenance/release-status.json release_artifact must be sdmc:/switch/kaibench/kaibench.nro")
+    if status.get("writable_data_dir") != "sdmc:/config/kaibench/":
+        raise ValueError("provenance/release-status.json writable_data_dir must be sdmc:/config/kaibench/")
+    if status.get("host_cross_build", {}).get("nro_path") != "build-ns2/kaibench.nro":
+        raise ValueError("provenance/release-status.json host_cross_build.nro_path must be build-ns2/kaibench.nro")
     if status.get("hardware_verified") is not False and status.get("overall_status") == "pending_console_access":
         raise ValueError("Inconsistent release-status.json: pending_console_access cannot set hardware_verified=true")
 

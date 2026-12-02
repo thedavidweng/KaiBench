@@ -588,6 +588,26 @@ KB_TEST(storage_default_io_path_is_labeled_cached_possible) {
 #endif
 }
 
+KB_TEST(storage_temp_confinement_derives_from_authoritative_data_root) {
+    KB_EXPECT_EQ(default_storage_temp_directory(), default_report_directory() + "/tmp");
+    KB_EXPECT_EQ(default_storage_temp_directory(std::string(kNs2DataRoot)),
+                 std::string("sdmc:/config/kaibench/tmp"));
+    KB_EXPECT_EQ(default_storage_temp_directory("sdmc:/config/kaibench/"),
+                 std::string("sdmc:/config/kaibench/tmp"));
+
+    KB_EXPECT_TRUE(is_allowed_storage_temp_dir_for_root("sdmc:/config/kaibench/tmp", kNs2DataRoot));
+    KB_EXPECT_TRUE(
+        is_allowed_storage_temp_dir_for_root("sdmc:/config/kaibench/tmp/run-abc", kNs2DataRoot));
+
+    KB_EXPECT_FALSE(is_allowed_storage_temp_dir_for_root("sdmc:/config/kaibench", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_allowed_storage_temp_dir_for_root("sdmc:/config/KaiBench/tmp", kNs2DataRoot));
+    KB_EXPECT_FALSE(is_allowed_storage_temp_dir_for_root("sdmc:/config/kaibench2/tmp", kNs2DataRoot));
+    KB_EXPECT_FALSE(
+        is_allowed_storage_temp_dir_for_root("sdmc:/config/kaibench/tmp/../../switch/kaibench",
+                                             kNs2DataRoot));
+    KB_EXPECT_FALSE(is_allowed_storage_temp_dir_for_root("sdmc:/switch/kaibench", kNs2DataRoot));
+}
+
 }  // namespace
 
 int main() {

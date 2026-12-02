@@ -85,7 +85,7 @@ jobs:
             docker build -f scripts/ns2.Dockerfile --tag kaibench-ns2:ci scripts
           fi
 
-      - name: Verify shaders, cross-build and package KaiBench.nro
+      - name: Verify shaders, cross-build and package kaibench.nro
         run: |
           set -o pipefail
           docker run --rm --network none --user "$(id -u):$(id -g)" \
@@ -107,6 +107,6 @@ jobs:
           if-no-files-found: error
           path: |
             build-ns2.log
-            build-ns2/KaiBench.nro
+            build-ns2/kaibench.nro
             dist/KaiBench-*.tar.gz
             dist/KaiBench-*.tar.gz.sha256

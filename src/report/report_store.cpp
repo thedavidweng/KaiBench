@@ -433,10 +433,61 @@ bool write_diagnostic_file_overwrite(const std::string& path, std::string_view c
 
 std::string default_report_directory() {
 #if defined(KAIBENCH_TARGET_NS2)
-    return "sdmc:/config/KaiBench";
+    return std::string(kNs2DataRoot);
 #else
     return "./kaibench-reports";
 #endif
+}
+
+std::string default_legacy_report_directory() {
+#if defined(KAIBENCH_TARGET_NS2)
+    return std::string(kNs2LegacyDataRoot);
+#else
+    return {};
+#endif
+}
+
+bool is_path_within_directory(std::string_view path, std::string_view root) noexcept {
+    while (root.size() > 1U && root.back() == '/') {
+        root.remove_suffix(1U);
+    }
+    if (root.empty() || path.empty()) {
+        return false;
+    }
+    for (const char ch : path) {
+        if (ch == '\0' || ch == '\\') {
+            return false;
+        }
+    }
+    if (path.size() <= root.size() + 1U || path.substr(0, root.size()) != root ||
+        path[root.size()] != '/') {
+        return false;
+    }
+
+    const std::string_view tail = path.substr(root.size() + 1U);
+    bool saw_real_segment = false;
+    std::size_t pos = 0U;
+    while (pos < tail.size()) {
+        while (pos < tail.size() && tail[pos] == '/') {
+            ++pos;
+        }
+        if (pos >= tail.size()) {
+            break;
+        }
+        std::size_t next = tail.find('/', pos);
+        if (next == std::string_view::npos) {
+            next = tail.size();
+        }
+        const std::string_view seg = tail.substr(pos, next - pos);
+        if (seg == "..") {
+            return false;
+        }
+        if (seg != ".") {
+            saw_real_segment = true;
+        }
+        pos = next;
+    }
+    return saw_real_segment;
 }
 
 WriteReportResult write_report_atomic(const std::string& directory,
@@ -457,107 +508,173 @@ bool read_report_file(const std::string& path,
     return deserialize_report_json_v1(oss.str(), out, error_out);
 }
 
-HistoryLoadResult list_saved_reports(const std::string& directory) {
+HistoryLoadResult list_saved_reports(const std::string& directory,
+                                     const std::string& legacy_directory) {
     HistoryLoadResult out{};
-    if (directory.empty()) {
+    if (directory.empty() && legacy_directory.empty()) {
         return out;
     }
-
-    std::error_code ec;
-    if (!std::filesystem::exists(directory, ec)) {
-        if (ec) {
-            out.errors.push_back(bench::StructuredError{
-                "storage", std::to_string(ec.value()), ec.message(), directory});
-        }
-        return out;
-    }
-    if (!std::filesystem::is_directory(directory, ec)) {
-        out.errors.push_back(bench::StructuredError{
-            "storage", "NOT_A_DIRECTORY", "Report path is not a directory", directory});
-        return out;
-    }
-
-    std::vector<std::filesystem::path> json_files;
-    const std::filesystem::directory_iterator end;
-    for (std::filesystem::directory_iterator it(directory, ec); !ec && it != end; it.increment(ec)) {
-        const auto& dir_ent = *it;
-        std::error_code file_ec;
-        if (!dir_ent.is_regular_file(file_ec)) {
-            continue;
-        }
-        const std::filesystem::path p = dir_ent.path();
-        if (p.extension() == ".json") {
-            json_files.push_back(p);
-        }
-    }
-
-    if (ec) {
-        out.errors.push_back(bench::StructuredError{"storage", std::to_string(ec.value()), ec.message(), directory});
-    }
-
-    std::sort(json_files.begin(), json_files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
-        return a.filename().string() < b.filename().string();
-    });
 
     std::map<std::string, std::size_t> seen_run_ids;
-    for (const auto& p : json_files) {
-        bench::BenchmarkReport rep{};
-        std::string parse_err;
-        if (!read_report_file(p.string(), rep, parse_err) || !is_valid_kaibench_report(rep)) {
-            out.skipped_files.push_back(p.filename().string());
-            continue;
-        }
+    std::map<std::string, bool> primary_run_ids;
 
-        const std::string canonical_name = encode_report_id(rep.run_id) + ".json";
-        const auto existing = seen_run_ids.find(rep.run_id);
-        if (existing != seen_run_ids.end()) {
-            // Prefer the canonical `<encoded_run_id>.json` filename if encountered second.
-            if (p.filename().string() == canonical_name &&
-                out.entries[existing->second].file_name != canonical_name) {
-                out.skipped_files.push_back(out.entries[existing->second].file_name);
+    auto scan_dir = [&](const std::string& dir, bool is_legacy) {
+        if (dir.empty()) {
+            return;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec)) {
+            if (ec && !is_legacy) {
                 out.errors.push_back(bench::StructuredError{
-                    "storage",
-                    "DUPLICATE_RUN_ID",
-                    "Duplicate run_id ignored in favor of canonical report file",
-                    out.entries[existing->second].file_path});
-                SavedReportEntry entry{};
-                entry.file_path = p.string();
-                entry.file_name = p.filename().string();
-                entry.report = std::move(rep);
-                populate_sort_metadata(entry);
-                out.entries[existing->second] = std::move(entry);
-            } else {
-                out.skipped_files.push_back(p.filename().string());
-                out.errors.push_back(bench::StructuredError{
-                    "storage",
-                    "DUPLICATE_RUN_ID",
-                    "Duplicate run_id ignored; existing report preserved",
-                    p.string()});
+                    "storage", std::to_string(ec.value()), ec.message(), dir});
             }
-            continue;
+            return;
+        }
+        if (!std::filesystem::is_directory(dir, ec)) {
+            if (!is_legacy) {
+                out.errors.push_back(bench::StructuredError{
+                    "storage", "NOT_A_DIRECTORY", "Report path is not a directory", dir});
+            }
+            return;
         }
 
-        SavedReportEntry entry{};
-        entry.file_path = p.string();
-        entry.file_name = p.filename().string();
-        entry.report = std::move(rep);
-        populate_sort_metadata(entry);
-        seen_run_ids.emplace(entry.report.run_id, out.entries.size());
-        out.entries.push_back(std::move(entry));
+        std::vector<std::filesystem::path> json_files;
+        const std::filesystem::directory_iterator end;
+        for (std::filesystem::directory_iterator it(dir, ec); !ec && it != end; it.increment(ec)) {
+            const auto& dir_ent = *it;
+            std::error_code file_ec;
+            if (!dir_ent.is_regular_file(file_ec)) {
+                continue;
+            }
+            const std::filesystem::path p = dir_ent.path();
+            if (p.extension() == ".json") {
+                json_files.push_back(p);
+            }
+        }
+
+        if (ec) {
+            out.errors.push_back(
+                bench::StructuredError{"storage", std::to_string(ec.value()), ec.message(), dir});
+        }
+
+        std::sort(json_files.begin(),
+                  json_files.end(),
+                  [](const std::filesystem::path& a, const std::filesystem::path& b) {
+                      return a.filename().string() < b.filename().string();
+                  });
+
+        for (const auto& p : json_files) {
+            bench::BenchmarkReport rep{};
+            std::string parse_err;
+            if (!read_report_file(p.string(), rep, parse_err) || !is_valid_kaibench_report(rep)) {
+                out.skipped_files.push_back(p.filename().string());
+                continue;
+            }
+
+            const std::string canonical_name = encode_report_id(rep.run_id) + ".json";
+            const auto existing = seen_run_ids.find(rep.run_id);
+            if (existing != seen_run_ids.end()) {
+                // Keep primary-directory reports ahead of legacy copies; never overwrite or delete.
+                if (is_legacy && primary_run_ids.count(rep.run_id) != 0U) {
+                    out.skipped_files.push_back(p.filename().string());
+                    continue;
+                }
+                // Prefer the canonical `<encoded_run_id>.json` filename within the same root.
+                if (p.filename().string() == canonical_name &&
+                    out.entries[existing->second].file_name != canonical_name) {
+                    out.skipped_files.push_back(out.entries[existing->second].file_name);
+                    out.errors.push_back(bench::StructuredError{
+                        "storage",
+                        "DUPLICATE_RUN_ID",
+                        "Duplicate run_id ignored in favor of canonical report file",
+                        out.entries[existing->second].file_path});
+                    SavedReportEntry entry{};
+                    entry.file_path = p.string();
+                    entry.file_name = p.filename().string();
+                    entry.report = std::move(rep);
+                    populate_sort_metadata(entry);
+                    out.entries[existing->second] = std::move(entry);
+                } else {
+                    out.skipped_files.push_back(p.filename().string());
+                    out.errors.push_back(bench::StructuredError{
+                        "storage",
+                        "DUPLICATE_RUN_ID",
+                        "Duplicate run_id ignored; existing report preserved",
+                        p.string()});
+                }
+                continue;
+            }
+
+            SavedReportEntry entry{};
+            entry.file_path = p.string();
+            entry.file_name = p.filename().string();
+            entry.report = std::move(rep);
+            populate_sort_metadata(entry);
+            seen_run_ids.emplace(entry.report.run_id, out.entries.size());
+            if (!is_legacy) {
+                primary_run_ids.emplace(entry.report.run_id, true);
+            }
+            out.entries.push_back(std::move(entry));
+        }
+    };
+
+    scan_dir(directory, /*is_legacy=*/false);
+
+    if (!legacy_directory.empty() && legacy_directory != directory) {
+        std::error_code legacy_ec;
+        if (std::filesystem::exists(legacy_directory, legacy_ec) && !legacy_ec &&
+            std::filesystem::is_directory(legacy_directory, legacy_ec) && !legacy_ec) {
+            auto ascii_iequals = [](std::string_view a, std::string_view b) noexcept {
+                if (a.size() != b.size()) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    const auto ca = static_cast<unsigned char>(a[i]);
+                    const auto cb = static_cast<unsigned char>(b[i]);
+                    if (std::tolower(ca) != std::tolower(cb)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            bool same_directory = false;
+            std::error_code dir_ec;
+            if (!directory.empty() && std::filesystem::exists(directory, dir_ec) && !dir_ec) {
+                // Switch SD cards (sdmc:/) use case-insensitive FAT32/exFAT where libounce fs_dev
+                // stat() may not provide POSIX inode identity for std::filesystem::equivalent().
+                if (directory.rfind("sdmc:/", 0) == 0 &&
+                    legacy_directory.rfind("sdmc:/", 0) == 0 &&
+                    ascii_iequals(directory, legacy_directory)) {
+                    same_directory = true;
+                } else {
+                    std::error_code eq_ec;
+                    same_directory =
+                        std::filesystem::equivalent(directory, legacy_directory, eq_ec);
+                    if (eq_ec) {
+                        same_directory = false;
+                    }
+                }
+            }
+            if (!same_directory) {
+                scan_dir(legacy_directory, /*is_legacy=*/true);
+            }
+        }
     }
 
-    std::sort(out.entries.begin(), out.entries.end(), [](const SavedReportEntry& a, const SavedReportEntry& b) {
-        if (a.sort_epoch_s != b.sort_epoch_s) {
-            return a.sort_epoch_s > b.sort_epoch_s;
-        }
-        if (a.display_datetime != b.display_datetime) {
-            return a.display_datetime > b.display_datetime;
-        }
-        if (a.report.run_id != b.report.run_id) {
-            return a.report.run_id > b.report.run_id;
-        }
-        return a.file_name < b.file_name;
-    });
+    std::sort(out.entries.begin(),
+              out.entries.end(),
+              [](const SavedReportEntry& a, const SavedReportEntry& b) {
+                  if (a.sort_epoch_s != b.sort_epoch_s) {
+                      return a.sort_epoch_s > b.sort_epoch_s;
+                  }
+                  if (a.display_datetime != b.display_datetime) {
+                      return a.display_datetime > b.display_datetime;
+                  }
+                  if (a.report.run_id != b.report.run_id) {
+                      return a.report.run_id > b.report.run_id;
+                  }
+                  return a.file_name < b.file_name;
+              });
 
     return out;
 }

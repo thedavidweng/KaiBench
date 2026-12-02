@@ -18,7 +18,7 @@ verify_archive() {
     local listing
     listing="$(tar -tzf "${archive}")"
     for required in \
-        "sdmc/switch/KaiBench/KaiBench.nro" \
+        "sdmc/switch/kaibench/kaibench.nro" \
         "LICENSE" \
         "README.md" \
         "THIRD_PARTY_LICENSES.md" \
@@ -46,19 +46,31 @@ verify_archive() {
 import hashlib
 import json
 import pathlib
+import struct
 import sys
 
 root = pathlib.Path(sys.argv[1])
 archive = pathlib.Path(sys.argv[2])
 
-nro = root / "sdmc" / "switch" / "KaiBench" / "KaiBench.nro"
+nro = root / "sdmc" / "switch" / "kaibench" / "kaibench.nro"
 nro_bytes = nro.read_bytes()
-if len(nro_bytes) < 0x18 or nro_bytes[0x10:0x14] != b"NRO0":
+if len(nro_bytes) < 0x1C or nro_bytes[0x10:0x14] != b"NRO0":
     raise SystemExit(f"Invalid NRO magic in {nro}: expected NRO0 at offset 0x10")
+nro_size = struct.unpack_from("<I", nro_bytes, 0x18)[0]
+if nro_size + 0x28 > len(nro_bytes) or nro_bytes[nro_size:nro_size + 4] != b"ASET":
+    raise SystemExit(f"Missing ASET section in {nro} at offset {nro_size:#x}")
+icon_off, icon_size, nacp_off, nacp_size = struct.unpack_from("<QQQQ", nro_bytes, nro_size + 8)
+if icon_size == 0 or nacp_size < 0x3070:
+    raise SystemExit(f"Invalid ASET icon/NACP sizes in {nro}: icon={icon_size}, nacp={nacp_size}")
+nacp_base = nro_size + nacp_off
+nacp_name = nro_bytes[nacp_base:nacp_base + 0x200].split(b"\x00", 1)[0].decode("utf-8")
+nacp_author = nro_bytes[nacp_base + 0x200:nacp_base + 0x300].split(b"\x00", 1)[0].decode("utf-8")
+if nacp_name != "KaiBench" or nacp_author != "thedavidweng":
+    raise SystemExit(f"Unexpected NACP metadata: name={nacp_name!r}, author={nacp_author!r}")
 
 sums_path = root / "SHA256SUMS"
 required_payloads = {
-    "sdmc/switch/KaiBench/KaiBench.nro", "LICENSE", "README.md", "THIRD_PARTY_LICENSES.md",
+    "sdmc/switch/kaibench/kaibench.nro", "LICENSE", "README.md", "THIRD_PARTY_LICENSES.md",
     "provenance/dependencies.json", "provenance/release-status.json",
 }
 license_notices = {
@@ -89,6 +101,10 @@ json.loads((root / "provenance" / "dependencies.json").read_text(encoding="utf-8
 rel_status = json.loads((root / "provenance" / "release-status.json").read_text(encoding="utf-8"))
 if "hardware_verified" not in rel_status:
     raise SystemExit("provenance/release-status.json missing hardware_verified field")
+if rel_status.get("release_artifact") != "sdmc:/switch/kaibench/kaibench.nro":
+    raise SystemExit(f"Unexpected release_artifact: {rel_status.get('release_artifact')!r}")
+if rel_status.get("writable_data_dir") != "sdmc:/config/kaibench/":
+    raise SystemExit(f"Unexpected writable_data_dir: {rel_status.get('writable_data_dir')!r}")
 
 build = rel_status.get("host_cross_build", {})
 if build.get("nro_bytes") != len(nro_bytes) or build.get("nro_sha256") != hashlib.sha256(nro_bytes).hexdigest():
@@ -109,7 +125,7 @@ if [[ "${1:-}" == "--verify" ]]; then
     exit 0
 fi
 
-NRO_PATH="${BUILD_DIR}/KaiBench.nro"
+NRO_PATH="${BUILD_DIR}/kaibench.nro"
 if [[ ! -f "${NRO_PATH}" ]]; then
     echo "Error: ${NRO_PATH} not found. Run ./scripts/build-nro.sh first." >&2
     exit 1
@@ -122,8 +138,8 @@ ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
-mkdir -p "${STAGE_DIR}/sdmc/switch/KaiBench" "${STAGE_DIR}/provenance/licenses"
-cp "${NRO_PATH}" "${STAGE_DIR}/sdmc/switch/KaiBench/KaiBench.nro"
+mkdir -p "${STAGE_DIR}/sdmc/switch/kaibench" "${STAGE_DIR}/provenance/licenses"
+cp "${NRO_PATH}" "${STAGE_DIR}/sdmc/switch/kaibench/kaibench.nro"
 cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/LICENSE"
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.md"
 cp "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${STAGE_DIR}/THIRD_PARTY_LICENSES.md"
@@ -140,7 +156,7 @@ import pathlib
 
 path = pathlib.Path("provenance/release-status.json")
 status = json.loads(path.read_text(encoding="utf-8"))
-nro = pathlib.Path("sdmc/switch/KaiBench/KaiBench.nro").read_bytes()
+nro = pathlib.Path("sdmc/switch/kaibench/kaibench.nro").read_bytes()
 status["host_cross_build"].update(nro_bytes=len(nro), nro_sha256=hashlib.sha256(nro).hexdigest())
 path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
 PY
@@ -150,7 +166,7 @@ import hashlib
 import pathlib
 
 files = [
-    "sdmc/switch/KaiBench/KaiBench.nro",
+    "sdmc/switch/kaibench/kaibench.nro",
     "LICENSE",
     "README.md",
     "THIRD_PARTY_LICENSES.md",
@@ -169,7 +185,7 @@ for rel in files:
     print(f"{digest}  {rel}")
 PY
     tar -czf "${ARCHIVE_PATH}" \
-        sdmc/switch/KaiBench/KaiBench.nro \
+        sdmc/switch/kaibench/kaibench.nro \
         LICENSE \
         README.md \
         THIRD_PARTY_LICENSES.md \

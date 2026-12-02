@@ -2,7 +2,7 @@
 
 Formal machine-readable schema: [`report-v1.schema.json`](report-v1.schema.json) (JSON Schema Draft 2020-12).
 
-KaiBench persists one immutable JSON document per benchmark run atomically (`<run_id>.json.tmp` → `<run_id>.json`) under `sdmc:/config/KaiBench/` (or `./kaibench-reports/` on host) via `open(..., O_WRONLY | O_CREAT | O_EXCL)` + full write loop + `fsync()` + `close()` + non-overwriting rename (`fsFsRenameFile` on Switch 2 `libounce` `fs_dev`, `renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on Linux).
+KaiBench persists one immutable JSON document per benchmark run atomically (`<run_id>.json.tmp` → `<run_id>.json`) under `sdmc:/config/kaibench/` (or `./kaibench-reports/` on host) via `open(..., O_WRONLY | O_CREAT | O_EXCL)` + full write loop + `fsync()` + `close()` + non-overwriting rename (`fsFsRenameFile` on Switch 2 `libounce` `fs_dev`, `renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on Linux).
 
 ## Top-Level Contract
 

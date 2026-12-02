@@ -14,19 +14,19 @@ Because no physical Nintendo Switch 2 console is attached to CI/build hosts, exe
    sha256sum -c KaiBench-v0.1.0-ns2.tar.gz.sha256
    tar -xzf KaiBench-v0.1.0-ns2.tar.gz
    sha256sum -c SHA256SUMS
-   cp sdmc/switch/KaiBench/KaiBench.nro /Volumes/<SDCARD>/switch/KaiBench/KaiBench.nro
+   cp sdmc/switch/kaibench/kaibench.nro /Volumes/<SDCARD>/switch/kaibench/kaibench.nro
    ```
 2. **Record exact artifact identity & environment:**
-   - [ ] Binary installed at `sdmc:/switch/KaiBench/KaiBench.nro` (from `build-ns2/KaiBench.nro` or verified release archive).
-   - [ ] Exact binary checksum recorded (`sha256sum KaiBench.nro`): `______________________________`
+   - [ ] Binary installed at `sdmc:/switch/kaibench/kaibench.nro` (from `build-ns2/kaibench.nro` or verified release archive).
+   - [ ] Exact binary checksum recorded (`sha256sum kaibench.nro`): `______________________________`
    - [ ] Release archive checksum recorded (`sha256sum KaiBench-v0.1.0-ns2.tar.gz`): `______________________________`
    - [ ] Console: `Nintendo Switch 2` | Firmware (`HOS`): `__________` | HEN / CFW build: `__________`
-   - [ ] Clean environment confirmed: no `sys-clk`, fan overrides, thermal limit overrides, or background overlays; power source & battery level noted (`AC attached` / `Battery ___%`); `sdmc:/config/KaiBench/` initially empty or backed up.
+   - [ ] Clean environment confirmed: no `sys-clk`, fan overrides, thermal limit overrides, or background overlays; power source & battery level noted (`AC attached` / `Battery ___%`); `sdmc:/config/kaibench/` initially empty or backed up.
 3. **Run dual-context qualification:**
-   - Launch `KaiBench.nro` in **Context B (`ns2_native`)** and **Context A (`ns1_compat`, e.g., Seedsow Demo)** using interleaved order `B1 -> A1 -> B2 -> A2 -> B3 -> A3` (`Standard` profile, 30–60 s cooldown between runs).
+   - Launch `kaibench.nro` in **Context B (`ns2_native`)** and **Context A (`ns1_compat`, e.g., Seedsow Demo)** using interleaved order `B1 -> A1 -> B2 -> A2 -> B3 -> A3` (`Standard` profile, 30–60 s cooldown between runs).
    - Exercise **Handheld (`1280×720`)** first, then **Docked** separately.
    - Verify `(B) Cancel` unwinds in `<= 1 s` and preserves partial JSON.
-   - Copy `sdmc:/config/KaiBench/*.json` and console capture screenshots back for review before updating `provenance/release-status.json` or closing GitHub issue `#1`.
+   - Copy `sdmc:/config/kaibench/*.json` and console capture screenshots back for review before updating `provenance/release-status.json` or closing GitHub issue `#1`.
 
 ---
 
@@ -34,7 +34,7 @@ Because no physical Nintendo Switch 2 console is attached to CI/build hosts, exe
 
 For cross-host acceptance, also follow the [two-title workflow](../user-guide.md#comparing-two-title-swap-hosts): verify distinct observed Program IDs, use the same NRO/profile/mode, retain at least three runs per host, and confirm that switching hosts never labels the previous host's measurements as current. Verify numeric Overview cards, Y/touch comparison navigation, and A/B values/percentages on console. A same-ID pair or host-side report replay is not cross-host hardware evidence.
 
-1. **Identical binary & settings:** Use the **exact same `KaiBench.nro` binary**, NS2 native title, firmware, HEN build, and `Standard` profile (`2 warmups / 5 timed samples`) across all required runs.
+1. **Identical binary & settings:** Use the **exact same `kaibench.nro` binary**, NS2 native title, firmware, HEN build, and `Standard` profile (`2 warmups / 5 timed samples`) across all required runs.
 2. **Minimum 3 repeats:** Execute at least **3 complete `Standard` profile Performance Benchmark runs** (CPU + memory + GPU only) in Handheld mode. If Docked mode is supported and available, repeat at least 3 runs there as a separate group.
 3. **Cooldown between runs:** Allow **30–60 seconds of idle cooldown** (or verify SoC/PCB temperature returns within `<= 2 °C` of baseline where `ts` sensors are supported) between back-to-back runs.
 4. **Mode separation:** Keep Handheld and Docked runs separate; do not combine them into one repeatability group.
@@ -44,7 +44,7 @@ For cross-host acceptance, also follow the [two-title workflow](../user-guide.md
 
 ## 3. NS2 Native Title
 
-Launch the **exact same `KaiBench.nro` binary** inside an NS2 native title context on the same HEN/firmware.
+Launch the **exact same `kaibench.nro` binary** inside an NS2 native title context on the same HEN/firmware.
 
 ### 3.1 Probe Verification (`System Info` & `GPU` views)
 
@@ -86,7 +86,7 @@ Compute CV across the 3+ `Standard` runs separately for each supported mode:
 - [ ] **In-app A/B Comparison (`History -> Compare A vs B`):** Compare two NS2 native reports from the same mode; verify lower-is-better latency direction and the `INCOMPARABLE` guard if `timing_method` or `thread_count` differs.
 - [ ] **Cancellation Latency:** Press `(B) Cancel` mid-benchmark; confirm transition to `cancelled` in **`<= 1 s`** and partial JSON persisted cleanly without corrupting prior reports.
 - [ ] **Low-Memory Contract:** Verify any subtest exceeding available memory ceiling skips cleanly with `SKIPPED_INSUFFICIENT_MEMORY` (`available_bytes` & `required_bytes` recorded) rather than shrinking working sets or render targets.
-- [ ] **Storage Hygiene:** Verify all saved files reside solely under `sdmc:/config/KaiBench/*.json` (zero `.tmp` leftovers, zero writes outside app-owned directory).
+- [ ] **Storage Hygiene:** Verify all saved files reside solely under `sdmc:/config/kaibench/*.json` (zero `.tmp` leftovers, zero writes outside app-owned directory).
 - [ ] **Controller & Touch + Scaling:** Verify D-pad/left-stick, `(A)/(B)/(X)/(Y)/(+)`, and touch navigation work cleanly in Handheld (`1280×720`) and Docked output without text clipping.
 - [ ] **Console Language & Fonts:** For each of `zh-Hans`, `zh-Hant`, `ja`, `ko`, `th` and one European language, set the console language, launch KaiBench and confirm the UI text and Horizon shared-font glyphs match the language (no missing-glyph boxes, Han forms follow the region), nothing clips past the content edge, and `lifecycle.log` shows `language_detect: 0` and `fonts_loaded: 0`. An unsupported language (for example `sv`) must show English. Saved JSON must stay English.
 - [ ] **Screen Capture Evidence:** Attach real hardware screenshots (`Overview`, `System Info`, `GPU`, `History Compare`) alongside exported JSON v1 reports.
@@ -114,13 +114,13 @@ NS1 compatibility-context qualification and cross-context comparisons are deferr
 
 This procedure collects observations. It does not decide whether another homebrew application runs, and it does not mark KaiBench hardware-verified. Leave issue `#1` open. Brotato and It Takes Two are examples, not built-in profiles. Do not invent title-specific resource values.
 
-Use the same `KaiBench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
+Use the same `kaibench.nro`, console, firmware, kaiHEN build, and operation mode for every title. Record the NRO SHA-256 from the release archive before you start. Do not change clocks, fan curves, or thermal limits.
 
 Read the bundled NRO's SHA-256 from `SHA256SUMS` in the install archive and the archive checksum from its `.sha256` sidecar. `provenance/release-status.json` records the packaged NRO's checksum and retains `hardware_verified: false` pending this procedure.
 
 1. Boot the title. From hbmenu, launch KaiBench. Repeat from a fresh title launch.
 2. Open **Host Profile** and run the read-only scan. The saved profile includes host identity, process memory, CPU and kernel limits, and stack, alias, heap, ASLR, and whole-process virtual address measurements. Leave the opt-in allocation test alone unless you mean to allocate. The read-only scan does not map memory.
-3. Copy the new JSON from `sdmc:/config/KaiBench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
+3. Copy the new JSON from `sdmc:/config/kaibench/` off the card. Do not edit probe values. `console_generation` on the device build is the KaiBench target label `ns2`, not a probed hardware limit.
 4. Collect at least three independent scans per title.
 5. On a computer, compare Host Profile JSON files with `python3 scripts/kaibench_compare.py`. A resource difference is not a benchmark regression and not a reason one title is universally better.
 6. Chromium-NX, if you launch it, stays outside KaiBench. Read its own log by hand. Do not infer causation from a correlation.
