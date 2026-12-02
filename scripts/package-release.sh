@@ -62,6 +62,8 @@ if nro_size + 0x28 > len(nro_bytes) or nro_bytes[nro_size:nro_size + 4] != b"ASE
 icon_off, icon_size, nacp_off, nacp_size = struct.unpack_from("<QQQQ", nro_bytes, nro_size + 8)
 if icon_size == 0 or nacp_size < 0x3070:
     raise SystemExit(f"Invalid ASET icon/NACP sizes in {nro}: icon={icon_size}, nacp={nacp_size}")
+if nro_size + icon_off + icon_size > len(nro_bytes) or nro_size + nacp_off + nacp_size > len(nro_bytes):
+    raise SystemExit(f"Truncated ASET payload in {nro}: file={len(nro_bytes)}, icon_end={nro_size + icon_off + icon_size}, nacp_end={nro_size + nacp_off + nacp_size}")
 nacp_base = nro_size + nacp_off
 nacp_name = nro_bytes[nacp_base:nacp_base + 0x200].split(b"\x00", 1)[0].decode("utf-8")
 nacp_author = nro_bytes[nacp_base + 0x200:nacp_base + 0x300].split(b"\x00", 1)[0].decode("utf-8")

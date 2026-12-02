@@ -624,22 +624,23 @@ HistoryLoadResult list_saved_reports(const std::string& directory,
         std::error_code legacy_ec;
         if (std::filesystem::exists(legacy_directory, legacy_ec) && !legacy_ec &&
             std::filesystem::is_directory(legacy_directory, legacy_ec) && !legacy_ec) {
-            auto ascii_iequals = [](std::string_view a, std::string_view b) noexcept {
-                if (a.size() != b.size()) {
-                    return false;
-                }
-                for (std::size_t i = 0; i < a.size(); ++i) {
-                    const auto ca = static_cast<unsigned char>(a[i]);
-                    const auto cb = static_cast<unsigned char>(b[i]);
-                    if (std::tolower(ca) != std::tolower(cb)) {
-                        return false;
-                    }
-                }
-                return true;
-            };
             bool same_directory = false;
             std::error_code dir_ec;
             if (!directory.empty() && std::filesystem::exists(directory, dir_ec) && !dir_ec) {
+#if defined(KAIBENCH_TARGET_NS2)
+                auto ascii_iequals = [](std::string_view a, std::string_view b) noexcept {
+                    if (a.size() != b.size()) {
+                        return false;
+                    }
+                    for (std::size_t i = 0; i < a.size(); ++i) {
+                        const auto ca = static_cast<unsigned char>(a[i]);
+                        const auto cb = static_cast<unsigned char>(b[i]);
+                        if (std::tolower(ca) != std::tolower(cb)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
                 // Switch SD cards (sdmc:/) use case-insensitive FAT32/exFAT where libounce fs_dev
                 // stat() may not provide POSIX inode identity for std::filesystem::equivalent().
                 if (directory.rfind("sdmc:/", 0) == 0 &&
@@ -654,6 +655,14 @@ HistoryLoadResult list_saved_reports(const std::string& directory,
                         same_directory = false;
                     }
                 }
+#else
+                std::error_code eq_ec;
+                same_directory =
+                    std::filesystem::equivalent(directory, legacy_directory, eq_ec);
+                if (eq_ec) {
+                    same_directory = false;
+                }
+#endif
             }
             if (!same_directory) {
                 scan_dir(legacy_directory, /*is_legacy=*/true);
