@@ -1,0 +1,48 @@
+[tools]
+hk = "2.11.0"
+"aqua:jdx/jactionlint" = "2.6.0"
+zizmor = "1.31.1"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[tasks.lint-scripts]
+run = """
+for script in scripts/*.sh; do
+  bash -n "$script"
+done
+"""
+
+[tasks.verify]
+run = "python3 scripts/verify-ci.py"
+
+[tasks.test]
+run = """
+cmake -B build-host -G Ninja -DKAIBENCH_BUILD_TESTS=ON -DKAIBENCH_WARNINGS_AS_ERRORS=ON
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure -E '^(cpu_workloads_tests|memory_workloads_tests|runner_tests|gpu_workloads_tests|gpu_graphics_tests|full_benchmark_tests|stress_tests)$'
+"""
+
+[tasks.lint-workflows]
+run = """
+jactionlint --profile default .github/workflows/*.yml
+zizmor --no-online-audits .github/workflows
+"""
+
+[tasks.conventions]
+run = '''
+for f in CLAUDE.md GEMINI.md .cursorrules .windsurfrules .clinerules CONTEXT.md; do
+  if [ -e "$f" ]; then echo "forbidden agent or legacy doc file: $f (use AGENTS.md)"; exit 1; fi
+done
+files=$(find src -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) 2>/dev/null)
+if [ -n "$files" ]; then
+  total=$(cat $files | grep -cv '^[[:space:]]*$' || true)
+  comments=$(cat $files | grep -cE '^[[:space:]]*(//|/\*|\*)' || true)
+  if [ "$total" -gt 0 ] && [ "$comments" -gt $((total * 5 / 100)) ]; then
+    echo "comment budget exceeded: $comments comment lines > 5% of $total code lines"; exit 1
+  fi
+fi
+'''
+
+[tasks.gate]
+run = ["mise run lint-scripts ::: verify ::: test ::: lint-workflows ::: conventions"]
